@@ -768,6 +768,10 @@ final class ClipboardStore {
         }
     }
 
+    func imageData(for image: ClipboardImage) async throws -> Data {
+        try await persistence.imageData(image)
+    }
+
     func loadPreview(for item: ClipboardItem?) async {
         #if DEBUG
         if isDebugMode {

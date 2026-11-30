@@ -1395,6 +1395,7 @@ struct ClipboardTests {
         let restored = try #require(fixture.store.selectedItem)
         #expect(restored.id == captured.id)
         let image = try #require(restored.image)
+        #expect(try await fixture.store.imageData(for: image) == gif)
         let persistence = ClipboardPersistence(directory: fixture.directory)
         let thumbnail = try await persistence.imageData(image, thumbnail: true)
         let thumbnailSource = try #require(CGImageSourceCreateWithData(thumbnail as CFData, nil))

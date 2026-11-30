@@ -9,6 +9,8 @@ struct ShortcutSettingsView: View {
     @Bindable var accentColor: AccentColorPreferences
     @Bindable var appearance: AppearancePreferences
     @Bindable var loginItem: LoginItemPreferences
+    @Bindable var imageSavePreferences: ClipboardImageSavePreferences
+    var onChooseImageSaveFolder: () -> Void = {}
     var onClose: () -> Void = {}
     @State private var focusedHistoryField: HistoryLimitField?
     @State private var presentedPicker: SettingsPicker?
@@ -166,9 +168,36 @@ struct ShortcutSettingsView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Divider().opacity(0.35)
+                imageSaveFolderRow
             }
             .padding(12)
             .modifier(SettingsCard())
+        }
+    }
+
+    private var imageSaveFolderRow: some View {
+        let hasFolder = imageSavePreferences.hasSavedDirectory
+        let detail: String
+        if let directory = imageSavePreferences.directoryURL {
+            detail = "Save Image opens in \(directory.lastPathComponent)."
+        } else if hasFolder {
+            detail = "The saved folder is unavailable. Choose where Save Image opens."
+        } else {
+            detail = "Choose where Save Image opens."
+        }
+        return SettingsControlRow(title: "Default Image Save Folder", detail: detail) {
+            HStack(spacing: 6) {
+                if hasFolder {
+                    Button("Clear", action: imageSavePreferences.clearDirectory)
+                        .accessibilityLabel("Clear default image save folder")
+                        .accessibilityIdentifier("clearImageSaveFolder")
+                }
+                Button(hasFolder ? "Change…" : "Choose Folder…", action: onChooseImageSaveFolder)
+                    .accessibilityLabel("Choose default image save folder")
+                    .accessibilityIdentifier("chooseImageSaveFolder")
+            }
+            .buttonStyle(PasketButtonStyle())
         }
     }
 

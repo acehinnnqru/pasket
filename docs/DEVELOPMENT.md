@@ -240,6 +240,10 @@ Pasket never changes your system privacy settings.
   when a thumbnail is missing or unreadable. The detail pane independently loads a preview from the
   saved original, limited to 1,600 pixels on its longest side; only the current preview is retained.
   Copying restores the saved image data.
+- **Save Image…** in the image row's context menu and the More Actions menu exports one captured
+  image as its full-size PNG or original GIF. **Default Image Save Folder** in Settings → History
+  panel sets the save dialog's starting directory, and each export uses the destination confirmed
+  in that dialog.
 - A single copied image file, including a screenshot tool's temporary file, remains a file reference.
   Its thumbnail and detail preview are generated in memory from the original while access is available;
   Pasket does not save a copy. Existing image file entries support the same previews. Once the original
@@ -259,8 +263,9 @@ Pasket never changes your system privacy settings.
   security-scoped bookmarks when the system grants access, allowing those file references to be
   reopened after relaunch. Existing ordinary bookmarks are upgraded while accessible entries are
   checked, previewed, or copied; refreshed bookmarks are saved with history.
-  The app-scoped bookmark entitlement is enabled for Debug and Release; App Sandbox and user-selected
-  read-only file access remain enabled. Pasket displays original size when known and copies file URLs.
+  Debug and Release enable App Sandbox, app-scoped bookmarks, and user-selected read/write access
+  for the system save dialog. File references still use read-only bookmarks. Pasket displays the
+  original size when known and copies file URLs.
   Groups of files and other file types remain references without a backup of their contents. If an
   original is deleted or can no longer be read, the entry is marked **File unavailable** and cannot
   be copied. Its name and path remain visible; copy the original file again or delete the history

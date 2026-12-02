@@ -9,6 +9,7 @@ struct ContentView: View {
     var onDismiss: () -> Void
     var onPasteCopiedItem: () -> Void
     var onOpenSettings: () -> Void
+    var onSaveImage: (ClipboardImage) -> Void = { _ in }
     var onStartPasteQueue: ([ClipboardItem]) -> Void = { _ in }
     var onPasteNext: () -> Void = {}
     var onRelaunch: () -> Void = {}
@@ -54,6 +55,16 @@ struct ContentView: View {
     private var canClearHistory: Bool {
         !store.isDebugMode && store.totalCount > 0 && !store.isLoading && !store.isStorageBlocked
             && !store.isDeletingUnavailableFiles
+    }
+
+    private var selectedImageToSave: ClipboardImage? {
+        guard store.selectedIDs.count == 1, let item = store.selectedItem else { return nil }
+        return imageToSave(for: item)
+    }
+
+    private func imageToSave(for item: ClipboardItem) -> ClipboardImage? {
+        guard item.kind == .image, !store.isDebugMode, !store.unavailableItems.contains(item.id) else { return nil }
+        return item.image
     }
 
     var body: some View {
@@ -208,9 +219,12 @@ struct ContentView: View {
                             .contentShape(Rectangle())
                             .onTapGesture(perform: dismissMenus)
                             .accessibilityHidden(true)
-                        ClipboardMoreActionsMenu(canClearHistory: canClearHistory, onSelect: { action in
+                        ClipboardMoreActionsMenu(canSaveImage: selectedImageToSave != nil,
+                                                 canClearHistory: canClearHistory, onSelect: { action in
                             dismissMenus()
                             switch action {
+                            case .saveImage:
+                                if let image = selectedImageToSave { onSaveImage(image) }
                             case .settings:
                                 searchFocused = false
                                 onOpenSettings()
@@ -508,6 +522,10 @@ struct ContentView: View {
         .task(id: item.copiedAt) { await store.loadThumbnail(for: item) }
         .contextMenu {
             let ids = store.selectedIDs.contains(item.id) ? store.selectedIDs : [item.id]
+            if ids.count == 1, let image = imageToSave(for: item) {
+                Button("Save Image…", systemImage: "square.and.arrow.down") { onSaveImage(image) }
+                    .accessibilityIdentifier("saveClipboardImageFromRow")
+            }
             Button(ids.count > 1 ? "Delete \(ids.count) Selected Items…" : "Delete", role: .destructive) {
                 if !store.selectedIDs.contains(item.id) { store.selectedID = item.id }
                 requestDeletion(ids)
@@ -730,7 +748,7 @@ struct ContentView: View {
                 .font(.system(size: 12))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-                .help("Change history limits in Settings → History. Text entries are limited to 2,000 characters.")
+                .help("Change history limits in Settings → History. New text entries are limited to \(store.retentionSettings.maximumTextCharacters.formatted()) characters.")
             Spacer()
             ViewThatFits(in: .horizontal) {
                 Text("↑ ↓ Navigate · Tab Select / Deselect").fixedSize()
@@ -1277,18 +1295,29 @@ private struct ClipboardPasteActionsMenu: View {
 
 private struct ClipboardMoreActionsMenu: View {
     enum Action: CaseIterable {
-        case deleteUnavailableFiles, clearHistory, settings
+        case saveImage, deleteUnavailableFiles, clearHistory, settings
 
         var title: String {
             switch self {
+            case .saveImage: "Save Image…"
             case .deleteUnavailableFiles: "Delete Unavailable Files"
             case .clearHistory: "Delete All Entries…"
             case .settings: "Settings…"
             }
         }
-        var symbol: String { self == .settings ? "gearshape" : "trash" }
+        var isDestructive: Bool { self == .deleteUnavailableFiles || self == .clearHistory }
+
+        var symbol: String {
+            switch self {
+            case .saveImage: "square.and.arrow.down"
+            case .deleteUnavailableFiles, .clearHistory: "trash"
+            case .settings: "gearshape"
+            }
+        }
+
         var help: String {
             switch self {
+            case .saveImage: "Save the selected image to a file"
             case .deleteUnavailableFiles: "Remove history entries with unavailable files. Original files are kept."
             case .clearHistory: "Clear all clipboard history after confirmation"
             case .settings: "Open Settings"
@@ -1296,6 +1325,7 @@ private struct ClipboardMoreActionsMenu: View {
         }
         var accessibilityIdentifier: String {
             switch self {
+            case .saveImage: "saveClipboardImage"
             case .deleteUnavailableFiles: "deleteUnavailableClipboardFiles"
             case .clearHistory: "clearClipboardHistory"
             case .settings: "openPasketSettings"
@@ -1303,6 +1333,7 @@ private struct ClipboardMoreActionsMenu: View {
         }
     }
 
+    let canSaveImage: Bool
     let canClearHistory: Bool
     var onSelect: (Action) -> Void
     var onDismiss: () -> Void
@@ -1310,15 +1341,16 @@ private struct ClipboardMoreActionsMenu: View {
     @State private var highlightedAction: Action? = .settings
     @FocusState private var isFocused: Bool
 
-    private var enabledActions: [Action] { canClearHistory ? Action.allCases : [.settings] }
+    private var actions: [Action] { Action.allCases.filter { $0 != .saveImage || canSaveImage } }
+    private var enabledActions: [Action] { actions.filter { !$0.isDestructive || canClearHistory } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(Action.allCases, id: \.self) { action in
-                if action == .settings {
+            ForEach(actions, id: \.self) { action in
+                if action == .settings || (canSaveImage && action == .deleteUnavailableFiles) {
                     Divider().padding(.horizontal, 8).padding(.vertical, 4)
                 }
-                Button(role: action == .settings ? nil : .destructive) {
+                Button(role: action.isDestructive ? .destructive : nil) {
                     onSelect(action)
                 } label: {
                     HStack(spacing: 8) {
@@ -1370,7 +1402,7 @@ private struct ClipboardMoreActionsMenu: View {
         .onExitCommand(perform: onDismiss)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("More actions")
-        .onChange(of: canClearHistory) {
+        .onChange(of: enabledActions) {
             if let highlightedAction, !enabledActions.contains(highlightedAction) {
                 self.highlightedAction = .settings
             }

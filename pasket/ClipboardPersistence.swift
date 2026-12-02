@@ -237,7 +237,8 @@ actor ClipboardPersistence {
                   }
                   if item.kind == .image { return false }
                   if item.kind == .file { return !item.files.isEmpty }
-                  return item.content.count <= ClipboardLimits.textCharacters
+                  // The text limit applies at capture time. Saved entries can exceed the current limit.
+                  return true
               }) else { throw ClipboardStorageError.invalidHistory }
     }
 

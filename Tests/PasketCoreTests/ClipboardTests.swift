@@ -1164,8 +1164,39 @@ struct ClipboardTests {
         let oversized = accepted + "x"
         await fixture.copy(oversized)
         #expect(fixture.store.items.count == 1)
-        #expect(fixture.store.notice?.contains("2,000") == true)
+        #expect(fixture.store.notice?.contains(2_000.formatted()) == true)
         #expect(fixture.pasteboard.string(forType: .string) == oversized)
+        await fixture.cleanUp()
+    }
+
+    @Test func changingTheTextLimitAppliesToNewCapturesAndPreservesSavedText() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        var settings = fixture.store.retentionSettings
+        settings.maximumTextCharacters = 2_001
+        #expect(await fixture.store.applyRetention(settings) == nil)
+        let accepted = String(repeating: "👩🏽‍💻", count: 2_001)
+        await fixture.copy(accepted)
+        let id = try #require(fixture.store.selectedItem?.id)
+        #expect(fixture.store.selectedItem?.content == accepted)
+        await fixture.copy(accepted + "x")
+        #expect(fixture.store.totalCount == 1)
+        #expect(fixture.store.notice?.contains(2_001.formatted()) == true)
+
+        settings.maximumTextCharacters = 10
+        #expect(await fixture.store.applyRetention(settings) == nil)
+        await fixture.restart()
+        #expect(fixture.store.retentionSettings.maximumTextCharacters == 10)
+        await fixture.copy("eleven chars")
+        #expect(fixture.store.totalCount == 1)
+        #expect(fixture.store.notice?.contains("10") == true)
+        await fixture.copy("1234567890")
+        #expect(fixture.store.totalCount == 2)
+        fixture.store.selectedID = id
+        #expect(await fixture.store.copySelection())
+        await fixture.store.flush()
+        #expect(fixture.pasteboard.string(forType: .string) == accepted)
+        #expect(fixture.store.storageError == nil)
         await fixture.cleanUp()
     }
 
@@ -1395,6 +1426,7 @@ struct ClipboardTests {
         let restored = try #require(fixture.store.selectedItem)
         #expect(restored.id == captured.id)
         let image = try #require(restored.image)
+        #expect(try await fixture.store.imageData(for: image) == gif)
         let persistence = ClipboardPersistence(directory: fixture.directory)
         let thumbnail = try await persistence.imageData(image, thumbnail: true)
         let thumbnailSource = try #require(CGImageSourceCreateWithData(thumbnail as CFData, nil))

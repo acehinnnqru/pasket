@@ -1,6 +1,7 @@
 import AppKit
 import OSLog
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -79,6 +80,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     let accentColor = AccentColorPreferences()
     let appearance = AppearancePreferences()
     let loginItem = LoginItemPreferences()
+    let imageSavePreferences = ClipboardImageSavePreferences()
     let setup = AppSetup()
     let historyStatistics = HistoryStatistics()
     private(set) var isRelaunchRequested = false
@@ -92,6 +94,8 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private var startupTask: Task<Void, Never>?
     private var settingsFieldEditor = SettingsFieldEditor()
     private var isHidingPanel = false
+    private var isSavingImage = false
+    private var imageSavePanel: NSSavePanel?
     private var queueShortcutObserver: NSObjectProtocol?
 
     override init() {
@@ -143,6 +147,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     }
 
     func togglePanel() {
+        guard imageSavePanel == nil else { return }
         if panel?.isVisible == true {
             hidePanel()
         } else if settingsWindow?.attachedSheet == nil {
@@ -167,6 +172,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     }
 
     func showPanel() {
+        guard imageSavePanel == nil else { return }
         guard setupWindow == nil else { showSetup(); return }
         pasteController.prepareForPresentation()
         if panel?.isVisible == true {
@@ -207,6 +213,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 onDismiss: { [weak self] in self?.hidePanel() },
                 onPasteCopiedItem: { [weak self] in self?.pasteCopiedItem() },
                 onOpenSettings: { [weak self] in self?.showSettings() },
+                onSaveImage: { [weak self] image in Task { await self?.saveImage(image) } },
                 onStartPasteQueue: { [weak self] items in self?.startPasteQueue(items) },
                 onPasteNext: { [weak self] in self?.pasteNextQueuedItem() },
                 onRelaunch: { [weak self] in self?.requestRelaunch() }
@@ -231,6 +238,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         guard !isHidingPanel else { return }
         isHidingPanel = true
         defer { isHidingPanel = false }
+        imageSavePanel?.cancel(nil)
         pasteController.cancel()
         let applicationToRestore = previousApplication
         previousApplication = nil
@@ -239,6 +247,34 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         if restorePreviousApplication, let applicationToRestore,
            !applicationToRestore.isTerminated, !applicationToRestore.isActive {
             applicationToRestore.activate()
+        }
+    }
+
+    private func saveImage(_ image: ClipboardImage) async {
+        guard !isSavingImage, !store.pasteQueue.isPasting, let panel, panel.isVisible,
+              panel.attachedSheet == nil else { return }
+        isSavingImage = true
+        defer { isSavingImage = false }
+
+        let presentation = store.presentationID
+        do {
+            let data = try await store.imageData(for: image)
+            guard store.presentationID == presentation, panel.isVisible, panel.attachedSheet == nil,
+                  !store.pasteQueue.isPasting else { return }
+            let savePanel = NSSavePanel()
+            savePanel.title = "Save Image"
+            savePanel.nameFieldStringValue = "Clipboard Image"
+            savePanel.allowedContentTypes = [image.isGIF ? .gif : .png]
+            if let directory = imageSavePreferences.directoryURL { savePanel.directoryURL = directory }
+            imageSavePanel = savePanel
+            let response = await savePanel.beginSheetModal(for: panel)
+            imageSavePanel = nil
+            guard response == .OK, let destination = savePanel.url else { return }
+            defer { destination.stopAccessingSecurityScopedResource() }
+            try await Task.detached { try data.write(to: destination, options: .atomic) }.value
+            store.toasts.show(destination.lastPathComponent, source: .imageSave, title: "Image Saved", style: .success)
+        } catch {
+            store.toasts.show(error.localizedDescription, source: .imageSave, title: "Could Not Save Image", style: .error)
         }
     }
 
@@ -259,7 +295,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     }
 
     func pasteNextQueuedItem() {
-        guard !shortcuts.isRecording, !store.pasteQueue.isPasting,
+        guard imageSavePanel == nil, !shortcuts.isRecording, !store.pasteQueue.isPasting,
               store.pasteQueue.checkClipboard(), store.systemAccess.request == nil else { return }
         let application = panel?.isVisible == true ? previousApplication : NSWorkspace.shared.frontmostApplication
         guard let application, application.processIdentifier != ProcessInfo.processInfo.processIdentifier,
@@ -318,6 +354,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     }
 
     func showSettings() {
+        guard imageSavePanel == nil else { return }
         guard setupWindow == nil else { showSetup(); return }
         shortcuts.suspendPasteQueueShortcut()
         let screen = (panel?.isVisible == true ? panel?.screen : nil)
@@ -346,6 +383,8 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 accentColor: accentColor,
                 appearance: appearance,
                 loginItem: loginItem,
+                imageSavePreferences: imageSavePreferences,
+                onChooseImageSaveFolder: { [weak self] in Task { await self?.chooseImageSaveFolder() } },
                 onClose: { [weak self] in self?.settingsWindow?.close() }
             ).modifier(PasketAccentColor(preferences: accentColor))
                 .modifier(PasketAppearance(preferences: appearance)))
@@ -360,12 +399,34 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         bringSettingsToFront()
     }
 
+    private func chooseImageSaveFolder() async {
+        guard let window = settingsWindow, window.attachedSheet == nil else { return }
+        let openPanel = NSOpenPanel()
+        openPanel.title = "Choose Default Image Save Folder"
+        openPanel.prompt = "Choose"
+        openPanel.canChooseDirectories = true
+        openPanel.canChooseFiles = false
+        if let directory = imageSavePreferences.directoryURL { openPanel.directoryURL = directory }
+        guard await openPanel.beginSheetModal(for: window) == .OK, let directory = openPanel.url else { return }
+        do {
+            defer { directory.stopAccessingSecurityScopedResource() }
+            try imageSavePreferences.setDirectory(directory)
+        } catch {
+            guard settingsWindow === window, window.isVisible else { return }
+            let alert = NSAlert()
+            alert.messageText = "Could Not Set Default Folder"
+            alert.informativeText = error.localizedDescription
+            _ = await alert.beginSheetModal(for: window)
+        }
+    }
+
     private func bringSettingsToFront() {
         guard let window = settingsWindow else { return }
         bringWindowToFront(window)
     }
 
     func showStatistics() {
+        guard imageSavePanel == nil else { return }
         guard setupWindow == nil else { showSetup(); return }
         shortcuts.suspendPasteQueueShortcut()
         let screen = (panel?.isVisible == true ? panel?.screen : nil)
@@ -525,7 +586,8 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if !isHidingPanel, let window = notification.object as? NSWindow, window === panel, window.isVisible,
+        if !isHidingPanel, imageSavePanel == nil, let window = notification.object as? NSWindow,
+           window === panel, window.isVisible,
            window.attachedSheet == nil {
             hidePanel(restorePreviousApplication: false)
         }

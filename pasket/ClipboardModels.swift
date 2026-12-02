@@ -186,7 +186,6 @@ nonisolated struct ClipboardHistorySection: Identifiable, Sendable {
 }
 
 nonisolated enum ClipboardLimits {
-    static let textCharacters = 2_000
     static let imageBytes = 20 * 1_024 * 1_024
     static let imagePixels = 40_000_000
 }

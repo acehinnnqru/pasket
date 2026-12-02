@@ -18,6 +18,7 @@ struct ClipboardRetentionTests {
         #expect(!ClipboardRetention(maximumTextBytes: -1).isValid)
         #expect(!ClipboardRetention(maximumImageBytes: Int.max).isValid)
         #expect(!ClipboardRetention(maximumAgeDays: 0).isValid)
+        #expect(!ClipboardRetention(maximumTextCharacters: 0).isValid)
     }
 
     @Test func legacyRetentionKeepsAutoRecycleDisabledAndUnlimitedValues() throws {
@@ -28,6 +29,7 @@ struct ClipboardRetentionTests {
         #expect(settings.maximumAgeDays == 7)
         #expect(settings.maximumTextBytes == nil)
         #expect(settings.maximumImageBytes == nil)
+        #expect(settings.maximumTextCharacters == 2_000)
         #expect(try JSONDecoder().decode(ClipboardRetention.self, from: JSONEncoder().encode(settings)) == settings)
     }
 

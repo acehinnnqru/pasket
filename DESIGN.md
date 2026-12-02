@@ -174,6 +174,8 @@ header controls retain their regular geometry.
 History-limit inputs are 108 by 26, with 8-point horizontal padding, regular-weight
 13-point monospaced values, and the existing 11-point units. Their compact outline reduces
 visual weight beside the two-line labels; row insets and explanation spacing stay unchanged.
+Reserve the Unlimited column on the per-copy text length row to align its input with the
+retention inputs.
 Use `PasketButtonStyle(isProminent: true)` for the History Apply button, matching other
 primary actions such as Paste. It uses the standard small sizing: minimum height 26,
 horizontal padding 9, and a 12-point regular label, matching Restore Defaults in height.

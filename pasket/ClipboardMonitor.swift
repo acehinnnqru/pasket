@@ -16,6 +16,7 @@ final class ClipboardMonitor {
     var onCapture: ((ClipboardCapture) -> Void)?
     var onNotice: ((String) -> Void)?
     var onAccessChange: ((Bool) -> Void)?
+    var maximumTextCharacters = ClipboardRetention.defaultMaximumTextCharacters
     private let pasteboard: NSPasteboard
     private var timer: Timer?
     private var changeCount: Int
@@ -92,8 +93,8 @@ final class ClipboardMonitor {
             capture = .image(data, source, date)
         } else if let text = pasteboard.string(forType: .string), !text.isEmpty {
             // Count extended grapheme clusters without walking the rest of an oversized string.
-            guard text.prefix(ClipboardLimits.textCharacters + 1).count <= ClipboardLimits.textCharacters else {
-                onNotice?("Text not saved: the limit is 2,000 characters.")
+            guard text.dropFirst(maximumTextCharacters).isEmpty else {
+                onNotice?("Text not saved: the limit is \(maximumTextCharacters.formatted()) characters.")
                 return
             }
             guard text.contains(where: { !$0.isWhitespace }) else { return }

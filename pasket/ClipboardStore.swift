@@ -53,7 +53,9 @@ final class ClipboardStore {
     private(set) var matchingCount = 0
     private(set) var imageStorageBytes = 0
     private(set) var textStorageBytes = 0
-    private(set) var retentionSettings = ClipboardRetention.default
+    private(set) var retentionSettings = ClipboardRetention.default {
+        didSet { monitor.maximumTextCharacters = retentionSettings.maximumTextCharacters }
+    }
     private(set) var needsRetentionReview = false {
         didSet { updateRetentionToast() }
     }
@@ -766,6 +768,10 @@ final class ClipboardStore {
                 if !available { unavailableItems.insert(item.id) }
             }
         }
+    }
+
+    func imageData(for image: ClipboardImage) async throws -> Data {
+        try await persistence.imageData(image)
     }
 
     func loadPreview(for item: ClipboardItem?) async {

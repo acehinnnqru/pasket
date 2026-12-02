@@ -28,6 +28,7 @@ struct ShortcutSettingsView: View {
                     generalSection
                     keyboardShortcutsSection
                     historyPanelSection
+                    ImageTextSearchSettingsView(store: store)
                     HistoryRetentionSettingsView(store: store, focusedField: $focusedHistoryField)
 
                     if let error = shortcuts.errorMessage {
@@ -912,6 +913,85 @@ private struct AccentColorSwatchButtonStyle: ButtonStyle {
             .onHover { isHovered = $0 }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isInteracting)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
+private struct ImageTextSearchSettingsView: View {
+    let store: ClipboardStore
+
+    var body: some View {
+        let status = store.imageOCRStatus
+        let hasPendingBatch = status.backfillRemaining > 0
+        let actionTitle = hasPendingBatch ? (status.isBackfillPaused ? "Resume Indexing" : "Pause Indexing") : "Index Existing Images"
+
+        VStack(alignment: .leading, spacing: 10) {
+            SettingsSectionHeader(title: "Image Text Search")
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsToggleRow(
+                    title: "Search Text in Images",
+                    detail: "Recognize text in newly saved images on this Mac. Turning this off clears the image text index.",
+                    isOn: Binding(
+                        get: { store.imageOCRStatus.isEnabled },
+                        set: { enabled in Task { await store.setImageOCREnabled(enabled) } }
+                    ),
+                    accessibilityIdentifier: "searchTextInImages"
+                )
+                Divider().opacity(0.35)
+                SettingsControlRow(title: "Existing Images", detail: backfillDetail(status)) {
+                    Button(actionTitle) {
+                        Task {
+                            if hasPendingBatch {
+                                await store.setImageOCRBackfillPaused(!status.isBackfillPaused)
+                            } else {
+                                await store.startImageOCRBackfill()
+                            }
+                        }
+                    }
+                    .buttonStyle(PasketButtonStyle())
+                    .disabled(!status.isEnabled || (!hasPendingBatch && status.unindexedCount == 0))
+                    .accessibilityIdentifier("existingImageIndexingAction")
+                }
+                if status.isEnabled, status.backfillTotal > 0 {
+                    backfillProgress(status)
+                }
+                if let error = store.imageOCRError {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("imageTextSearchError")
+                }
+            }
+            .padding(12)
+            .modifier(SettingsCard())
+        }
+        .disabled(store.isDebugMode || store.isStorageBlocked || store.isLoading || store.isUpdatingImageOCRSettings)
+        .task { await store.refreshImageOCRStatus() }
+    }
+
+    private func backfillDetail(_ status: ClipboardOCRStatus) -> String {
+        if !status.isEnabled { return "Turn on image text search to index older images." }
+        if status.backfillRemaining > 0 { return "Older images become searchable as they’re processed." }
+        let count = status.unindexedCount
+        if count == 0 { return "Existing images are up to date." }
+        return count == 1 ? "1 older image is ready to index." : "\(count.formatted()) older images are ready to index."
+    }
+
+    private func backfillProgress(_ status: ClipboardOCRStatus) -> some View {
+        let processed = status.backfillTotal - status.backfillRemaining
+        let counts = "\(processed.formatted()) of \(status.backfillTotal.formatted()) processed"
+        let detail = status.backfillRemaining == 0 ? "Indexing complete" : (status.isBackfillPaused ? "Paused · \(counts)" : counts)
+        return VStack(alignment: .leading, spacing: 4) {
+            ProgressView(value: Double(processed), total: Double(status.backfillTotal))
+                .accessibilityLabel("Existing image indexing progress")
+                .accessibilityValue(detail)
+                .accessibilityIdentifier("existingImageIndexingProgress")
+            Text(detail)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .accessibilityHidden(true)
+        }
     }
 }
 

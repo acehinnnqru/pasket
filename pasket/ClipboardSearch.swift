@@ -8,12 +8,14 @@ nonisolated struct ClipboardSearch {
 
     let query: String
     let level: Level
+    private let queryIsSingleLine: Bool
     private let tokens: [Token]
     var isEmpty: Bool { query.isEmpty }
 
     init(_ query: String, level: Level = .fuzzy) {
         self.level = level
         self.query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        queryIsSingleLine = self.query.rangeOfCharacter(from: .newlines) == nil
         var seen: Set<String> = []
         tokens = self.query.split(whereSeparator: \.isWhitespace).compactMap { part in
             let text = String(part)
@@ -22,17 +24,20 @@ nonisolated struct ClipboardSearch {
     }
 
     // Zero excludes a record; higher ranks precede lower ranks before pagination.
-    func rank(fields: [String]) -> Double {
+    func rank(fields: [String], imageText: @autoclosure () -> String = "") -> Double {
         guard !isEmpty else { return 3 }
         // Every field uses the same boundaries, including bodies containing several file paths.
         let fields = fields.flatMap { $0.components(separatedBy: .newlines) }
         if fields.contains(where: { $0.localizedStandardContains(query) }) { return 3 }
+        let imageText = imageText()
+        if queryIsSingleLine, containsLiteral(query, inImageText: imageText) { return 3 }
         var usesInitials = false
         var usesSubsequence = false
         var totalGap = 0
         var preparedFields: [SearchField]?
         for token in tokens {
             if fields.contains(where: { $0.localizedStandardContains(token.text) }) { continue }
+            if token.text != query, containsLiteral(token.text, inImageText: imageText) { continue }
             guard level != .literal else { return 0 }
             let prepared = preparedFields ?? fields.map(SearchField.init)
             preparedFields = prepared
@@ -53,6 +58,15 @@ nonisolated struct ClipboardSearch {
 
     func rank(_ item: ClipboardItem) -> Double {
         rank(fields: [item.title, item.content, item.source.name, item.source.bundleIdentifier ?? ""])
+    }
+
+    private func containsLiteral(_ value: String, inImageText text: String) -> Bool {
+        // Search the transcript directly so a miss avoids constructing or folding every recognized line.
+        guard !text.isEmpty, let range = text.localizedStandardRange(of: value) else { return false }
+        if text[range].unicodeScalars.contains(where: CharacterSet.newlines.contains) {
+            return text.components(separatedBy: .newlines).contains { $0.localizedStandardContains(value) }
+        }
+        return true
     }
 
     private static func fold(_ text: String) -> String {

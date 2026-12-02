@@ -30,6 +30,11 @@ matches (`hlo` finds `hello`). Ordinary matches appear first; scroll to the end 
 matches stay within a line with limited character gaps. Filter by content type, browse entries grouped by
 date, and preview text and images before choosing what to paste.
 
+On Macs that support Live Text, drag over words in a static image preview to copy
+them as text. Turn on **Search Text in Images** in Settings to find newly saved
+images by their text. Choose **Index Existing Images** to search older images too.
+Recognition runs on your Mac.
+
 Open Pasket from the menu bar or your own shortcut. Start typing to search, use
 the arrow keys to choose an entry, and press **Return** to paste into the app you
 were using. **Escape** closes history and takes you back to your work.

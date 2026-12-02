@@ -28,6 +28,27 @@ nonisolated struct ClipboardResultSnapshot: Sendable {
     var page: ClipboardPage
 }
 
+nonisolated struct ClipboardOCRStatus: Equatable, Sendable {
+    var isEnabled = false
+    var unindexedCount = 0
+    var backfillTotal = 0
+    var backfillRemaining = 0
+    var isBackfillPaused = false
+}
+
+nonisolated struct ClipboardOCRJob: Sendable {
+    let id: UUID
+    let imageURL: URL
+    let isBackfill: Bool
+    fileprivate let token: String
+}
+
+nonisolated enum ClipboardOCRResult: Sendable {
+    case text(String)
+    case unavailable
+    case failed
+}
+
 nonisolated enum ClipboardStorageError: LocalizedError {
     case unsupportedVersion, invalidImage, largeImage, invalidHistory, missingImage, imageBudget, invalidRetention
 
@@ -45,6 +66,10 @@ nonisolated enum ClipboardStorageError: LocalizedError {
 }
 
 actor ClipboardPersistence {
+    private enum OCRState: Int {
+        case unindexed, new, backfill, indexed, unavailable, failed
+    }
+
     let directory: URL
     private var committedImageNames: Set<String> = []
     private var pendingImages: [UUID: Set<String>] = [:]
@@ -100,6 +125,7 @@ actor ClipboardPersistence {
         let database = try openDatabase()
         try database.transaction {
             try database.execute("DELETE FROM items")
+            try resetImageOCRBackfill(in: database)
             for item in history.items.reversed() { try upsert(item, in: database) }
             try writeSettings(history, in: database)
             try enforceLimits(in: database)
@@ -113,7 +139,7 @@ actor ClipboardPersistence {
         try database.transaction {
             for mutation in mutations {
                 switch mutation {
-                case .upsert(let item): try upsert(item, in: database)
+                case .upsert(let item): try upsert(item, in: database, isCapture: true)
                 case .touch(let id, let date):
                     if var item = try item(id, in: database) {
                         item.copiedAt = date
@@ -126,7 +152,9 @@ actor ClipboardPersistence {
                     for id in try unavailableFileIDs(in: database) {
                         try database.execute("DELETE FROM items WHERE id = ?", [.text(id)])
                     }
-                case .clear: try database.execute("DELETE FROM items")
+                case .clear:
+                    try database.execute("DELETE FROM items")
+                    try resetImageOCRBackfill(in: database)
                 case .completeImageImport: break
                 case let .settings(paused):
                     var history = try settings(in: database)
@@ -148,6 +176,140 @@ actor ClipboardPersistence {
     }
 
     func item(_ id: UUID) throws -> ClipboardItem? { try item(id, in: openDatabase()) }
+
+    func imageOCRStatus() throws -> ClipboardOCRStatus {
+        try imageOCRStatus(in: openDatabase())
+    }
+
+    func setImageOCREnabled(_ enabled: Bool) throws -> ClipboardOCRStatus {
+        let database = try openDatabase()
+        try database.transaction {
+            try database.execute("UPDATE image_ocr_settings SET is_enabled = ? WHERE id = 1",
+                                 [.integer(enabled ? 1 : 0)])
+            if !enabled {
+                try resetImageOCRBackfill(in: database)
+                try database.execute("""
+                    UPDATE items SET ocr_state = 0, ocr_token = '', ocr_text = ''
+                    WHERE ocr_state != 0
+                    """)
+            }
+        }
+        return try imageOCRStatus(in: database)
+    }
+
+    func startImageOCRBackfill() throws -> ClipboardOCRStatus {
+        let database = try openDatabase()
+        try database.transaction {
+            let current = try imageOCRStatus(in: database)
+            guard current.isEnabled, current.backfillRemaining == 0, current.unindexedCount > 0 else { return }
+            try database.execute("""
+                UPDATE items SET ocr_state = \(OCRState.backfill.rawValue), ocr_token = hex(randomblob(16))
+                WHERE \(Self.unindexedImagePredicate)
+                """)
+            let total = try database.integer("SELECT changes()")
+            try database.execute("UPDATE image_ocr_settings SET backfill_total = ?, backfill_paused = 0 WHERE id = 1",
+                                 [.integer(total)])
+        }
+        return try imageOCRStatus(in: database)
+    }
+
+    func setImageOCRBackfillPaused(_ paused: Bool) throws -> ClipboardOCRStatus {
+        let database = try openDatabase()
+        try database.execute("UPDATE image_ocr_settings SET backfill_paused = ? WHERE id = 1 AND is_enabled = 1",
+                             [.integer(paused ? 1 : 0)])
+        return try imageOCRStatus(in: database)
+    }
+
+    func nextImageOCRJob(includeBackfill: Bool) throws -> ClipboardOCRJob? {
+        let database = try openDatabase()
+        let backfill = includeBackfill
+            ? try database.integer("SELECT backfill_paused FROM image_ocr_settings WHERE id = 1") == 0
+            : false
+        let pending = backfill ? "\(OCRState.new.rawValue), \(OCRState.backfill.rawValue)" : "\(OCRState.new.rawValue)"
+        var job: ClipboardOCRJob?
+        try database.query("""
+            SELECT id, image_name, ocr_token, ocr_state FROM items
+            WHERE \(Self.staticImagePredicate) AND ocr_state IN (\(pending))
+            ORDER BY ocr_state, copied_at DESC, position DESC, id LIMIT 1
+            """) { row in
+            let fileName = ClipboardDatabase.text(row, 1)
+            guard let id = UUID(uuidString: ClipboardDatabase.text(row, 0)),
+                  fileName.hasSuffix(".png"), isManagedImageName(fileName), !fileName.hasSuffix(".thumb.png") else {
+                throw ClipboardStorageError.invalidHistory
+            }
+            job = ClipboardOCRJob(id: id, imageURL: mediaDirectory.appendingPathComponent(fileName),
+                                  isBackfill: ClipboardDatabase.int(row, 3) == OCRState.backfill.rawValue,
+                                  token: ClipboardDatabase.text(row, 2))
+        }
+        return job
+    }
+
+    func finishImageOCR(_ result: ClipboardOCRResult, for job: ClipboardOCRJob) throws -> Bool {
+        try Task.checkCancellation()
+        let database = try openDatabase()
+        let readable = FileManager.default.isReadableFile(atPath: job.imageURL.path)
+        let state: OCRState
+        let text: String
+        switch result {
+        case .text(let recognized) where readable:
+            state = .indexed
+            // Bound searchable text from unusually dense screenshots.
+            text = String(decoding: recognized.utf8.prefix(16 * 1024), as: UTF8.self)
+        case .failed where readable:
+            state = .failed
+            text = ""
+        case .unavailable where readable:
+            // A recopy can restore the file while recognition is reading it. Leave the job queued.
+            return false
+        default:
+            state = .unavailable
+            text = ""
+        }
+        try database.execute("""
+            UPDATE items SET ocr_state = ?, ocr_token = '', ocr_text = ?
+            WHERE id = ? AND ocr_token = ? AND image_name = ?
+            """, [.integer(state.rawValue), .text(text), .text(job.id.uuidString),
+                  .text(job.token), .text(job.imageURL.lastPathComponent)])
+        return try database.integer("SELECT changes()") > 0
+    }
+
+    func invalidateImageOCR(id: UUID, image: ClipboardImage) throws -> Bool {
+        guard !image.isGIF, validImageNames(image), !hasImage(image) else { return false }
+        let database = try openDatabase()
+        try database.execute("""
+            UPDATE items SET ocr_state = \(OCRState.unavailable.rawValue), ocr_token = '', ocr_text = ''
+            WHERE id = ? AND image_name = ? AND ocr_state != \(OCRState.unavailable.rawValue)
+                AND (SELECT is_enabled FROM image_ocr_settings WHERE id = 1) = 1
+            """, [.text(id.uuidString), .text(image.fileName)])
+        return try database.integer("SELECT changes()") > 0
+    }
+
+    private static let staticImagePredicate = "kind = 'image' AND image_name GLOB '*.png'"
+    private static let unindexedImagePredicate = """
+        \(staticImagePredicate) AND ocr_state IN (\(OCRState.unindexed.rawValue), \(OCRState.failed.rawValue))
+        """
+
+    private func resetImageOCRBackfill(in database: ClipboardDatabase) throws {
+        try database.execute("UPDATE image_ocr_settings SET backfill_total = 0, backfill_paused = 0 WHERE id = 1")
+    }
+
+    private func imageOCRStatus(in database: ClipboardDatabase) throws -> ClipboardOCRStatus {
+        var status = ClipboardOCRStatus()
+        try database.query("SELECT is_enabled, backfill_total, backfill_paused FROM image_ocr_settings WHERE id = 1") {
+            status.isEnabled = ClipboardDatabase.int($0, 0) == 1
+            status.backfillTotal = ClipboardDatabase.int($0, 1)
+            status.isBackfillPaused = ClipboardDatabase.int($0, 2) == 1
+        }
+        guard status.isEnabled else { return status }
+        status.unindexedCount = try database.integer("SELECT COUNT(*) FROM items WHERE " + Self.unindexedImagePredicate)
+        if status.backfillTotal > 0 {
+            status.backfillRemaining = try database.integer("""
+                SELECT COUNT(*) FROM items WHERE \(Self.staticImagePredicate) AND ocr_state = \(OCRState.backfill.rawValue)
+                """)
+        }
+        status.isBackfillPaused = status.backfillRemaining > 0 && status.isBackfillPaused
+        return status
+    }
 
     func page(query: String = "", filter: ClipboardFilter = .all, limit: Int = 50, offset: Int = 0,
               level: ClipboardSearch.Level = .fuzzy) throws -> ClipboardPage {
@@ -214,14 +376,16 @@ actor ClipboardPersistence {
         let search = ClipboardSearch(query, level: level)
         var predicates: [String] = []
         var values: [ClipboardDatabase.Value] = []
+        let ocrField = filter == .all || filter == .images ? "ocr_text" : "NULL"
+        let rank = "pasket_search_rank(title, content, source_name, source_bundle, \(ocrField))"
         if filter == .images { predicates.append("has_image_preview = 1") }
         else if let kind = filter.kind { predicates.append("kind = ?"); values.append(.text(kind.rawValue)) }
         if !search.isEmpty {
             try database.setSearch(search)
-            predicates.append("pasket_search_rank(title, content, source_name, source_bundle) > 0")
+            predicates.append(rank + " > 0")
         }
         let clause = predicates.isEmpty ? "" : " WHERE " + predicates.joined(separator: " AND ")
-        let ranking = search.isEmpty ? "" : "pasket_search_rank(title, content, source_name, source_bundle) DESC, "
+        let ranking = search.isEmpty ? "" : rank + " DESC, "
         return (clause, values, ranking + "copied_at DESC, position DESC, id")
     }
 
@@ -249,7 +413,7 @@ actor ClipboardPersistence {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let database = try ClipboardDatabase(url: databaseURL)
         let version = try database.integer("PRAGMA user_version")
-        guard version <= 1 else { throw ClipboardStorageError.unsupportedVersion }
+        guard version <= 2 else { throw ClipboardStorageError.unsupportedVersion }
         guard version >= 0 else { throw ClipboardStorageError.invalidHistory }
         if version == 0 {
             guard try database.integer("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'") == 0 else {
@@ -273,10 +437,16 @@ actor ClipboardPersistence {
                 try database.execute("CREATE INDEX items_recency ON items(copied_at DESC, position DESC, id)")
                 try database.execute("CREATE INDEX items_kind_recency ON items(kind, copied_at DESC, position DESC, id)")
                 try database.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id = 1), payload BLOB NOT NULL)")
+                try addImageOCRSchema(in: database)
                 for item in history.items.reversed() { try upsert(item, in: database) }
                 try writeSettings(history, in: database)
                 try enforceLimits(in: database)
-                try database.execute("PRAGMA user_version = 1")
+                try database.execute("PRAGMA user_version = 2")
+            }
+        } else if version == 1 {
+            try database.transaction {
+                try addImageOCRSchema(in: database)
+                try database.execute("PRAGMA user_version = 2")
             }
         }
         // Only collect media after the schema and any legacy import have committed.
@@ -286,6 +456,25 @@ actor ClipboardPersistence {
         }
         hasOpenedDatabase = true
         return database
+    }
+
+    private func addImageOCRSchema(in database: ClipboardDatabase) throws {
+        try database.execute("ALTER TABLE items ADD COLUMN ocr_state INTEGER NOT NULL DEFAULT 0")
+        try database.execute("ALTER TABLE items ADD COLUMN ocr_token TEXT NOT NULL DEFAULT ''")
+        try database.execute("ALTER TABLE items ADD COLUMN ocr_text TEXT NOT NULL DEFAULT ''")
+        try database.execute("""
+            CREATE TABLE image_ocr_settings (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                is_enabled INTEGER NOT NULL DEFAULT 0,
+                backfill_total INTEGER NOT NULL DEFAULT 0,
+                backfill_paused INTEGER NOT NULL DEFAULT 0
+            )
+            """)
+        try database.execute("INSERT INTO image_ocr_settings(id) VALUES (1)")
+        try database.execute("""
+            CREATE INDEX items_image_ocr_queue ON items(ocr_state, copied_at DESC, position DESC, id)
+            WHERE \(Self.staticImagePredicate)
+            """)
     }
 
     private func settings(in database: ClipboardDatabase) throws -> ClipboardHistory {
@@ -312,7 +501,7 @@ actor ClipboardPersistence {
         return item
     }
 
-    private func upsert(_ incoming: ClipboardItem, in database: ClipboardDatabase) throws {
+    private func upsert(_ incoming: ClipboardItem, in database: ClipboardDatabase, isCapture: Bool = false) throws {
         var item = incoming
         try database.query("SELECT id FROM items WHERE fingerprint = ?", [.text(item.fingerprint)]) {
             guard let id = UUID(uuidString: ClipboardDatabase.text($0, 0)) else { throw ClipboardStorageError.invalidHistory }
@@ -327,20 +516,35 @@ actor ClipboardPersistence {
         var summary = item
         summary.content = String(item.content.prefix(500))
         let encoder = JSONEncoder()
+        let queuesOCR = isCapture && item.image?.isGIF == false
+            ? try database.integer("SELECT is_enabled FROM image_ocr_settings WHERE id = 1") == 1
+            : false
+        let replaceOCR = """
+            items.fingerprint != excluded.fingerprint OR items.image_name != excluded.image_name
+            OR (excluded.ocr_state = \(OCRState.new.rawValue) AND items.ocr_state IN (
+                \(OCRState.unindexed.rawValue), \(OCRState.unavailable.rawValue), \(OCRState.failed.rawValue)))
+            """
         try database.execute("""
-            INSERT INTO items VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO items(id, fingerprint, kind, title, content, source_name, source_bundle, copied_at, position,
+                has_image_preview, text_bytes, image_bytes, image_name, thumbnail_name, summary, payload, ocr_state, ocr_token)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 fingerprint=excluded.fingerprint, kind=excluded.kind, title=excluded.title, content=excluded.content,
                 source_name=excluded.source_name, source_bundle=excluded.source_bundle, copied_at=excluded.copied_at,
                 position=excluded.position, has_image_preview=excluded.has_image_preview,
                 text_bytes=excluded.text_bytes, image_bytes=excluded.image_bytes,
                 image_name=excluded.image_name, thumbnail_name=excluded.thumbnail_name,
-                summary=excluded.summary, payload=excluded.payload
+                summary=excluded.summary, payload=excluded.payload,
+                ocr_state=CASE WHEN \(replaceOCR) THEN excluded.ocr_state ELSE items.ocr_state END,
+                ocr_token=CASE WHEN \(replaceOCR) THEN excluded.ocr_token ELSE items.ocr_token END,
+                ocr_text=CASE WHEN \(replaceOCR) THEN '' ELSE items.ocr_text END
             """, [.text(item.id.uuidString), .text(item.fingerprint), .text(item.kind.rawValue), .text(item.title), .text(item.content),
                   .text(item.source.name), .text(item.source.bundleIdentifier ?? ""), .real(item.copiedAt.timeIntervalSinceReferenceDate),
                   .integer(position), .integer(item.hasImagePreview ? 1 : 0), .integer(item.textByteCount), .integer(item.imageByteCount),
                   .text(item.image?.fileName ?? ""), .text(item.image?.thumbnailName ?? ""),
-                  .blob(try encoder.encode(summary)), .blob(try encoder.encode(item))])
+                  .blob(try encoder.encode(summary)), .blob(try encoder.encode(item)),
+                  .integer(queuesOCR ? OCRState.new.rawValue : OCRState.unindexed.rawValue),
+                  .text(queuesOCR ? UUID().uuidString : "")])
     }
 
     private func enforceLimits(in database: ClipboardDatabase) throws {
@@ -391,7 +595,7 @@ actor ClipboardPersistence {
             SELECT id, copied_at, text_bytes, image_bytes,
                 length(payload) + length(summary) + length(CAST(content AS BLOB))
                 + length(CAST(title AS BLOB)) + length(CAST(source_name AS BLOB))
-                + length(CAST(source_bundle AS BLOB)) + length(CAST(fingerprint AS BLOB)),
+                + length(CAST(source_bundle AS BLOB)) + length(CAST(fingerprint AS BLOB)) + length(CAST(ocr_text AS BLOB)),
                 image_name, thumbnail_name
             FROM items ORDER BY copied_at DESC, position DESC, id
             """) { row in

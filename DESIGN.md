@@ -294,6 +294,12 @@ Animated GIFs play in the selected item's visible preview. Row thumbnails use th
 frame, and Reduce Motion shows that frame in the preview as well. Playback stops when
 the preview is removed or its window is hidden or fully covered.
 
+Supported static previews use system Live Text to select recognized text directly on the
+bitmap. The selection uses the same aspect-fit rectangle as the bitmap. Hovering over
+selectable text shows the system I-beam cursor. Command-C copies the selected text.
+Escape clears the selection and returns focus to search, and Return
+pastes the selected history item. Keep the selection scoped to the current preview.
+
 Custom picker, paste, and more-action menus share `PasketMenuItemStyle`. Grouped menus
 use a primary hover fill at 0.04 opacity and a pressed fill at 0.08; picker
 options use the accent interaction treatment described above. Selected options also have an
@@ -337,6 +343,9 @@ pressed, selected, focused, and disabled states as applicable. Check wrapping, k
 operation, accessible labels, and Reduce Motion when the change affects them.
 For animated image previews, verify playback, transparency, and aspect-fit resizing.
 Check static thumbnails, selection changes, window dismissal, and the Reduce Motion fallback.
+For Live Text previews, verify the I-beam over recognized text, direct dragging and
+Command-C, aspect-fit alignment after resizing, and that clicking search or changing
+items clears the preview selection.
 For surface changes, also review both app appearances and the system's Clear/Tinted,
 Reduce Transparency, and Increase Contrast settings. Check that switching appearances
 keeps open-window content and keyboard focus intact, and that menus remain readable.

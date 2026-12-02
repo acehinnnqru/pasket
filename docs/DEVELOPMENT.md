@@ -334,6 +334,22 @@ ignores case and diacritics. Fields are split at Unicode newline boundaries befo
 a single keyword cannot combine characters from different fields or lines. Multiple keywords may
 match different lines or fields. This applies equally to text and newline-separated file paths.
 
+**Search Text in Images** is off by default. Enabling it queues newly copied static images
+after history saves them. **Index Existing Images** queues older saved images separately,
+with progress and pause or resume in Settings. Jobs resume after relaunch and prioritize new
+captures. A single utility task runs Vision on device, and backfill waits for foreground
+history activity to finish before claiming another image. The matcher uses completed OCR text for
+literal keywords, including keywords combined with source metadata. It merges refreshes
+into the active search. Duplicate images reuse completed recognition, including empty
+results. Start another backfill to retry failed recognition. The index is cleared when
+the feature is disabled. Deleting an image or
+removing it through retention removes its recognized text, and discovering a missing
+image withdraws its OCR match. OCR text is stored separately from the original image payload.
+
+VisionKit Live Text in the selected static preview runs on demand, independently of search.
+Drag over text and press Command-C to copy it. The bottom **Paste** action uses the
+original image. Devices without Live Text support use the ordinary image preview.
+
 Search loads progressively: first literal phrases and keyword matches, then word initials, then
 bounded ordered subsequences (`hlo` matches `hello`). Each level scans the complete filtered history
 before pagination. An empty level automatically falls through to the next nonempty level. Otherwise,

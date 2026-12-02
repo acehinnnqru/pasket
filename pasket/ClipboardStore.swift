@@ -78,6 +78,9 @@ final class ClipboardStore {
     private(set) var previewAnimatedImage: NSImage?
     private(set) var missingPreviews: Set<UUID> = []
     private(set) var unavailableItems: Set<UUID> = []
+    private(set) var imageOCRStatus = ClipboardOCRStatus()
+    private(set) var isUpdatingImageOCRSettings = false
+    private(set) var imageOCRError: String?
 
     #if DEBUG
     private(set) var isDebugMode = false
@@ -100,6 +103,12 @@ final class ClipboardStore {
     @ObservationIgnored private let monitor: ClipboardMonitor
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var captureTask: Task<Void, Never>?
+    @ObservationIgnored private var imageOCRTask: Task<Void, Never>?
+    @ObservationIgnored private var imageOCRWorkRequested = false
+    @ObservationIgnored private var imageOCRSettingsRevision = 0
+    @ObservationIgnored private var imageOCRBackfillAfter = ContinuousClock.now
+    @ObservationIgnored private var imageOCRRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var imageOCRResultsDirty = false
     @ObservationIgnored private var captureGeneration = 0
     @ObservationIgnored private var storageBlocked = false
     @ObservationIgnored private var hasStarted = false
@@ -198,11 +207,14 @@ final class ClipboardStore {
         monitor.setPaused(shouldPauseMonitoring)
         await refreshFileAvailability()
         if !stopRequested { startRetentionChecks() }
+        requestImageOCRWork()
     }
 
     func stop() {
         pasteQueue.cancel()
         stopRequested = true
+        imageOCRTask?.cancel()
+        cancelImageOCRSearchRefresh()
         monitor.stop()
         retentionTimer?.invalidate()
         retentionTimer = nil
@@ -215,6 +227,7 @@ final class ClipboardStore {
         monitor.start()
         monitor.setPaused(shouldPauseMonitoring)
         startRetentionChecks()
+        requestImageOCRWork()
     }
 
     private func load() async {
@@ -242,15 +255,216 @@ final class ClipboardStore {
             storageError = "Could not load history. \(error.localizedDescription) Collection is stopped. Retry after checking the history file."
         }
         isLoading = false
+        if !storageBlocked { await refreshImageOCRStatus() }
     }
 
     func retryStorage() async {
         if storageBlocked {
             await load()
             monitor.setPaused(shouldPauseMonitoring)
+            requestImageOCRWork()
         } else {
             persist([])
             await saveTask?.value
+        }
+    }
+
+    func setImageOCREnabled(_ enabled: Bool) async {
+        await updateImageOCRSettings { try await $0.setImageOCREnabled(enabled) }
+    }
+
+    func startImageOCRBackfill() async {
+        await updateImageOCRSettings { try await $0.startImageOCRBackfill() }
+    }
+
+    func setImageOCRBackfillPaused(_ paused: Bool) async {
+        await updateImageOCRSettings { try await $0.setImageOCRBackfillPaused(paused) }
+    }
+
+    private func updateImageOCRSettings(
+        _ update: (ClipboardPersistence) async throws -> ClipboardOCRStatus
+    ) async {
+        guard !isLoading, !storageBlocked, !isDebugMode, !isUpdatingImageOCRSettings else { return }
+        isUpdatingImageOCRSettings = true
+        imageOCRSettingsRevision += 1
+        do {
+            let wasEnabled = imageOCRStatus.isEnabled
+            imageOCRStatus = try await update(persistence)
+            imageOCRError = nil
+            if wasEnabled && !imageOCRStatus.isEnabled {
+                imageOCRTask?.cancel()
+                requestImageOCRSearchRefresh()
+            }
+        } catch {
+            imageOCRError = "Could not update image text search. \(error.localizedDescription)"
+        }
+        isUpdatingImageOCRSettings = false
+        requestImageOCRWork()
+    }
+
+    func refreshImageOCRStatus() async {
+        guard !isLoading, !storageBlocked, !isDebugMode, !isUpdatingImageOCRSettings else { return }
+        let revision = imageOCRSettingsRevision
+        do {
+            let status = try await persistence.imageOCRStatus()
+            if revision == imageOCRSettingsRevision, imageOCRStatus != status { imageOCRStatus = status }
+        } catch {
+            if revision == imageOCRSettingsRevision {
+                imageOCRError = "Could not read image text search settings. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private var canRunImageOCR: Bool {
+        hasStarted && !isLoading && !stopRequested && !storageBlocked && !isDebugMode
+            && !isUpdatingImageOCRSettings && imageOCRStatus.isEnabled
+    }
+
+    private var historyIsBusy: Bool {
+        isSearching || isLoadingMore || isLoadingBroaderMatches || isCopying || pasteQueue.isPasting
+            || isApplyingRetention || !pendingMutations.isEmpty
+    }
+
+    private var canRunImageOCRBackfill: Bool {
+        !historyIsBusy && !imageOCRStatus.isBackfillPaused && ContinuousClock.now >= imageOCRBackfillAfter
+    }
+
+    private func deferImageOCRBackfill() {
+        imageOCRBackfillAfter = ContinuousClock.now + .milliseconds(350)
+    }
+
+    private func affectsImageOCR(_ mutation: ClipboardMutation) -> Bool {
+        switch mutation {
+        case .upsert(let item): item.image != nil
+        case .deleteFingerprint(let fingerprint): fingerprint.hasPrefix("image:")
+        case .delete, .clear, .maintenance: true
+        default: false
+        }
+    }
+
+    private func requestImageOCRWork() {
+        guard canRunImageOCR else { return }
+        imageOCRWorkRequested = true
+        guard imageOCRTask == nil else { return }
+        imageOCRTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer {
+                imageOCRTask = nil
+                if imageOCRWorkRequested { requestImageOCRWork() }
+            }
+            imageOCRWorkRequested = false
+            await runImageOCR()
+        }
+    }
+
+    private func runImageOCR() async {
+        do {
+            while canRunImageOCR, !Task.isCancelled {
+                if historyIsBusy {
+                    try await Task.sleep(for: .milliseconds(250))
+                    continue
+                }
+                let includeBackfill = canRunImageOCRBackfill
+                guard let job = try await persistence.nextImageOCRJob(includeBackfill: includeBackfill) else {
+                    await refreshImageOCRStatus()
+                    guard !includeBackfill, imageOCRStatus.backfillRemaining > 0,
+                          !imageOCRStatus.isBackfillPaused else { return }
+                    try await Task.sleep(for: .milliseconds(250))
+                    continue
+                }
+                guard canRunImageOCR, !Task.isCancelled else { return }
+                if historyIsBusy || (job.isBackfill && !canRunImageOCRBackfill) {
+                    try await Task.sleep(for: .milliseconds(250))
+                    continue
+                }
+                let recognition = Task.detached(priority: .utility) { await ClipboardImageOCR.recognize(job.imageURL) }
+                let result = await withTaskCancellationHandler {
+                    await recognition.value
+                } onCancel: {
+                    recognition.cancel()
+                }
+                guard canRunImageOCR, !Task.isCancelled else { return }
+                if try await persistence.finishImageOCR(result, for: job) {
+                    switch result {
+                    case .text(let text):
+                        if isSearchingImageHistory, query.split(whereSeparator: \.isWhitespace).contains(where: {
+                            text.localizedStandardContains($0)
+                        }) {
+                            requestImageOCRSearchRefresh()
+                        }
+                    case .unavailable:
+                        markImageUnavailable(job.id)
+                    case .failed:
+                        imageOCRError = "Some images could not be recognized. Use Index Existing Images to retry."
+                    }
+                    if job.isBackfill { await refreshImageOCRStatus() }
+                }
+                try await Task.sleep(for: .milliseconds(150))
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            imageOCRError = "Could not index images. \(error.localizedDescription)"
+        }
+    }
+
+    private func withdrawUnavailableImage(_ id: UUID, image: ClipboardImage) async {
+        guard !storageBlocked, !isDebugMode else { return }
+        do {
+            if try await persistence.invalidateImageOCR(id: id, image: image) {
+                markImageUnavailable(id)
+                requestImageOCRSearchRefresh()
+            }
+        } catch {
+            imageOCRError = "Could not update image text search. \(error.localizedDescription)"
+        }
+    }
+
+    private func markImageUnavailable(_ id: UUID) {
+        guard items.contains(where: { $0.id == id }) else { return }
+        unavailableItems.insert(id)
+        missingPreviews.insert(id)
+        thumbnails[id] = nil
+        thumbnailOrder.removeAll { $0 == id }
+        if previewID == id { clearPreview() }
+    }
+
+    private var isSearchingImageHistory: Bool {
+        (filter == .all || filter == .images) && !ClipboardSearch(query).isEmpty
+    }
+
+    private func cancelImageOCRSearchRefresh() {
+        imageOCRResultsDirty = false
+        imageOCRRefreshTask?.cancel()
+    }
+
+    private func requestImageOCRSearchRefresh() {
+        guard isSearchingImageHistory, !isDebugMode, !stopRequested, !storageBlocked, !isLoading else { return }
+        imageOCRResultsDirty = true
+        guard imageOCRRefreshTask == nil else { return }
+        imageOCRRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                let needsRefresh = imageOCRResultsDirty
+                imageOCRResultsDirty = false
+                imageOCRRefreshTask = nil
+                if needsRefresh { requestImageOCRSearchRefresh() }
+            }
+            do {
+                while imageOCRResultsDirty && isSearchingImageHistory {
+                    try await Task.sleep(for: .milliseconds(350))
+                    guard isSearchingImageHistory, !storageBlocked, !isLoading, !isDebugMode else { return }
+                    if historyIsBusy { continue }
+                    imageOCRResultsDirty = false
+                    queryGeneration += 1
+                    try await refreshResults()
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                imageOCRResultsDirty = false
+                imageOCRError = "Could not refresh image text search. \(error.localizedDescription)"
+            }
         }
     }
 
@@ -289,6 +503,7 @@ final class ClipboardStore {
                 retentionSettings = settings
                 needsRetentionReview = false
                 try await refreshResults()
+                if imageOCRStatus.isEnabled { requestImageOCRWork() }
             }
         } catch {
             retentionError = "Could not apply history limits. \(error.localizedDescription)"
@@ -389,6 +604,11 @@ final class ClipboardStore {
         captureGeneration += 1
         debugItems = enabled ? ClipboardSamples.makeItems() : []
         isDebugMode = enabled
+        if enabled {
+            imageOCRTask?.cancel()
+            cancelImageOCRSearchRefresh()
+        }
+        else { requestImageOCRWork() }
         queryGeneration += 1
         queryTask?.cancel()
         isSearching = false
@@ -595,6 +815,18 @@ final class ClipboardStore {
         await copyItems([id], requestIsCurrent: isCurrent)
     }
 
+    @discardableResult
+    func copyImagePreviewText(_ text: String) -> Bool {
+        guard !text.isEmpty, !isCopying, !pasteQueue.isPasting else { return false }
+        pasteQueue.cancel()
+        copiedChangeCount = nil
+        pasteboard.clearContents()
+        let copied = pasteboard.setString(text, forType: .string)
+        monitor.checkpoint()
+        copyError = copied ? nil : "Could not copy the selected image text."
+        return copied
+    }
+
     private func copyItems(_ requestedIDs: [UUID]? = nil, separator: ClipboardTextSeparator = .newline,
                            reversed: Bool = false, requestIsCurrent: () -> Bool = { true }) async -> Bool {
         guard !isDebugMode, !isCopying, !isLoading else { return false }
@@ -704,6 +936,9 @@ final class ClipboardStore {
             monitor.checkpoint()
             if fullItems.count == 1, let item = failingItem, item.kind == .file || item.kind == .image {
                 unavailableItems.insert(item.id)
+                if let image = item.image, case .missingImage? = error as? ClipboardStorageError {
+                    await withdrawUnavailableImage(item.id, image: image)
+                }
             }
             copyError = failingItem?.kind == .file
                 ? "A file is unavailable. Copy the original files again or remove the unavailable entry."
@@ -765,7 +1000,10 @@ final class ClipboardStore {
         } catch {
             let available = await isImageAvailable(item)
             if thumbnailRequests[item.id] == thumbnailRequest, items.contains(where: { $0.id == item.id }) {
-                if !available { unavailableItems.insert(item.id) }
+                if !available {
+                    unavailableItems.insert(item.id)
+                    if let image = item.image { await withdrawUnavailableImage(item.id, image: image) }
+                }
             }
         }
     }
@@ -823,7 +1061,10 @@ final class ClipboardStore {
             let available = await isImageAvailable(item)
             guard !Task.isCancelled, previewRequestID == requestID, selectedItem?.id == item.id else { return }
             missingPreviews.insert(item.id)
-            if !available { unavailableItems.insert(item.id) }
+            if !available {
+                unavailableItems.insert(item.id)
+                if let image = item.image { await withdrawUnavailableImage(item.id, image: image) }
+            }
         }
     }
 
@@ -876,6 +1117,7 @@ final class ClipboardStore {
 
     private func enqueue(_ capture: ClipboardCapture) {
         guard !isDebugMode else { return }
+        deferImageOCRBackfill()
         pasteQueue.cancel()
         let previous = captureTask
         let generation = captureGeneration
@@ -919,8 +1161,9 @@ final class ClipboardStore {
         }
         // Only external captures enter a batch; pasting old history also updates copiedAt.
         recentCopies.record(recent.id, at: recent.copiedAt)
-        if recent.kind == .file {
-            fileAvailabilityGeneration += 1
+        let restoredImage = recent.image != nil && (unavailableItems.contains(recent.id) || missingPreviews.contains(recent.id))
+        if recent.kind == .file || restoredImage {
+            if recent.kind == .file { fileAvailabilityGeneration += 1 }
             unavailableItems.remove(recent.id)
             missingPreviews.remove(recent.id)
             thumbnails[recent.id] = nil
@@ -963,6 +1206,7 @@ final class ClipboardStore {
 
     private func persist(_ mutations: [ClipboardMutation]) {
         guard !storageBlocked else { return }
+        cancelImageOCRSearchRefresh()
         pendingMutations.append(contentsOf: mutations)
         queryGeneration += 1
         let previousSave = saveTask
@@ -977,6 +1221,7 @@ final class ClipboardStore {
                 }
                 storageError = nil
                 if pendingMutations.isEmpty { try await refreshResults() }
+                if imageOCRStatus.isEnabled, batch.contains(where: affectsImageOCR) { requestImageOCRWork() }
             } catch {
                 isSearching = false
                 storageError = "History could not be saved. Changes may be lost after quitting. \(error.localizedDescription)"
@@ -987,6 +1232,8 @@ final class ClipboardStore {
     @discardableResult
     private func scheduleReload() -> Bool {
         guard hasStarted, !isLoading, !storageBlocked, !isDebugMode, !isPreparingPresentation else { return false }
+        deferImageOCRBackfill()
+        cancelImageOCRSearchRefresh()
         loadedLimit = pageSize
         searchLevel = .literal
         resetsLoadedResults = true

@@ -201,6 +201,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             panel.backgroundColor = .clear
             panel.hasShadow = true
             panel.level = .floating
+            panel.acceptsMouseMovedEvents = true
             // Join the invoking desktop without remaining over other Spaces during a switch.
             panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             panel.isMovableByWindowBackground = false

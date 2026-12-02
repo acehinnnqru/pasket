@@ -1,10 +1,23 @@
 import AppKit
 import SwiftUI
 import Testing
+import VisionKit
 @testable import PasketCore
 
 @Suite(.serialized) @MainActor
 struct ClipboardImageCanvasTests {
+    @Test func liveTextContentRectUsesUnitCoordinatesAtBothAspectRatios() throws {
+        let view = ClipboardSelectableImageCanvas.PreviewView(frame: CGRect(x: 0, y: 0, width: 320, height: 320))
+        let overlay = try #require(view.subviews.compactMap { $0 as? ImageAnalysisOverlayView }.first)
+        #expect(view.contentsRect(for: overlay) == .zero)
+
+        view.setImage(try linedImage(), resetsSelection: false)
+        #expect(view.contentsRect(for: overlay) == CGRect(x: 0, y: 0.25, width: 1, height: 0.5))
+
+        view.setFrameSize(CGSize(width: 512, height: 128))
+        #expect(view.contentsRect(for: overlay) == CGRect(x: 0.25, y: 0, width: 0.5, height: 1))
+    }
+
     @Test func hostedGIFPreviewChangesFramesWhenThePanelAppears() async throws {
         _ = NSApplication.shared
         let image = try #require(NSImage(data: ClipboardTests.animatedGIF()))

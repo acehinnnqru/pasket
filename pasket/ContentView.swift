@@ -19,11 +19,17 @@ struct ContentView: View {
         let copiedAt: Date
     }
 
+    private struct PreviewTextSelection {
+        let preview: PreviewIdentity
+        let text: String
+    }
+
     private var previewIdentity: PreviewIdentity? {
         store.selectedItem.map { PreviewIdentity(id: $0.id, copiedAt: $0.copiedAt) }
     }
 
     @FocusState private var searchFocused: Bool
+    @State private var previewTextSelection: PreviewTextSelection?
     @State private var isFilterMenuPresented = false
     @State private var filterControlFrame: CGRect = .zero
     @State private var isMoreMenuPresented = false
@@ -45,6 +51,14 @@ struct ContentView: View {
     @State private var startsQueueAfterSetup = false
 
     private var isMenuPresented: Bool { isFilterMenuPresented || isMoreMenuPresented || isPasteMenuPresented }
+    private var selectedPreviewText: String? {
+        guard !searchFocused, !isMenuPresented, !isDialogPresented,
+              let previewTextSelection, previewTextSelection.preview == previewIdentity,
+              store.previewID == previewTextSelection.preview.id,
+              !store.missingPreviews.contains(previewTextSelection.preview.id) else { return nil }
+        return previewTextSelection.text
+    }
+
     private var orderedSelectedItems: [ClipboardItem] {
         reversePasteOrder ? Array(store.selectedItems.reversed()) : store.selectedItems
     }
@@ -149,6 +163,22 @@ struct ContentView: View {
                 }
             }) { event in
                 guard !isDialogPresented, !shortcuts.isRecording else { return false }
+                if let text = selectedPreviewText {
+                    let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+                    if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
+                        if !event.isARepeat { _ = store.copyImagePreviewText(text) }
+                        return true
+                    }
+                    if modifiers.isEmpty, event.keyCode == UInt16(kVK_Escape) {
+                        previewTextSelection = nil
+                        searchFocused = true
+                        return true
+                    }
+                    if modifiers.isEmpty, [UInt16(kVK_Return), UInt16(kVK_ANSI_KeypadEnter)].contains(event.keyCode) {
+                        if !event.isARepeat { copySelection() }
+                        return true
+                    }
+                }
                 if !isMenuPresented, searchFocused,
                    event.modifierFlags.intersection([.command, .control, .option, .shift]) == .shift,
                    event.keyCode == UInt16(kVK_Tab), store.canSelectRecentCopies() {
@@ -243,7 +273,7 @@ struct ContentView: View {
         }
     }
 
-    private var historySurface: some View {
+    private var historyContent: some View {
         historyLayout
         .task(id: previewIdentity) {
             await store.loadPreview(for: store.selectedItem)
@@ -259,6 +289,7 @@ struct ContentView: View {
             } catch {}
         }
         .onChange(of: store.presentationID) {
+            previewTextSelection = nil
             isOptionHeld = false
             isFilterMenuPresented = false
             isMoreMenuPresented = false
@@ -276,6 +307,14 @@ struct ContentView: View {
                 isShowingQueueSetup = false
             }
         }
+        .onChange(of: previewIdentity) { previewTextSelection = nil }
+        .onChange(of: searchFocused) { _, focused in
+            if focused { previewTextSelection = nil }
+        }
+    }
+
+    private var historySurface: some View {
+        historyContent
         .onChange(of: store.selectedIDs) {
             isInspectingSelection = false
             if store.selectedIDs.count < 2, isPasteMenuPresented { dismissMenus() }
@@ -625,12 +664,30 @@ struct ContentView: View {
     private func imagePreview(for item: ClipboardItem) -> some View {
         let isMissing = store.missingPreviews.contains(item.id)
         let showsPreview = !isMissing && store.previewID == item.id
+        let identity = PreviewIdentity(id: item.id, copiedAt: item.copiedAt)
+        let presentation = store.presentationID
+        let isGIF = item.image?.isGIF ?? (item.imageFile?.path.lowercased().hasSuffix(".gif") == true)
+        let allowsTextSelection = !isMissing && !isGIF && !store.isDebugMode && ClipboardSelectableImageCanvas.isSupported
         let unavailableMessage = store.unavailableItems.contains(item.id)
             ? (item.kind == .file ? "File unavailable" : "Image unavailable") : "Preview unavailable"
         return ClipboardImagePreview(image: showsPreview ? store.previewImage : nil,
                                      animatedImage: showsPreview ? store.previewAnimatedImage : nil,
-                                     unavailableMessage: isMissing ? unavailableMessage : nil)
-            .id(PreviewIdentity(id: item.id, copiedAt: item.copiedAt))
+                                     unavailableMessage: isMissing ? unavailableMessage : nil,
+                                     allowsTextSelection: allowsTextSelection,
+                                     resetsTextSelection: searchFocused || isMenuPresented || isDialogPresented,
+                                     onSelectionChange: { text in
+                                         guard store.presentationID == presentation, previewIdentity == identity else { return }
+                                         if text.isEmpty {
+                                             guard previewTextSelection?.preview == identity else { return }
+                                             previewTextSelection = nil
+                                             if !isMenuPresented && !isDialogPresented { searchFocused = true }
+                                         } else {
+                                             previewTextSelection = PreviewTextSelection(preview: identity, text: text)
+                                             searchFocused = false
+                                         }
+                                     })
+            .id(identity)
+            .id(presentation)
     }
 
     private func information(for item: ClipboardItem) -> some View {
@@ -1492,6 +1549,9 @@ private struct ClipboardImagePreview: View {
     var image: NSImage?
     var animatedImage: NSImage?
     var unavailableMessage: String?
+    var allowsTextSelection: Bool
+    var resetsTextSelection: Bool
+    var onSelectionChange: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsProgress = false
 
@@ -1504,6 +1564,9 @@ private struct ClipboardImagePreview: View {
                     ClipboardAnimatedImageCanvas(image: animatedImage)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
+                } else if allowsTextSelection, let image {
+                    ClipboardSelectableImageCanvas(image: image, resetsSelection: resetsTextSelection,
+                                                   onSelectionChange: onSelectionChange)
                 } else {
                     ClipboardImageCanvas(image: image)
                 }

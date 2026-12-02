@@ -2,6 +2,7 @@ import Foundation
 
 nonisolated struct ClipboardRetention: Codable, Equatable, Sendable {
     static let mebibyte = 1_024 * 1_024
+    static let defaultMaximumTextCharacters = 2_000
     static let `default` = ClipboardRetention()
 
     var maximumItems: Int? = 2_026
@@ -9,16 +10,17 @@ nonisolated struct ClipboardRetention: Codable, Equatable, Sendable {
     var maximumImageBytes: Int? = 500 * mebibyte
     var maximumAgeDays: Int? = 60
     var autoRecycleUnavailableFiles = false
+    var maximumTextCharacters: Int = Self.defaultMaximumTextCharacters
 
     var isValid: Bool {
-        [maximumItems, maximumTextBytes, maximumImageBytes, maximumAgeDays]
+        [maximumItems, maximumTextBytes, maximumImageBytes, maximumAgeDays, maximumTextCharacters]
             .allSatisfy { $0.map { $0 > 0 && $0 <= Int.max / Self.mebibyte } ?? true }
     }
 }
 
 extension ClipboardRetention {
     nonisolated private enum CodingKeys: String, CodingKey {
-        case maximumItems, maximumTextBytes, maximumImageBytes, maximumAgeDays, autoRecycleUnavailableFiles
+        case maximumItems, maximumTextBytes, maximumImageBytes, maximumAgeDays, autoRecycleUnavailableFiles, maximumTextCharacters
     }
 
     nonisolated init(from decoder: Decoder) throws {
@@ -28,6 +30,8 @@ extension ClipboardRetention {
         maximumImageBytes = try container.decodeIfPresent(Int.self, forKey: .maximumImageBytes)
         maximumAgeDays = try container.decodeIfPresent(Int.self, forKey: .maximumAgeDays)
         autoRecycleUnavailableFiles = try container.decodeIfPresent(Bool.self, forKey: .autoRecycleUnavailableFiles) ?? false
+        maximumTextCharacters = try container.decodeIfPresent(Int.self, forKey: .maximumTextCharacters)
+            ?? Self.defaultMaximumTextCharacters
     }
 }
 

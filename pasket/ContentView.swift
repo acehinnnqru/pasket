@@ -748,7 +748,7 @@ struct ContentView: View {
                 .font(.system(size: 12))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-                .help("Change history limits in Settings → History. Text entries are limited to 2,000 characters.")
+                .help("Change history limits in Settings → History. New text entries are limited to \(store.retentionSettings.maximumTextCharacters.formatted()) characters.")
             Spacer()
             ViewThatFits(in: .horizontal) {
                 Text("↑ ↓ Navigate · Tab Select / Deselect").fixedSize()

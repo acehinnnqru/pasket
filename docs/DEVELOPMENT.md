@@ -222,7 +222,9 @@ Pasket never changes your system privacy settings.
   between checks can be missed. Starting or resuming collection does not import the existing
   clipboard or replay copies made while paused. The pause state survives relaunch.
 - Text is saved verbatim, including whitespace and line breaks, up to **2,000 Unicode characters**
-  (extended grapheme clusters). Longer text is skipped with a visible message, never truncated.
+  (extended grapheme clusters) by default. Change **Maximum text length** in Settings → History
+  and click **Apply**. The limit applies to new clipboard captures, including text, links, and email.
+  Longer copies are skipped with a visible message. Existing entries keep their full contents.
   List summaries show up to 120 characters. The detail view displays the complete saved text,
   with scrolling for longer entries. Search and copying also use the complete saved text.
 - An entire HTTP/HTTPS URL is classified as a link; an entire email address as an email.
@@ -274,9 +276,10 @@ Pasket never changes your system privacy settings.
   copied. Deleting history never deletes the original files.
 - By default, keep up to **2,026 entries**, **50 MiB of text bodies**, **500 MiB of images including
   thumbnails**, and **60 days of history**. Settings → History lets you change each limit or choose
-  Unlimited independently. All four settings are shown together, with current record count and
-  text/image usage beside their inputs. Custom input fields align numbers and units in fixed columns;
-  the entire input surface, including its unit label and padding, can be clicked to start editing.
+  Unlimited independently. These retention limits and the per-copy text length limit are shown together,
+  with current record count and text/image usage beside their inputs. Custom input fields align
+  numbers and units in fixed columns. Click anywhere in the input surface, including its unit label
+  and padding, to start editing.
   Clicking outside an input or pressing Return dismisses input focus. Unsaved edits are labeled,
   and Apply uses a solid accent background whenever valid changes are ready to save.
   Text storage includes text, links, and email bodies. File groups count as one entry; their original
@@ -596,7 +599,7 @@ For the desktop smoke test:
 11. Copy a readable file with an image extension whose contents cannot be decoded as an image.
     Confirm its detail pane shows **Preview unavailable**, copying still works, and no permission
     picker or restore-access prompt appears.
-12. In Settings → History, verify all four settings are visible with their default values (2,026 entries,
+12. In Settings → History, verify the four retention limits are visible with their default values (2,026 entries,
     50 MiB text, 500 MiB images, 60 days), independent Unlimited controls, and active usage. Enter
     zero, a negative number, a fraction, or an overflowing value and verify Apply is disabled.
     Reduce a limit enough to delete history and click Apply: verify the confirmation displays the
@@ -611,10 +614,13 @@ For the desktop smoke test:
     its caret and focus border. Clicking another input must transfer focus normally, and clicking
     within an input must still support caret placement and text selection. Return dismisses input
     focus without applying changes. Restore Defaults remains a draft until Apply is clicked.
-    Verify that numbers line up across all four inputs despite their different units. Clicking a
+    Verify that numbers line up across the inputs despite their different units. Clicking a
     unit label or input padding must focus that row's input; disabled Unlimited inputs stay inactive.
-    Repeatedly switch directly between the four inputs, select and drag over digits, and click their
+    Repeatedly switch directly between the inputs, select and drag over digits, and click their
     unit labels and padding. Editing and selection must remain responsive without a spinning cursor.
+    Set Maximum text length to 2,001 and apply. Copy text at and above the new limit, and verify
+    that the longer copy is skipped with the new limit in the notice. Lower the limit and confirm
+    the previously saved text is still available after relaunch.
 
 Core tests and a successful build do not establish that this desktop smoke test passed.
 

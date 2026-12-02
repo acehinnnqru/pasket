@@ -949,6 +949,9 @@ private struct HistoryRetentionSettingsView: View {
                 limitRow("Maximum records", detail: "\(store.totalCount.formatted()) entries stored",
                          value: $draft.items, unit: "entries", field: .items)
                 Divider().opacity(0.35).padding(.horizontal, 12)
+                limitRow("Maximum text length", detail: "Longer copies are skipped. Default: \(ClipboardRetention.defaultMaximumTextCharacters.formatted()) characters.",
+                         value: $draft.textCharacters, unit: "chars", field: .textCharacters, allowsUnlimited: false)
+                Divider().opacity(0.35).padding(.horizontal, 12)
                 limitRow("Text storage", detail: "\(Self.formatBytes(store.textStorageBytes)) used · includes links and email",
                          value: $draft.text, unit: "MiB", field: .text)
                 Divider().opacity(0.35).padding(.horizontal, 12)
@@ -970,7 +973,7 @@ private struct HistoryRetentionSettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if let settings = draft.settings, settings.maximumItems == nil, settings.maximumTextBytes == nil,
                        settings.maximumImageBytes == nil, settings.maximumAgeDays == nil {
-                        Text("All limits are Unlimited. History may continue to grow.")
+                        Text("All retention limits are Unlimited. History may continue to grow.")
                             .font(.system(size: 12))
                             .foregroundStyle(.orange)
                     }
@@ -1023,7 +1026,7 @@ private struct HistoryRetentionSettingsView: View {
     }
 
     private func limitRow(_ title: String, detail: String, value: Binding<HistoryLimitDraft>,
-                          unit: String, field: HistoryLimitField) -> some View {
+                          unit: String, field: HistoryLimitField, allowsUnlimited: Bool = true) -> some View {
         let isFocused = focusedField == field
         return HStack(spacing: 12) {
             SettingsLabel(title: title, detail: detail)
@@ -1065,14 +1068,18 @@ private struct HistoryRetentionSettingsView: View {
             }
             .opacity(value.wrappedValue.unlimited ? 0.35 : 1)
             .disabled(value.wrappedValue.unlimited)
-            Toggle("Unlimited", isOn: value.unlimited)
-                .toggleStyle(.checkbox)
-                .font(.system(size: 11))
-                .frame(width: 88, alignment: .leading)
-                .accessibilityLabel("Unlimited \(title.lowercased())")
-                .onChange(of: value.wrappedValue.unlimited) {
-                    if focusedField == field { focusedField = nil }
+            HStack {
+                if allowsUnlimited {
+                    Toggle("Unlimited", isOn: value.unlimited)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 11))
+                        .accessibilityLabel("Unlimited \(title.lowercased())")
+                        .onChange(of: value.wrappedValue.unlimited) {
+                            if focusedField == field { focusedField = nil }
+                        }
                 }
+            }
+            .frame(width: 88, alignment: .leading)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -1131,7 +1138,7 @@ private struct HistoryRetentionSettingsView: View {
 }
 
 private enum HistoryLimitField: Hashable {
-    case days, items, text, images
+    case days, items, textCharacters, text, images
 }
 
 // Observe mouse clicks without consuming them or interfering with selection inside an input.
@@ -1203,6 +1210,7 @@ private struct HistoryLimitDraft {
 private struct HistoryRetentionDraft {
     var days: HistoryLimitDraft
     var items: HistoryLimitDraft
+    var textCharacters: HistoryLimitDraft
     var text: HistoryLimitDraft
     var images: HistoryLimitDraft
     var autoRecycleUnavailableFiles: Bool
@@ -1210,18 +1218,21 @@ private struct HistoryRetentionDraft {
     init(_ settings: ClipboardRetention) {
         days = HistoryLimitDraft(settings.maximumAgeDays)
         items = HistoryLimitDraft(settings.maximumItems)
+        textCharacters = HistoryLimitDraft(settings.maximumTextCharacters)
         text = HistoryLimitDraft(settings.maximumTextBytes, unit: ClipboardRetention.mebibyte)
         images = HistoryLimitDraft(settings.maximumImageBytes, unit: ClipboardRetention.mebibyte)
         autoRecycleUnavailableFiles = settings.autoRecycleUnavailableFiles
     }
 
     var settings: ClipboardRetention? {
-        guard [days, items, text, images].allSatisfy(\.isValid) else { return nil }
+        guard [days, items, textCharacters, text, images].allSatisfy(\.isValid),
+              let maximumTextCharacters = textCharacters.value() else { return nil }
         let settings = ClipboardRetention(maximumItems: items.value(),
                                           maximumTextBytes: text.value(unit: ClipboardRetention.mebibyte),
                                           maximumImageBytes: images.value(unit: ClipboardRetention.mebibyte),
                                           maximumAgeDays: days.value(),
-                                          autoRecycleUnavailableFiles: autoRecycleUnavailableFiles)
+                                          autoRecycleUnavailableFiles: autoRecycleUnavailableFiles,
+                                          maximumTextCharacters: maximumTextCharacters)
         return settings.isValid ? settings : nil
     }
 }

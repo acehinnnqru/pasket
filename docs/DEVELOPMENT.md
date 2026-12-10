@@ -23,7 +23,8 @@ to the right of step 1, and Quit & Reopen Pasket appears to the right of step 3.
 are vertically centered in their rows and share the same right edge.
 Permissions and shortcut guidance share one setup page. Each missing permission section appears
 independently and disappears once access is detected. The shortcut guidance remains on that page;
-after permissions are ready, Set Shortcut opens a recording dialog for preview and confirmation.
+after permissions are ready, Use ⇧⌘V prefills the suggested history shortcut in the recording
+dialog, and Set Shortcut opens the dialog to record a custom combination. Both require confirmation.
 Saving or cancelling returns to the guide. Continue finishes setup, including when no shortcut
 is assigned and the user prefers the menu bar. Never ask again is unchecked by default and only
 suppresses future shortcut reminders when confirmed with Continue. Skipping without checking it

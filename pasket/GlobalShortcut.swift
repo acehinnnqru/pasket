@@ -7,6 +7,12 @@ nonisolated struct GlobalShortcut: Codable, Equatable, Sendable {
     let modifiers: UInt32
     let keyLabel: String
 
+    static let suggestedHistory = GlobalShortcut(
+        keyCode: UInt32(kVK_ANSI_V),
+        modifiers: UInt32(cmdKey | shiftKey),
+        keyLabel: "V"
+    )
+
     static let defaultSettings = GlobalShortcut(
         keyCode: UInt32(kVK_ANSI_Comma),
         modifiers: UInt32(cmdKey),

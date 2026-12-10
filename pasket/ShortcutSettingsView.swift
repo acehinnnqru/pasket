@@ -658,10 +658,19 @@ struct PasketSetupView: View {
                     }
                 }
                 Spacer(minLength: 8)
-                Button(shortcuts.shortcut == nil ? "Set Shortcut…" : "Change Shortcut…") {
-                    shortcuts.beginRecording(.showHistory)
+                HStack(spacing: 10) {
+                    Button(shortcuts.shortcut == nil ? "Set Shortcut…" : "Change Shortcut…") {
+                        shortcuts.beginRecording(.showHistory)
+                    }
+                    .buttonStyle(PasketButtonStyle(isProminent: shortcuts.shortcut != nil))
+                    if shortcuts.shortcut == nil {
+                        Button("Use \(GlobalShortcut.suggestedHistory.displayName)…") {
+                            shortcuts.beginRecording(.showHistory)
+                            shortcuts.stageShortcut(.suggestedHistory)
+                        }
+                        .buttonStyle(PasketButtonStyle(isProminent: true))
+                    }
                 }
-                .buttonStyle(PasketButtonStyle(isProminent: true))
                 .disabled(!setup.canContinue)
                 .fixedSize()
             }

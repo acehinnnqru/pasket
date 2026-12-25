@@ -109,10 +109,12 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   Pinning dismisses history without writing to the clipboard. Each entry gets its own floating
   window across Spaces. Pinning the same entry again refreshes its window in place.
   Text, links, and email show their full selectable contents. Images and previewable single
-  image files use the image preview. Other files appear in a scrollable list with **Show in Finder**
-  for each reference. Pins stay open independently of history until closed or Pasket quits.
-  Drag the header to move a pin and resize it from the edges. Use the close button, or focus
-  the window and press Escape or Command-W.
+  image files fill their window. Drag the image to move it, scroll or pinch to zoom around
+  the pointer, and hover to reveal the close button. Resizing keeps the image's aspect ratio.
+  Other files appear in a scrollable list. Each row has a magnifying glass for **Quick Look**
+  and a folder for **Reveal in Finder**. Drag the header to move a text or file pin.
+  Pins stay open independently of history until closed or Pasket quits. Use the close button,
+  or focus the window and press Escape or Command-W.
 - With multiple entries selected, **Paste Together** combines text, links, and emails using a new
   line by default, writes images as separate PNG pasteboard items in one operation, or writes
   file entries as one group of file references. Multiple-image paste requires destination app

@@ -86,7 +86,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private(set) var isRelaunchRequested = false
 
     private var panel: ClipboardPanel?
-    private var pins: [UUID: ClipboardPanel] = [:]
+    private var pins: [UUID: ClipboardPinPanel] = [:]
     private var settingsWindow: NSWindow?
     private var statisticsWindow: NSWindow?
     private var setupWindow: NSWindow?
@@ -258,30 +258,40 @@ final class ApplicationController: NSObject, NSWindowDelegate {
               let content = await store.pinSelection(), panel.isVisible else { return }
         let screen = panel.screen?.visibleFrame ?? panel.frame
         hidePanel()
-        let window = pins[id] ?? makePinWindow(size: content.windowSize, on: screen)
         // A copied file can keep its history ID even when its contents change.
+        if let previous = pins[id], previous.imageLayout != content.imageLayout { previous.close() }
+        let window = pins[id] ?? makePinWindow(for: content, on: screen)
         window.title = content.title
-        window.contentView = NSHostingView(rootView: ClipboardPinView(content: content) { [weak window] in
+        let minimum = window.imageLayout?.minimumSize ?? ClipboardPin.minimumWindowSize
+        let hosting = NSHostingView(rootView: ClipboardPinView(content: content) { [weak window] in
             window?.close()
-        }.modifier(PasketAccentColor(preferences: accentColor))
+        }.frame(minWidth: minimum.width, minHeight: minimum.height)
+            .modifier(PasketAccentColor(preferences: accentColor))
             .modifier(PasketAppearance(preferences: appearance)))
+        hosting.sizingOptions = [.minSize]
+        window.contentView = hosting
         pins[id] = window
         window.orderFrontRegardless()
     }
 
-    private func makePinWindow(size: NSSize, on screen: NSRect) -> ClipboardPanel {
-        let window = ClipboardPanel(contentRect: NSRect(origin: .zero, size: size),
-                                    styleMask: [.borderless, .resizable, .nonactivatingPanel],
-                                    backing: .buffered, defer: false)
+    private func makePinWindow(for content: ClipboardPin, on screen: NSRect) -> ClipboardPinPanel {
+        let size = content.windowSize
+        let window = ClipboardPinPanel(contentRect: NSRect(origin: .zero, size: size),
+                                       styleMask: [.borderless, .resizable, .nonactivatingPanel],
+                                       backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.hasShadow = true
+        window.hasShadow = content.imageLayout == nil
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.hidesOnDeactivate = false
         window.isMovableByWindowBackground = false
-        window.minSize = ClipboardPin.minimumWindowSize
+        if let layout = content.imageLayout {
+            window.imageLayout = layout
+            window.acceptsMouseMovedEvents = true
+            window.contentAspectRatio = layout.imageSize
+        }
         window.delegate = self
         let offset = CGFloat(pins.count % 6) * 24
         window.setFrameOrigin(NSPoint(x: min(screen.midX - size.width / 2 + offset, screen.maxX - size.width),
@@ -656,9 +666,31 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     }
 }
 
-private final class ClipboardPanel: NSPanel {
+private class ClipboardPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+}
+
+private final class ClipboardPinPanel: ClipboardPanel {
+    var imageLayout: ClipboardImagePinLayout?
+
+    override func sendEvent(_ event: NSEvent) {
+        guard let imageLayout, let screen else { return super.sendEvent(event) }
+        let factor: CGFloat
+        switch event.type {
+        case .magnify:
+            factor = 1 + event.magnification
+        case .scrollWheel:
+            guard event.momentumPhase.isEmpty, event.scrollingDeltaY != 0 else { return }
+            let delta = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.005 : 0.1)
+            factor = exp(delta)
+        default:
+            return super.sendEvent(event)
+        }
+        let target = imageLayout.zoomedFrame(frame, factor: factor, anchor: mouseLocationOutsideOfEventStream,
+                                             in: screen.visibleFrame)
+        setFrame(backingAlignedRect(target, options: .alignAllEdgesNearest), display: true)
+    }
 }
 
 private final class SettingsWindow: NSWindow {

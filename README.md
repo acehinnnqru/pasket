@@ -41,10 +41,12 @@ were using. **Escape** closes history and takes you back to your work.
 
 ### Keep a copy in view
 
-Select one entry and choose **Options → Pin** or press **Option-P**. Drag the
-floating window by its header and resize it from the edges. You can scroll and
-select long text, keep an image in view, or reveal files in Finder. Pinning
-leaves the clipboard unchanged. Pins close when you close their windows or quit Pasket.
+Select one entry and choose **Options → Pin** or press **Option-P**.
+Drag a pinned image to move it, scroll or pinch to zoom, and hover to reveal
+the close button. Text and file pins have a draggable header. Scroll and select
+long text, or use the magnifying glass to preview a file and the folder to reveal
+it in Finder. Pinning leaves the clipboard unchanged. Pins close when you close
+their windows or quit Pasket.
 
 ### Paste several things together
 

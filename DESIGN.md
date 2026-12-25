@@ -235,13 +235,20 @@ close icon in a 14-by-16 label frame; standard button padding makes the control 
 Provide a context-specific accessible label and help text. Window callers add Command-W;
 notifications do not acquire a window-close shortcut.
 
-Pins use a resizable `PasketSurface` with a single-line draggable header and the shared
+Text and file pins use a resizable `PasketSurface` with a single-line draggable header and the shared
 close control. A 220-by-112 minimum keeps the controls and one line of content usable.
 Text and file pins start 360 points wide, with the standard 18-by-16 content inset.
 Limit the initial viewport to 240 points of text or six file rows and scroll the rest
-so a long entry leaves room for the app underneath. Images keep the preview's 12-point
-inset and aspect fit, with an initial window no larger than 480 by 400. Stagger new pins
-by 24 points so the previous header stays reachable.
+so a long entry leaves room for the app underneath. File rows use separate magnifying glass
+and folder buttons for Quick Look and Reveal in Finder. Stagger new pins by 24 points
+so the previous window stays reachable.
+
+An image pin is a borderless reference image. Its window follows the image aspect ratio
+and starts within 480 by 400 points. Omit the header, material, clipping, shadow, and
+history preview inset to preserve the whole bitmap, including transparent edges.
+The image itself is the drag region. On hover or keyboard focus, show the shared close
+button over regular material in the upper trailing corner with a 6-point inset so it
+remains legible on any image. Allow space for that control when scaling small images.
 
 Use `ShortcutKeycap` for both shortcut groups and inline navigation hints. Each keycap uses
 12-point medium monospaced text, a minimum content width of 12, horizontal padding of 5,

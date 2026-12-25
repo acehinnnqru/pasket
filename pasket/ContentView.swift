@@ -683,6 +683,7 @@ struct ContentView: View {
                                              searchFocused = false
                                          }
                                      })
+            .padding(12)
             .id(identity)
             .id(presentation)
     }
@@ -1627,7 +1628,6 @@ struct ClipboardImagePreview: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
-        .padding(12)
         .foregroundStyle(.secondary)
         .task(id: isLoading) {
             showsProgress = false

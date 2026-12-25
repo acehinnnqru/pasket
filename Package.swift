@@ -8,7 +8,7 @@ let package = Package(
         .target(
             name: "PasketCore",
             path: "pasket",
-            exclude: ["ApplicationController.swift", "ContentView.swift", "MyApp.swift",
+            exclude: ["ApplicationController.swift", "ContentView.swift", "ClipboardPinView.swift", "MyApp.swift",
                       "ShortcutSettingsView.swift", "HistoryStatisticsView.swift", "PasketToastView.swift", "Assets.xcassets", "pasket.entitlements"],
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),

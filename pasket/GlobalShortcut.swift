@@ -13,6 +13,7 @@ nonisolated struct GlobalShortcut: Codable, Equatable, Sendable {
         keyLabel: ","
     )
 
+    static let defaultPin = GlobalShortcut(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(optionKey), keyLabel: "P")
     static let defaultPaste = GlobalShortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey), keyLabel: "V")
 
     var eventFlags: CGEventFlags {
@@ -80,6 +81,7 @@ final class GlobalShortcutManager {
     enum RecordingAction {
         case showHistory
         case openSettings
+        case pin
         case deleteSelectedItem
         case pasteNext
 
@@ -87,8 +89,17 @@ final class GlobalShortcutManager {
             switch self {
             case .showHistory: "Show Clipboard History"
             case .openSettings: "Open Settings"
+            case .pin: "Pin"
             case .deleteSelectedItem: "Delete Selected Item"
             case .pasteNext: "Paste Next"
+            }
+        }
+
+        var defaultShortcut: GlobalShortcut? {
+            switch self {
+            case .openSettings: .defaultSettings
+            case .pin: .defaultPin
+            case .showHistory, .deleteSelectedItem, .pasteNext: nil
             }
         }
     }
@@ -96,6 +107,7 @@ final class GlobalShortcutManager {
     private(set) var shortcut: GlobalShortcut?
     private(set) var deletionShortcut: GlobalShortcut?
     private(set) var settingsShortcut: GlobalShortcut?
+    private(set) var pinShortcut: GlobalShortcut?
     private(set) var pasteNextShortcut: GlobalShortcut?
     private(set) var errorMessage: String?
     private(set) var isRecording = false
@@ -123,6 +135,7 @@ final class GlobalShortcutManager {
     private static let storageKey = "globalInvocationShortcut"
     private static let deletionStorageKey = "deleteSelectedItemShortcut"
     private static let settingsStorageKey = "openSettingsShortcut"
+    private static let pinStorageKey = "pinShortcut"
     private static let pasteNextStorageKey = "pasteNextShortcut"
     private static let signature: OSType = 0x50534B54
 
@@ -141,16 +154,16 @@ final class GlobalShortcutManager {
            shortcut?.hasSameKeys(as: saved) != true {
             deletionShortcut = saved
         }
-        let candidate: GlobalShortcut?
-        if let data = defaults.data(forKey: Self.settingsStorageKey) {
-            candidate = (try? JSONDecoder().decode(GlobalShortcut.self, from: data)) ?? .defaultSettings
-        } else if defaults.object(forKey: Self.settingsStorageKey) != nil {
-            candidate = nil
-        } else {
-            candidate = .defaultSettings
+        func savedShortcut(_ key: String, fallback: GlobalShortcut) -> GlobalShortcut? {
+            if let data = defaults.data(forKey: key) {
+                return (try? JSONDecoder().decode(GlobalShortcut.self, from: data)) ?? fallback
+            }
+            // A stored false means the user explicitly cleared the default.
+            return defaults.object(forKey: key) == nil ? fallback : nil
         }
         // Preserve existing history and deletion bindings when introducing the settings shortcut.
-        if let candidate, shortcut?.hasSameKeys(as: candidate) != true,
+        if let candidate = savedShortcut(Self.settingsStorageKey, fallback: .defaultSettings),
+           shortcut?.hasSameKeys(as: candidate) != true,
            deletionShortcut?.hasSameKeys(as: candidate) != true {
             settingsShortcut = candidate
         }
@@ -160,6 +173,10 @@ final class GlobalShortcutManager {
            deletionShortcut?.hasSameKeys(as: candidate) != true,
            settingsShortcut?.hasSameKeys(as: candidate) != true {
             pasteNextShortcut = candidate
+        }
+        // Existing bindings take precedence over the new Pin default.
+        if let candidate = savedShortcut(Self.pinStorageKey, fallback: .defaultPin), canAssignPin(candidate) {
+            pinShortcut = candidate
         }
     }
 
@@ -263,10 +280,12 @@ final class GlobalShortcutManager {
                 }
             }
             guard setPasteNextShortcut(pendingShortcut) else { return false }
-        case .deleteSelectedItem, .openSettings:
-            let accepted = recordingAction == .openSettings
-                ? setSettingsShortcut(pendingShortcut) : setDeletionShortcut(pendingShortcut)
-            guard accepted else { return false }
+        case .pin:
+            guard setPinShortcut(pendingShortcut) else { return false }
+        case .deleteSelectedItem:
+            guard setDeletionShortcut(pendingShortcut) else { return false }
+        case .openSettings:
+            guard setSettingsShortcut(pendingShortcut) else { return false }
         case .showHistory:
             guard let candidate = pendingShortcut else {
                 unregisterHotKey()
@@ -285,6 +304,10 @@ final class GlobalShortcutManager {
             }
             guard pasteNextShortcut?.hasSameKeys(as: candidate) != true else {
                 errorMessage = "This combination is assigned to Paste Next. Choose another combination."
+                return false
+            }
+            guard pinShortcut?.hasSameKeys(as: candidate) != true else {
+                errorMessage = "This combination is assigned to Pin. Choose another combination."
                 return false
             }
             guard register(candidate, persist: true) else { return false }
@@ -317,6 +340,10 @@ final class GlobalShortcutManager {
 
     @discardableResult
     func setDeletionShortcut(_ candidate: GlobalShortcut?) -> Bool {
+        if let candidate, pinShortcut?.hasSameKeys(as: candidate) == true {
+            errorMessage = "This combination is assigned to Pin. Choose another combination."
+            return false
+        }
         if let candidate, pasteNextShortcut?.hasSameKeys(as: candidate) == true {
             errorMessage = "This combination is assigned to Paste Next. Choose another combination."
             return false
@@ -341,6 +368,10 @@ final class GlobalShortcutManager {
 
     @discardableResult
     func setSettingsShortcut(_ candidate: GlobalShortcut?) -> Bool {
+        if let candidate, pinShortcut?.hasSameKeys(as: candidate) == true {
+            errorMessage = "This combination is assigned to Pin. Choose another combination."
+            return false
+        }
         if let candidate, pasteNextShortcut?.hasSameKeys(as: candidate) == true {
             errorMessage = "This combination is assigned to Paste Next. Choose another combination."
             return false
@@ -365,11 +396,34 @@ final class GlobalShortcutManager {
         return true
     }
 
+    private func canAssignPin(_ candidate: GlobalShortcut) -> Bool {
+        ![shortcut, settingsShortcut, deletionShortcut, pasteNextShortcut].contains {
+            $0?.hasSameKeys(as: candidate) == true
+        }
+    }
+
+    @discardableResult
+    func setPinShortcut(_ candidate: GlobalShortcut?) -> Bool {
+        if let candidate, !canAssignPin(candidate) {
+            errorMessage = "This combination is assigned to another Pasket action. Choose another combination."
+            return false
+        }
+        pinShortcut = candidate
+        errorMessage = nil
+        if let candidate, let data = try? JSONEncoder().encode(candidate) {
+            defaults.set(data, forKey: Self.pinStorageKey)
+        } else {
+            defaults.set(false, forKey: Self.pinStorageKey)
+        }
+        return true
+    }
+
     @discardableResult
     func setPasteNextShortcut(_ candidate: GlobalShortcut?) -> Bool {
         if let candidate {
             guard shortcut?.hasSameKeys(as: candidate) != true,
                   settingsShortcut?.hasSameKeys(as: candidate) != true,
+                  pinShortcut?.hasSameKeys(as: candidate) != true,
                   deletionShortcut?.hasSameKeys(as: candidate) != true else {
                 errorMessage = "This combination is assigned to another Pasket action. Choose another combination."
                 return false
@@ -411,6 +465,7 @@ final class GlobalShortcutManager {
     private func registerPasteNext(_ candidate: GlobalShortcut) -> Bool {
         guard shortcut?.hasSameKeys(as: candidate) != true,
               settingsShortcut?.hasSameKeys(as: candidate) != true,
+              pinShortcut?.hasSameKeys(as: candidate) != true,
               deletionShortcut?.hasSameKeys(as: candidate) != true else {
             errorMessage = "Paste Next conflicts with another Pasket action. Choose a different shortcut in Settings."
             return false

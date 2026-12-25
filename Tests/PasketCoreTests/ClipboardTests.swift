@@ -337,6 +337,48 @@ struct ClipboardTests {
         await fixture.cleanUp()
     }
 
+    @Test func pinLoadsTheFullTextWithoutCopyingOrChangingHistory() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        let text = String(repeating: "One line of a long note.\n", count: 60) + "Last line"
+        await fixture.copy(text)
+        await fixture.copy("Current clipboard")
+        await fixture.restart()
+        let items = fixture.store.items
+        let changeCount = fixture.pasteboard.changeCount
+        fixture.store.select(items[1].id)
+        #expect(items[1].content.count == 500)
+        let pin = try #require(await fixture.store.pinSelection())
+        fixture.store.invalidatePresentation()
+        fixture.store.select(items[0].id)
+        if case .text(let pinned) = pin {
+            #expect(pinned == text)
+        } else { Issue.record("Expected a text pin") }
+        #expect(fixture.pasteboard.changeCount == changeCount)
+        #expect(fixture.store.items.map(\.copiedAt) == items.map(\.copiedAt))
+        #expect(fixture.store.copyStatistics.totalCount == 2)
+        fixture.store.select(items[1].id, command: true)
+        #expect(!fixture.store.canPinSelection)
+        #expect(await fixture.store.pinSelection() == nil)
+        await fixture.cleanUp()
+    }
+
+    @Test func pinKeepsTheImageAfterThePreviewChanges() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        fixture.pasteboard.clearContents()
+        fixture.pasteboard.setData(try Self.smallPNG(width: 16), forType: .png)
+        fixture.store.pollClipboard()
+        await fixture.store.flush()
+        let pin = try #require(await fixture.store.pinSelection())
+        await fixture.store.loadPreview(for: nil)
+        if case .image(let image, let animation) = pin {
+            #expect(image.size.width == 16)
+            #expect(animation == nil)
+        } else { Issue.record("Expected an image pin") }
+        await fixture.cleanUp()
+    }
+
     @Test(arguments: ClipboardTextSeparator.allCases)
     func combinedTextUsesFullContentAndListOrder(separator: ClipboardTextSeparator) async throws {
         let fixture = try Fixture()
@@ -1593,6 +1635,9 @@ struct ClipboardTests {
         #expect(fixture.store.previewAnimatedImage == nil)
         await fixture.store.loadPreview(for: item)
         #expect(fixture.store.previewAnimatedImage != nil)
+        if case .image(_, let animation) = await fixture.store.pinSelection() {
+            #expect(animation === fixture.store.previewAnimatedImage)
+        } else { Issue.record("Expected an animated image pin") }
         #expect(await fixture.store.copySelection())
         let copied = fixture.pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         #expect(copied?.first?.resolvingSymlinksInPath() == url.resolvingSymlinksInPath())
@@ -1877,12 +1922,16 @@ struct ClipboardTests {
         #expect(item.kind == .file)
         #expect(item.files.count == 2)
         await fixture.restart()
+        if case .files(let files) = await fixture.store.pinSelection() {
+            #expect(files.map(\.name) == urls.map(\.lastPathComponent))
+        } else { Issue.record("Expected a file group pin") }
         #expect(await fixture.store.copySelection())
         let copied = fixture.pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         #expect(copied?.count == 2)
         try FileManager.default.removeItem(at: urls[0])
         await fixture.store.refreshFileAvailability()
         #expect(fixture.store.unavailableItems.contains(item.id))
+        #expect(await fixture.store.pinSelection() == nil)
         #expect(await fixture.store.copySelection() == false)
         #expect(fixture.store.copyError != nil)
         #expect(fixture.store.toasts.current?.source == .copy)
@@ -2036,6 +2085,9 @@ struct ClipboardTests {
         #expect(fixture.store.previewImage == nil)
         #expect(fixture.store.missingPreviews.contains(item.id))
         #expect(!fixture.store.unavailableItems.contains(item.id))
+        if case .files(let files) = await fixture.store.pinSelection() {
+            #expect(files.map(\.name) == [url.lastPathComponent])
+        } else { Issue.record("Expected a file pin when the image preview is unavailable") }
         #expect(fixture.store.canCopySelection)
         #expect(await fixture.store.copySelection())
         let copied = fixture.pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]

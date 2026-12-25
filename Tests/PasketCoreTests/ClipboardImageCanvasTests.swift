@@ -6,6 +6,34 @@ import VisionKit
 
 @Suite(.serialized) @MainActor
 struct ClipboardImageCanvasTests {
+    @Test(arguments: [
+        CGSize(width: 640, height: 400), CGSize(width: 400, height: 1000),
+        CGSize(width: 24, height: 12), CGSize(width: 300, height: 300)
+    ])
+    func imagePinFitsWithoutMarginsAndKeepsItsAspectRatio(size: CGSize) {
+        let layout = ClipboardImagePinLayout(imageSize: size)
+        #expect(layout.initialSize.width <= 480)
+        #expect(layout.initialSize.height <= 400)
+        #expect(layout.minimumSize.width >= 44)
+        #expect(layout.minimumSize.height >= 40)
+        for dimensions in [layout.initialSize, layout.minimumSize] {
+            #expect(abs(dimensions.width / dimensions.height - size.width / size.height) < 0.0001)
+        }
+    }
+
+    @Test func imagePinZoomAnchorsAtPointerAndStaysOnItsDisplay() {
+        let layout = ClipboardImagePinLayout(imageSize: CGSize(width: 640, height: 400))
+        let screen = CGRect(x: -1440, y: 40, width: 1440, height: 900)
+        let frame = CGRect(origin: CGPoint(x: -1000, y: 350), size: layout.initialSize)
+        let anchor = CGPoint(x: 120, y: 75)
+        let enlarged = layout.zoomedFrame(frame, factor: 2, anchor: anchor, in: screen)
+        #expect(enlarged == CGRect(x: -1120, y: 275, width: 960, height: 600))
+        let restored = layout.zoomedFrame(enlarged, factor: 0.5, anchor: CGPoint(x: 240, y: 150), in: screen)
+        #expect(restored == frame)
+        #expect(layout.zoomedFrame(frame, factor: 100, anchor: .zero, in: screen) == screen)
+        #expect(layout.zoomedFrame(frame, factor: 0.01, anchor: .zero, in: screen).size == layout.minimumSize)
+    }
+
     @Test func liveTextContentRectUsesUnitCoordinatesAtBothAspectRatios() throws {
         let view = ClipboardSelectableImageCanvas.PreviewView(frame: CGRect(x: 0, y: 0, width: 320, height: 320))
         let overlay = try #require(view.subviews.compactMap { $0 as? ImageAnalysisOverlayView }.first)

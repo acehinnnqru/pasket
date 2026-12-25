@@ -103,6 +103,18 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   Multiple selections show a numbered summary; inspect an entry without changing the selection.
   **Delete Selected** and the deletion shortcut affect the selection, with confirmation for multiple
   entries. A selected row's Delete context menu uses the full selection; an unselected row uses itself.
+- Select one entry and choose **Options → Pin** or press **Option-P**. Holding Option shows
+  the available actions. Change or clear **Pin** in Settings. Existing shortcuts take precedence
+  if Option-P is already assigned. The shortcut only works in history.
+  Pinning dismisses history without writing to the clipboard. Each entry gets its own floating
+  window across Spaces. Pinning the same entry again refreshes its window in place.
+  Text, links, and email show their full selectable contents. Images and previewable single
+  image files fill their window. Drag the image to move it, scroll or pinch to zoom around
+  the pointer, and hover to reveal the close button. Resizing keeps the image's aspect ratio.
+  Other files appear in a scrollable list. Each row has a magnifying glass for **Quick Look**
+  and a folder for **Reveal in Finder**. Drag the header to move a text or file pin.
+  Pins stay open independently of history until closed or Pasket quits. Use the close button,
+  or focus the window and press Escape or Command-W.
 - With multiple entries selected, **Paste Together** combines text, links, and emails using a new
   line by default, writes images as separate PNG pasteboard items in one operation, or writes
   file entries as one group of file references. Multiple-image paste requires destination app
@@ -192,7 +204,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   per key press, with confirmation for multiple entries. No deletion shortcut is assigned by default;
   use **Clear Shortcut** in the recording dialog and **Save Shortcut** to disable it. Clearing any shortcut requires confirmation;
   the global history shortcut can also be cleared to use the menu bar instead.
-  The history, settings, deletion, and Paste Next shortcuts must use different combinations.
+  The history, Settings, Pin, deletion, and Paste Next shortcuts must use different combinations.
 - Click the status light in the panel footer to pause or resume collection, or use the menu bar.
   While collecting, a small dot in the app's accent color gently brightens and dims every 2.8 seconds,
   with the Soft glow treatment: a matching halo strengthens and softens in sync. The icon does not move.

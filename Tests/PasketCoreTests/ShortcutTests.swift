@@ -80,6 +80,9 @@ struct ShortcutTests {
         manager.stageShortcut(.defaultSettings)
         #expect(!manager.saveRecording())
         #expect(manager.errorMessage?.contains("conflicts") == true)
+        manager.stageShortcut(.defaultPin)
+        #expect(!manager.saveRecording())
+        #expect(manager.errorMessage?.contains("conflicts") == true)
         manager.stageShortcut(.defaultPaste)
         #expect(!manager.saveRecording())
         #expect(manager.errorMessage?.contains("already be in use") == true)
@@ -226,7 +229,7 @@ struct ShortcutTests {
         let manager = GlobalShortcutManager(defaults: defaults)
         let deletion = GlobalShortcut(keyCode: UInt32(kVK_Delete), modifiers: UInt32(cmdKey | optionKey), keyLabel: "⌫")
         #expect(manager.setDeletionShortcut(deletion))
-        for candidate in [history, deletion, .defaultSettings] {
+        for candidate in [history, deletion, .defaultSettings, .defaultPin] {
             #expect(!manager.setPasteNextShortcut(candidate))
             #expect(manager.pasteNextShortcut == nil)
         }
@@ -283,6 +286,53 @@ struct ShortcutTests {
         #expect(manager.errorMessage != nil)
         #expect(manager.deletionShortcut == shortcut)
         #expect(GlobalShortcutManager(defaults: defaults).deletionShortcut == shortcut)
+    }
+
+    @Test func pinDefaultsToOptionPAndPersistsRecordingClearingAndRestoring() throws {
+        let suite = "PasketShortcutTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = GlobalShortcutManager(defaults: defaults)
+        let event = try keyEvent(code: kVK_ANSI_P, modifiers: .option, characters: "p")
+        #expect(manager.pinShortcut?.matches(event) == true)
+        #expect(manager.pinShortcut?.displayName == "⌥P")
+        manager.beginRecording(.pin)
+        manager.record(try keyEvent(code: kVK_ANSI_N, modifiers: [.command, .option], characters: "n"))
+        #expect(GlobalShortcutManager(defaults: defaults).pinShortcut == .defaultPin)
+        #expect(manager.saveRecording())
+        #expect(GlobalShortcutManager(defaults: defaults).pinShortcut?.displayName == "⌥⌘N")
+        manager.beginRecording(.pin)
+        manager.stageShortcut(nil)
+        #expect(manager.saveRecording())
+        #expect(GlobalShortcutManager(defaults: defaults).pinShortcut == nil)
+        manager.beginRecording(.pin)
+        manager.stageShortcut(manager.recordingAction.defaultShortcut)
+        #expect(manager.saveRecording())
+        #expect(GlobalShortcutManager(defaults: defaults).pinShortcut == .defaultPin)
+    }
+
+    @Test func pinPreservesExistingOptionPBindingsAndRejectsConflicts() throws {
+        let suite = "PasketShortcutTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let data = try JSONEncoder().encode(GlobalShortcut.defaultPin)
+        for key in ["globalInvocationShortcut", "openSettingsShortcut", "deleteSelectedItemShortcut", "pasteNextShortcut"] {
+            defaults.set(data, forKey: key)
+            let manager = GlobalShortcutManager(defaults: defaults)
+            #expect(manager.pinShortcut == nil)
+            #expect(!manager.setPinShortcut(.defaultPin))
+            defaults.removeObject(forKey: key)
+        }
+
+        let manager = GlobalShortcutManager(defaults: defaults)
+        #expect(!manager.setDeletionShortcut(.defaultPin))
+        #expect(!manager.setSettingsShortcut(.defaultPin))
+        manager.beginRecording(.showHistory)
+        manager.stageShortcut(.defaultPin)
+        #expect(!manager.saveRecording())
+        #expect(manager.errorMessage?.contains("Pin") == true)
+        manager.cancelRecording()
+        #expect(manager.pinShortcut == .defaultPin)
     }
 
     @Test func settingsDefaultsToCommandCommaAndPersistsChangesAndClearing() throws {

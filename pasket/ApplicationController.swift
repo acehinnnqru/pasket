@@ -86,6 +86,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private(set) var isRelaunchRequested = false
 
     private var panel: ClipboardPanel?
+    private var pins: [UUID: ClipboardPinPanel] = [:]
     private var settingsWindow: NSWindow?
     private var statisticsWindow: NSWindow?
     private var setupWindow: NSWindow?
@@ -214,6 +215,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 onDismiss: { [weak self] in self?.hidePanel() },
                 onPasteCopiedItem: { [weak self] in self?.pasteCopiedItem() },
                 onOpenSettings: { [weak self] in self?.showSettings() },
+                onPin: { [weak self] in Task { await self?.pinSelection() } },
                 onSaveImage: { [weak self] image in Task { await self?.saveImage(image) } },
                 onStartPasteQueue: { [weak self] items in self?.startPasteQueue(items) },
                 onPasteNext: { [weak self] in self?.pasteNextQueuedItem() },
@@ -249,6 +251,52 @@ final class ApplicationController: NSObject, NSWindowDelegate {
            !applicationToRestore.isTerminated, !applicationToRestore.isActive {
             applicationToRestore.activate()
         }
+    }
+
+    private func pinSelection() async {
+        guard let panel, panel.isVisible, let id = store.selectedID,
+              let content = await store.pinSelection(), panel.isVisible else { return }
+        let screen = panel.screen?.visibleFrame ?? panel.frame
+        hidePanel()
+        // A copied file can keep its history ID even when its contents change.
+        if let previous = pins[id], previous.imageLayout != content.imageLayout { previous.close() }
+        let window = pins[id] ?? makePinWindow(for: content, on: screen)
+        window.title = content.title
+        let minimum = window.imageLayout?.minimumSize ?? ClipboardPin.minimumWindowSize
+        let hosting = NSHostingView(rootView: ClipboardPinView(content: content) { [weak window] in
+            window?.close()
+        }.frame(minWidth: minimum.width, minHeight: minimum.height)
+            .modifier(PasketAccentColor(preferences: accentColor))
+            .modifier(PasketAppearance(preferences: appearance)))
+        hosting.sizingOptions = [.minSize]
+        window.contentView = hosting
+        pins[id] = window
+        window.orderFrontRegardless()
+    }
+
+    private func makePinWindow(for content: ClipboardPin, on screen: NSRect) -> ClipboardPinPanel {
+        let size = content.windowSize
+        let window = ClipboardPinPanel(contentRect: NSRect(origin: .zero, size: size),
+                                       styleMask: [.borderless, .resizable, .nonactivatingPanel],
+                                       backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = content.imageLayout == nil
+        window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.hidesOnDeactivate = false
+        window.isMovableByWindowBackground = false
+        if let layout = content.imageLayout {
+            window.imageLayout = layout
+            window.acceptsMouseMovedEvents = true
+            window.contentAspectRatio = layout.imageSize
+        }
+        window.delegate = self
+        let offset = CGFloat(pins.count % 6) * 24
+        window.setFrameOrigin(NSPoint(x: min(screen.midX - size.width / 2 + offset, screen.maxX - size.width),
+                                      y: max(screen.midY - size.height / 2 - offset, screen.minY)))
+        return window
     }
 
     private func saveImage(_ image: ClipboardImage) async {
@@ -601,6 +649,10 @@ final class ApplicationController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
+        if let id = pins.first(where: { $0.value === window })?.key {
+            pins[id] = nil
+            return
+        }
         if window === statisticsWindow {
             statisticsWindow = nil
             return
@@ -614,9 +666,31 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     }
 }
 
-private final class ClipboardPanel: NSPanel {
+private class ClipboardPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+}
+
+private final class ClipboardPinPanel: ClipboardPanel {
+    var imageLayout: ClipboardImagePinLayout?
+
+    override func sendEvent(_ event: NSEvent) {
+        guard let imageLayout, let screen else { return super.sendEvent(event) }
+        let factor: CGFloat
+        switch event.type {
+        case .magnify:
+            factor = 1 + event.magnification
+        case .scrollWheel:
+            guard event.momentumPhase.isEmpty, event.scrollingDeltaY != 0 else { return }
+            let delta = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.005 : 0.1)
+            factor = exp(delta)
+        default:
+            return super.sendEvent(event)
+        }
+        let target = imageLayout.zoomedFrame(frame, factor: factor, anchor: mouseLocationOutsideOfEventStream,
+                                             in: screen.visibleFrame)
+        setFrame(backingAlignedRect(target, options: .alignAllEdgesNearest), display: true)
+    }
 }
 
 private final class SettingsWindow: NSWindow {

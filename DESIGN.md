@@ -230,10 +230,18 @@ over 0.18 seconds. With Reduce
 Motion enabled, both changes happen immediately without movement. The final geometry and
 keyboard selection behavior are independent of the animation.
 
-Use `PasketCloseButton` in Settings, statistics, and notifications. It has a 12-point medium
+Use `PasketCloseButton` in Settings, statistics, pins, and notifications. It has a 12-point medium
 close icon in a 14-by-16 label frame; standard button padding makes the control 32 by 28.
 Provide a context-specific accessible label and help text. Window callers add Command-W;
 notifications do not acquire a window-close shortcut.
+
+Pins use a resizable `PasketSurface` with a single-line draggable header and the shared
+close control. A 220-by-112 minimum keeps the controls and one line of content usable.
+Text and file pins start 360 points wide, with the standard 18-by-16 content inset.
+Limit the initial viewport to 240 points of text or six file rows and scroll the rest
+so a long entry leaves room for the app underneath. Images keep the preview's 12-point
+inset and aspect fit, with an initial window no larger than 480 by 400. Stagger new pins
+by 24 points so the previous header stays reachable.
 
 Use `ShortcutKeycap` for both shortcut groups and inline navigation hints. Each keycap uses
 12-point medium monospaced text, a minimum content width of 12, horizontal padding of 5,

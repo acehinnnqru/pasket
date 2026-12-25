@@ -86,6 +86,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private(set) var isRelaunchRequested = false
 
     private var panel: ClipboardPanel?
+    private var pins: [UUID: ClipboardPanel] = [:]
     private var settingsWindow: NSWindow?
     private var statisticsWindow: NSWindow?
     private var setupWindow: NSWindow?
@@ -214,6 +215,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 onDismiss: { [weak self] in self?.hidePanel() },
                 onPasteCopiedItem: { [weak self] in self?.pasteCopiedItem() },
                 onOpenSettings: { [weak self] in self?.showSettings() },
+                onPin: { [weak self] in Task { await self?.pinSelection() } },
                 onSaveImage: { [weak self] image in Task { await self?.saveImage(image) } },
                 onStartPasteQueue: { [weak self] items in self?.startPasteQueue(items) },
                 onPasteNext: { [weak self] in self?.pasteNextQueuedItem() },
@@ -249,6 +251,42 @@ final class ApplicationController: NSObject, NSWindowDelegate {
            !applicationToRestore.isTerminated, !applicationToRestore.isActive {
             applicationToRestore.activate()
         }
+    }
+
+    private func pinSelection() async {
+        guard let panel, panel.isVisible, let id = store.selectedID,
+              let content = await store.pinSelection(), panel.isVisible else { return }
+        let screen = panel.screen?.visibleFrame ?? panel.frame
+        hidePanel()
+        let window = pins[id] ?? makePinWindow(size: content.windowSize, on: screen)
+        // A copied file can keep its history ID even when its contents change.
+        window.title = content.title
+        window.contentView = NSHostingView(rootView: ClipboardPinView(content: content) { [weak window] in
+            window?.close()
+        }.modifier(PasketAccentColor(preferences: accentColor))
+            .modifier(PasketAppearance(preferences: appearance)))
+        pins[id] = window
+        window.orderFrontRegardless()
+    }
+
+    private func makePinWindow(size: NSSize, on screen: NSRect) -> ClipboardPanel {
+        let window = ClipboardPanel(contentRect: NSRect(origin: .zero, size: size),
+                                    styleMask: [.borderless, .resizable, .nonactivatingPanel],
+                                    backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.hidesOnDeactivate = false
+        window.isMovableByWindowBackground = false
+        window.minSize = ClipboardPin.minimumWindowSize
+        window.delegate = self
+        let offset = CGFloat(pins.count % 6) * 24
+        window.setFrameOrigin(NSPoint(x: min(screen.midX - size.width / 2 + offset, screen.maxX - size.width),
+                                      y: max(screen.midY - size.height / 2 - offset, screen.minY)))
+        return window
     }
 
     private func saveImage(_ image: ClipboardImage) async {
@@ -601,6 +639,10 @@ final class ApplicationController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
+        if let id = pins.first(where: { $0.value === window })?.key {
+            pins[id] = nil
+            return
+        }
         if window === statisticsWindow {
             statisticsWindow = nil
             return

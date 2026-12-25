@@ -2,6 +2,12 @@ import AppKit
 import Observation
 import OSLog
 
+enum ClipboardPin {
+    case text(String)
+    case image(NSImage, animated: NSImage?)
+    case files([ClipboardFile])
+}
+
 @MainActor @Observable
 final class ClipboardStore {
     let filterPreferences: ClipboardFilterPreferences
@@ -198,6 +204,29 @@ final class ClipboardStore {
     }
     var canCombineSelection: Bool { selectedItems.count == selectedIDs.count && ClipboardBatch.canCombine(selectedItems) }
     var hasMoreItems: Bool { !isDebugMode && items.count < matchingCount }
+
+    var canPinSelection: Bool {
+        selectedIDs.count == 1 && canCopySelection && !isSearching && !isStorageBlocked && !pasteQueue.isPasting
+    }
+
+    func pinSelection() async -> ClipboardPin? {
+        guard canPinSelection, let item = selectedItem else { return nil }
+        let presentation = presentationID
+        if item.hasImagePreview {
+            await loadPreview(for: item)
+        } else if item.kind != .file, selectedDetail?.id != item.id {
+            // History rows only carry the first 500 characters.
+            await loadSelection()
+        }
+        guard !Task.isCancelled, presentationID == presentation, canPinSelection,
+              let current = selectedItem, current.id == item.id, current.copiedAt == item.copiedAt else { return nil }
+        if current.hasImagePreview, previewID == current.id, let previewImage {
+            return .image(previewImage, animated: previewAnimatedImage)
+        }
+        if current.kind == .file { return .files(current.files) }
+        guard current.kind != .image, let selectedDetail, selectedDetail.id == current.id else { return nil }
+        return .text(selectedDetail.content)
+    }
 
     func start() async {
         guard !hasStarted else { return }

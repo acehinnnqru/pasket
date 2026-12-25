@@ -39,6 +39,13 @@ Open Pasket from the menu bar or your own shortcut. Start typing to search, use
 the arrow keys to choose an entry, and press **Return** to paste into the app you
 were using. **Escape** closes history and takes you back to your work.
 
+### Keep a copy in view
+
+Select one entry and choose **Options → Pin** or press **Option-P**. Drag the
+floating window by its header and resize it from the edges. You can scroll and
+select long text, keep an image in view, or reveal files in Finder. Pinning
+leaves the clipboard unchanged. Pins close when you close their windows or quit Pasket.
+
 ### Paste several things together
 
 Select multiple entries with **Command-click**, **Shift-click**, or **Tab**,
@@ -108,7 +115,7 @@ backups. Removing an entry from Pasket never deletes the original file.
 ### Fit Pasket into your workflow
 
 - **Menu bar access**, with an optional Dock icon and **Start at Login**.
-- **Custom shortcuts** for history, Settings, deleting selections, and Paste Next.
+- **Custom shortcuts** for history, Settings, Pin, deleting selections, and Paste Next.
 - **Remembered type filters** for a duration you choose.
 - **History cleanup**, including an optional setting to recycle unavailable file references.
 

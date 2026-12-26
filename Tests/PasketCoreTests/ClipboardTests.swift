@@ -437,6 +437,159 @@ struct ClipboardTests {
         await fixture.cleanUp()
     }
 
+    @Test(arguments: [false, true])
+    func mergingAnImageAndAFileCopiesAndSavesOneFullSizePNGInDisplayOrder(reversed: Bool) async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        let url = fixture.directory.appendingPathComponent("Wide.png")
+        let png = try Self.smallPNG(width: 2_001, height: 4)
+        try png.write(to: url)
+        fixture.pasteboard.clearContents()
+        try #require(fixture.pasteboard.writeObjects([url as NSURL]))
+        fixture.store.pollClipboard()
+        await fixture.store.flush()
+        fixture.pasteboard.clearContents()
+        fixture.pasteboard.setData(try Self.animatedGIF(), forType: .gifImage)
+        fixture.store.pollClipboard()
+        await fixture.store.flush()
+        let originals = fixture.store.items
+        let ids = originals.map(\.id)
+        try #require(ids.count == 2)
+        fixture.store.select(ids[1])
+        #expect(!fixture.store.canMergeSelection)
+        fixture.store.select(ids[0], command: true)
+        #expect(!fixture.store.canCombineSelection)
+        #expect(fixture.store.canMergeSelection)
+        let layout = ClipboardImageMergeLayout.defaultLayout(for: ids.count)
+        #expect(layout == .horizontal)
+        try #require(await fixture.store.copySelection(reversed: reversed, mergeLayout: layout))
+        let result = try #require(fixture.store.selectedItem)
+        #expect(fixture.store.selectedIDs == [result.id])
+        #expect(result.id == fixture.store.items.first?.id)
+        await fixture.store.loadPreview(for: result)
+        let copied = fixture.pasteboard.changeCount
+        let preview = try #require(fixture.store.previewImage)
+        #expect(fixture.store.previewID == fixture.store.selectedID)
+        guard case .image(let pinned, nil) = await fixture.store.pinSelection() else {
+            Issue.record("Expected a static image pin for the merged PNG")
+            await fixture.cleanUp()
+            return
+        }
+        #expect(pinned === preview)
+        #expect(fixture.pasteboard.changeCount == copied)
+        #expect(fixture.pasteboard.pasteboardItems?.count == 1)
+        #expect(fixture.store.copiedChangeCount == fixture.pasteboard.changeCount)
+        let data = try #require(fixture.pasteboard.data(forType: .png))
+        let bitmap = try #require(NSBitmapImageRep(data: data))
+        try #require(bitmap.pixelsWide == 2_002 && bitmap.pixelsHigh == 4)
+        let gifX = reversed ? 2_001 : 0
+        let firstFrame = try #require(bitmap.colorAt(x: gifX, y: 1))
+        #expect(firstFrame.alphaComponent == 1 && firstFrame.blueComponent < 0.1)
+        #expect(try #require(bitmap.colorAt(x: gifX, y: 0)).alphaComponent == 0)
+        #expect(try #require(bitmap.colorAt(x: reversed ? 0 : 2_001, y: 1)).blueComponent > 0.6)
+        fixture.store.pollClipboard()
+        await fixture.store.flush()
+        let merged = try #require(fixture.store.items.first)
+        #expect(fixture.store.totalCount == 3)
+        #expect(fixture.store.copyStatistics.totalCount == 3)
+        #expect(fixture.store.selectedIDs == [merged.id])
+        #expect(merged.source.name == "Pasket")
+        #expect(merged.image?.width == 2_002 && merged.image?.height == 4)
+        #expect(fixture.store.items.dropFirst().map(\.id) == ids)
+        #expect(fixture.store.items.dropFirst().map(\.copiedAt) == originals.map(\.copiedAt))
+        #expect(try Data(contentsOf: url) == png)
+        await fixture.store.selectRecentCopies()
+        #expect(fixture.store.selectedIDs == Set(ids))
+        await fixture.restart()
+        let restored = try #require(fixture.store.selectedItem)
+        #expect(restored.id == merged.id)
+        await fixture.store.loadPreview(for: restored)
+        #expect(fixture.store.previewImage != nil)
+        await fixture.cleanUp()
+    }
+
+    @Test func repeatingAMergeFromFilteredFilesSelectsTheExistingResult() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        for width in [8, 12] {
+            let url = fixture.directory.appendingPathComponent("Source-\(width).png")
+            try Self.smallPNG(width: width).write(to: url)
+            fixture.pasteboard.clearContents()
+            try #require(fixture.pasteboard.writeObjects([url as NSURL]))
+            fixture.store.pollClipboard()
+            await fixture.store.flush()
+        }
+        var mergedIDs: Set<UUID> = []
+        for _ in 0..<2 {
+            fixture.store.filter = .files
+            fixture.store.query = "Source"
+            await fixture.store.flush()
+            let files = fixture.store.items
+            try #require(files.count == 2)
+            fixture.store.select(files[0].id)
+            fixture.store.select(files[1].id, command: true)
+            try #require(await fixture.store.copySelection(mergeLayout: .horizontal))
+            await fixture.store.flush()
+            #expect(fixture.store.query.isEmpty && fixture.store.filter == .images)
+            #expect(fixture.store.totalCount == 3)
+            let selected = try #require(fixture.store.selectedItem)
+            #expect(selected.image?.width == 20)
+            mergedIDs.insert(selected.id)
+        }
+        #expect(mergedIDs.count == 1)
+        #expect(fixture.store.copyStatistics.totalCount == 4)
+        await fixture.cleanUp()
+    }
+
+    @Test(arguments: [ClipboardImageMergeLayout.grid, .vertical])
+    func mergedImagesUseCenteredCellsAndTransparentPadding(layout: ClipboardImageMergeLayout) async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        for (width, height) in [(7, 3), (2, 5), (4, 2)] {
+            fixture.pasteboard.clearContents()
+            fixture.pasteboard.setData(try Self.smallPNG(width: width, height: height), forType: .png)
+            fixture.store.pollClipboard()
+            await fixture.store.flush()
+        }
+        let ids = fixture.store.items.map(\.id)
+        try #require(ids.count == 3)
+        fixture.store.select(ids[0])
+        fixture.store.select(ids[2], shift: true)
+        #expect(ClipboardImageMergeLayout.defaultLayout(for: ids.count) == .grid)
+        try #require(await fixture.store.copySelection(mergeLayout: layout))
+        let data = try #require(fixture.pasteboard.data(forType: .png))
+        let bitmap = try #require(NSBitmapImageRep(data: data))
+        let grid = layout == .grid
+        try #require(bitmap.pixelsWide == (grid ? 9 : 7) && bitmap.pixelsHigh == (grid ? 8 : 10))
+        #expect(try #require(bitmap.colorAt(x: 0, y: 1)).alphaComponent == 0)
+        #expect(try #require(bitmap.colorAt(x: 1, y: 1)).alphaComponent == 1)
+        #expect(try #require(bitmap.colorAt(x: grid ? 7 : 2, y: 4)).alphaComponent == 1)
+        #expect(try #require(bitmap.colorAt(x: 0, y: 7)).alphaComponent == 1)
+        if grid { #expect(try #require(bitmap.colorAt(x: 7, y: 7)).alphaComponent == 0) }
+        await fixture.cleanUp()
+    }
+
+    @Test func mergingChecksThePaddedCanvasLimitBeforeWriting() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        for (width, height) in [(8_000, 1), (1, 5_000)] {
+            fixture.pasteboard.clearContents()
+            fixture.pasteboard.setData(try Self.smallPNG(width: width, height: height), forType: .png)
+            fixture.store.pollClipboard()
+            await fixture.store.flush()
+        }
+        let ids = fixture.store.items.map(\.id)
+        try #require(ids.count == 2)
+        fixture.store.select(ids[0])
+        fixture.store.select(ids[1], command: true)
+        fixture.write("Keep this clipboard")
+        let count = fixture.pasteboard.changeCount
+        #expect(await fixture.store.copySelection(mergeLayout: .horizontal) == false)
+        #expect(fixture.pasteboard.changeCount == count)
+        #expect(fixture.store.copyError?.contains("40 million pixels") == true)
+        await fixture.cleanUp()
+    }
+
     @Test(arguments: [0, 1, 2])
     func missingImageInCombinedSelectionLeavesTheClipboardUntouched(missingIndex: Int) async throws {
         let fixture = try Fixture()
@@ -456,6 +609,7 @@ struct ClipboardTests {
         fixture.write("Keep this clipboard")
         let changeCount = fixture.pasteboard.changeCount
         #expect(await fixture.store.copySelection() == false)
+        #expect(await fixture.store.copySelection(mergeLayout: .grid) == false)
         #expect(fixture.pasteboard.changeCount == changeCount)
         #expect(fixture.pasteboard.string(forType: .string) == "Keep this clipboard")
         #expect(fixture.store.copyError != nil)
@@ -476,6 +630,8 @@ struct ClipboardTests {
         fixture.store.select(ids[1], command: true)
         fixture.write("Keep this clipboard")
         #expect(!fixture.store.canCombineSelection)
+        #expect(!fixture.store.canMergeSelection)
+        #expect(await fixture.store.copySelection(mergeLayout: .horizontal) == false)
         #expect(await fixture.store.copySelection() == false)
         #expect(fixture.pasteboard.string(forType: .string) == "Keep this clipboard")
         await fixture.cleanUp()

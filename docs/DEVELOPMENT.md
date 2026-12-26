@@ -116,13 +116,22 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   Pins stay open independently of history until closed or Pasket quits. Use the close button,
   or focus the window and press Escape or Command-W.
 - With multiple entries selected, **Paste Together** combines text, links, and emails using a new
-  line by default, writes images as separate PNG pasteboard items in one operation, or writes
+  line by default, writes images as separate PNG or GIF pasteboard items in one operation, or writes
   file entries as one group of file references. Multiple-image paste requires destination app
-  support; the paste queue remains available for pasting images individually. The adjacent arrow opens
-  paste options: choose New Line, Space, Blank Line, or None as the text separator, and toggle
-  **Reverse Order**. The numbered summary reflects that order. Mixed selections other than
-  text/links/emails cannot be combined. All selected content is loaded and all files are resolved before writing;
-  an unavailable item stops the action instead of silently pasting a partial selection.
+  support. **Options** lets you choose New Line, Space, Blank Line, or None as the text separator
+  and toggle **Reverse Order**. The numbered summary reflects that order. All selected content
+  is loaded and all files are resolved before writing. An unavailable item stops the action.
+- For two or more images, **Options → Merge Images** (Option-3) copies one PNG in the numbered
+  order and selects it at the top of history. The panel stays open with the merged image in
+  the preview. Press Return to paste it or use **Options → Pin** to open a floating window.
+  Merging clears the search and switches Files to Images so the result is visible.
+  Repeating the same merge reuses the entry. Saved images and individual image file references can be mixed.
+  Layout replaces the text separator choices and resets when the selection changes.
+  Two images default to **Side by Side**.
+  Larger selections default to **Grid**, filled left to right, then top to bottom.
+  **Top to Bottom** stacks images vertically. Images keep their pixel dimensions, centered with
+  transparent padding. GIFs contribute their first frame. The canvas is limited to 40 million
+  pixels and the PNG to 20 MiB. The original entries remain in history.
 - **Start Paste Queue** freezes the selection in the displayed order and pastes the first item.
   If no Paste Next shortcut is configured, a dialog first prompts you to record one.
   **Save & Start Queue** checks and saves the shortcut, closes the dialog, and pastes the first item.
@@ -564,7 +573,12 @@ For the desktop smoke test:
    selections, and the numbered summary follows Reverse Order. Check every separator with text,
    links, and emails, and paste multiple file
    entries into Finder. Paste three images together into an app that supports multiple clipboard
-   images and check normal and reversed order; also verify Paste Queue remains available.
+   images and check normal and reversed order. Verify Paste Queue remains available.
+   Choose **Options → Merge Images** for two images, then four. Check that history stays open
+   with the new PNG selected and visible at the top, previewed side by side, then in a grid.
+   Confirm no pin opens automatically. Press Option-P to pin the result and check that the
+   clipboard still contains the merged PNG.
+   Switch to **Top to Bottom** and test Option-3 with reversed order.
    A missing file or image must leave the clipboard unchanged. Mixed types must offer
    Start Paste Queue as the primary action and explain why Paste Together is disabled.
    Start a queue in a text editor without a Paste Next shortcut: verify a shortcut prompt appears

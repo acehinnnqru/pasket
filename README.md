@@ -58,8 +58,14 @@ then choose **Paste Together**:
 - Paste multiple file entries as a group.
 - Paste several images together in apps that support multiple clipboard images.
 
-**Reverse Order** is on by default for both Paste Together and Paste Queue, so
-items paste from bottom to top. Turn it off in the paste options menu when needed.
+Select two or more images and choose **Options → Merge Images** (**Option-3**).
+Pasket selects the merged PNG at the top of history, shows its preview, and copies it to
+the clipboard. Press **Return** to paste it or **Option-P** to pin it.
+Two images go side by side by default. Three or more use a grid. You can also stack
+them vertically with **Top to Bottom**.
+
+**Reverse Order** is on by default for Paste Together, Merge Images, and Paste Queue.
+The numbers in the preview show the order. Turn it off in **Options** to start at the top.
 
 ![Pasket showing a numbered selection ready to paste together](docs/images/paste-together.png)
 

@@ -2,6 +2,12 @@ import AppKit
 import Observation
 import OSLog
 
+enum ClipboardPin {
+    case text(String)
+    case image(NSImage, animated: NSImage?)
+    case files([ClipboardFile])
+}
+
 @MainActor @Observable
 final class ClipboardStore {
     let filterPreferences: ClipboardFilterPreferences
@@ -197,7 +203,34 @@ final class ClipboardStore {
             && selectedIDs.isDisjoint(with: unavailableItems) && !isLoading && !isCopying
     }
     var canCombineSelection: Bool { selectedItems.count == selectedIDs.count && ClipboardBatch.canCombine(selectedItems) }
+    var canMergeSelection: Bool {
+        let selected = selectedItems
+        return selected.count == selectedIDs.count && ClipboardBatch.canMergeImages(selected)
+    }
     var hasMoreItems: Bool { !isDebugMode && items.count < matchingCount }
+
+    var canPinSelection: Bool {
+        selectedIDs.count == 1 && canCopySelection && !isSearching && !isStorageBlocked && !pasteQueue.isPasting
+    }
+
+    func pinSelection() async -> ClipboardPin? {
+        guard canPinSelection, let item = selectedItem else { return nil }
+        let presentation = presentationID
+        if item.hasImagePreview {
+            await loadPreview(for: item)
+        } else if item.kind != .file, selectedDetail?.id != item.id {
+            // History rows only carry the first 500 characters.
+            await loadSelection()
+        }
+        guard !Task.isCancelled, presentationID == presentation, canPinSelection,
+              let current = selectedItem, current.id == item.id, current.copiedAt == item.copiedAt else { return nil }
+        if current.hasImagePreview, previewID == current.id, let previewImage {
+            return .image(previewImage, animated: previewAnimatedImage)
+        }
+        if current.kind == .file { return .files(current.files) }
+        guard current.kind != .image, let selectedDetail, selectedDetail.id == current.id else { return nil }
+        return .text(selectedDetail.content)
+    }
 
     func start() async {
         guard !hasStarted else { return }
@@ -804,10 +837,12 @@ final class ClipboardStore {
     }
 
     @discardableResult
-    func copySelection(separator: ClipboardTextSeparator = .newline, reversed: Bool = false) async -> Bool {
+    func copySelection(separator: ClipboardTextSeparator = .newline, reversed: Bool = false,
+                       mergeLayout: ClipboardImageMergeLayout? = nil) async -> Bool {
         guard !pasteQueue.isPasting else { return false }
+        if mergeLayout != nil, !canMergeSelection || !canCopySelection || isSearching || storageBlocked { return false }
         pasteQueue.cancel()
-        return await copyItems(separator: separator, reversed: reversed)
+        return await copyItems(separator: separator, reversed: reversed, mergeLayout: mergeLayout)
     }
 
     @discardableResult
@@ -828,7 +863,8 @@ final class ClipboardStore {
     }
 
     private func copyItems(_ requestedIDs: [UUID]? = nil, separator: ClipboardTextSeparator = .newline,
-                           reversed: Bool = false, requestIsCurrent: () -> Bool = { true }) async -> Bool {
+                           reversed: Bool = false, mergeLayout: ClipboardImageMergeLayout? = nil,
+                           requestIsCurrent: () -> Bool = { true }) async -> Bool {
         guard !isDebugMode, !isCopying, !isLoading else { return false }
         copiedChangeCount = nil
         isCopying = true
@@ -872,13 +908,43 @@ final class ClipboardStore {
                 fullItems.append(fullItem)
             }
             guard let first = fullItems.first else { return false }
-            if fullItems.count > 1 && !ClipboardBatch.canCombine(fullItems) {
+            if mergeLayout == nil, fullItems.count > 1, !ClipboardBatch.canCombine(fullItems) {
                 copyError = ClipboardBatch.unsupportedMessage
                 return false
             }
             failingItem = first
-            switch first.kind {
-            case .image:
+            switch (mergeLayout, first.kind) {
+            case (let layout?, _):
+                let merged = try await persistence.mergedImage(fullItems, layout: layout)
+                guard isCurrent() else {
+                    try await persistence.discardImportedImage(merged.item)
+                    return false
+                }
+                pasteboard.clearContents()
+                guard pasteboard.setData(merged.png, forType: .png) else {
+                    monitor.checkpoint()
+                    copyError = "Could not write the merged image to the clipboard."
+                    try await persistence.discardImportedImage(merged.item)
+                    return false
+                }
+                copiedChangeCount = pasteboard.changeCount
+                monitor.checkpoint()
+                for (item, file) in zip(fullItems.filter({ $0.kind == .file }), merged.files) {
+                    updateFiles([file], for: item.id, replacing: item.files)
+                }
+                query = ""
+                if filter == .files { filter = .images }
+                insert(merged.item, isExternalCopy: false)
+                let mergeGeneration = queryGeneration
+                await saveTask?.value
+                // The database may reuse an existing ID, including one outside the previous filter.
+                if !Task.isCancelled, presentationID == presentation, mergeGeneration == queryGeneration,
+                   selectedIDs == selectionSnapshot.intersection(items.map(\.id)),
+                   let result = items.first(where: { $0.fingerprint == merged.item.fingerprint }) {
+                    selectedID = result.id
+                }
+                return true
+            case (nil, .image):
                 var images: [NSPasteboardItem] = []
                 for item in fullItems {
                     failingItem = item
@@ -894,7 +960,7 @@ final class ClipboardStore {
                 pasteboard.clearContents()
                 guard pasteboard.writeObjects(images) else { throw CocoaError(.fileWriteUnknown) }
                 copiedChangeCount = pasteboard.changeCount
-            case .file:
+            case (nil, .file):
                 try ClipboardFileAccess.withResolvedFiles(fullItems.flatMap(\.files)) { urls, updatedFiles in
                     pasteboard.clearContents()
                     guard pasteboard.writeObjects(urls as [NSURL]) else { throw CocoaError(.fileWriteUnknown) }
@@ -933,6 +999,18 @@ final class ClipboardStore {
             copyError = nil
             return true
         } catch {
+            if mergeLayout != nil {
+                guard isCurrent() else { return false }
+                switch error as? ClipboardStorageError {
+                case .largeImage:
+                    copyError = "The merged image exceeds 40 million pixels or 20 MiB. Select fewer images or try another layout."
+                case .imageBudget:
+                    copyError = ClipboardStorageError.imageBudget.localizedDescription
+                default:
+                    copyError = "Could not merge the selected images. Check that every image is readable."
+                }
+                return false
+            }
             monitor.checkpoint()
             if fullItems.count == 1, let item = failingItem, item.kind == .file || item.kind == .image {
                 unavailableItems.insert(item.id)
@@ -1153,14 +1231,14 @@ final class ClipboardStore {
         }
     }
 
-    private func insert(_ item: ClipboardItem) {
+    private func insert(_ item: ClipboardItem, isExternalCopy: Bool = true) {
         copyStatistics.recordEvent(at: item.copiedAt)
         var recent = item
         if let existing = items.firstIndex(where: { $0.fingerprint == item.fingerprint }) {
             recent.id = items.remove(at: existing).id
         }
         // Only external captures enter a batch; pasting old history also updates copiedAt.
-        recentCopies.record(recent.id, at: recent.copiedAt)
+        if isExternalCopy { recentCopies.record(recent.id, at: recent.copiedAt) }
         let restoredImage = recent.image != nil && (unavailableItems.contains(recent.id) || missingPreviews.contains(recent.id))
         if recent.kind == .file || restoredImage {
             if recent.kind == .file { fileAvailabilityGeneration += 1 }

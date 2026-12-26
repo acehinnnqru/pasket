@@ -39,6 +39,15 @@ Open Pasket from the menu bar or your own shortcut. Start typing to search, use
 the arrow keys to choose an entry, and press **Return** to paste into the app you
 were using. **Escape** closes history and takes you back to your work.
 
+### Keep a copy in view
+
+Select one entry and choose **Options → Pin** or press **Option-P**.
+Drag a pinned image to move it, scroll or pinch to zoom, and hover to reveal
+the close button. Text and file pins have a draggable header. Scroll and select
+long text, or use the magnifying glass to preview a file and the folder to reveal
+it in Finder. Pinning leaves the clipboard unchanged. Pins close when you close
+their windows or quit Pasket.
+
 ### Paste several things together
 
 Select multiple entries with **Command-click**, **Shift-click**, or **Tab**,
@@ -49,8 +58,14 @@ then choose **Paste Together**:
 - Paste multiple file entries as a group.
 - Paste several images together in apps that support multiple clipboard images.
 
-**Reverse Order** is on by default for both Paste Together and Paste Queue, so
-items paste from bottom to top. Turn it off in the paste options menu when needed.
+Select two or more images and choose **Options → Merge Images** (**Option-3**).
+Pasket selects the merged PNG at the top of history, shows its preview, and copies it to
+the clipboard. Press **Return** to paste it or **Option-P** to pin it.
+Two images go side by side by default. Three or more use a grid. You can also stack
+them vertically with **Top to Bottom**.
+
+**Reverse Order** is on by default for Paste Together, Merge Images, and Paste Queue.
+The numbers in the preview show the order. Turn it off in **Options** to start at the top.
 
 ![Pasket showing a numbered selection ready to paste together](docs/images/paste-together.png)
 
@@ -108,7 +123,7 @@ backups. Removing an entry from Pasket never deletes the original file.
 ### Fit Pasket into your workflow
 
 - **Menu bar access**, with an optional Dock icon and **Start at Login**.
-- **Custom shortcuts** for history, Settings, deleting selections, and Paste Next.
+- **Custom shortcuts** for history, Settings, Pin, deleting selections, and Paste Next.
 - **Remembered type filters** for a duration you choose.
 - **History cleanup**, including an optional setting to recycle unavailable file references.
 

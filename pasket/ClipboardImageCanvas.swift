@@ -2,6 +2,36 @@ import AppKit
 import SwiftUI
 import VisionKit
 
+struct ClipboardImagePinLayout: Equatable {
+    let imageSize: CGSize
+
+    // Keep the hover control reachable on small images without stretching either axis.
+    private var minimumScale: CGFloat {
+        min(fitScale, max(44 / imageSize.width, 40 / imageSize.height))
+    }
+
+    private var fitScale: CGFloat { min(480 / imageSize.width, 400 / imageSize.height) }
+
+    var minimumSize: CGSize { size(at: minimumScale) }
+    var initialSize: CGSize { size(at: max(minimumScale, min(1, fitScale))) }
+
+    private func size(at scale: CGFloat) -> CGSize {
+        CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+    }
+
+    func zoomedFrame(_ frame: CGRect, factor: CGFloat, anchor: CGPoint, in screen: CGRect) -> CGRect {
+        let limit = min(screen.width / imageSize.width, screen.height / imageSize.height)
+        let scale = min(limit, max(minimumScale, frame.width * factor / imageSize.width))
+        let newSize = size(at: scale)
+        // Keep the point under the pointer stationary until a screen edge intervenes.
+        let x = frame.minX + anchor.x * (1 - newSize.width / frame.width)
+        let y = frame.minY + anchor.y * (1 - newSize.height / frame.height)
+        return CGRect(x: max(screen.minX, min(x, screen.maxX - newSize.width)),
+                      y: max(screen.minY, min(y, screen.maxY - newSize.height)),
+                      width: newSize.width, height: newSize.height)
+    }
+}
+
 struct ClipboardImageCanvas: NSViewRepresentable {
     var image: NSImage?
 

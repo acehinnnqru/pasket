@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import ImageIO
 import OSLog
@@ -688,6 +689,11 @@ actor ClipboardPersistence {
         else { throw ClipboardStorageError.invalidImage }
         let isGIF = CGImageSourceGetType(imageSource) as String? == UTType.gif.identifier
         let original = isGIF ? data : try encodePNG(image)
+        return try storeImage(original, image: image, imageSource: imageSource, isGIF: isGIF, source: source, at: date)
+    }
+
+    private func storeImage(_ original: Data, image: CGImage, imageSource: CGImageSource,
+                            isGIF: Bool, source: ClipboardSource, at date: Date) throws -> ClipboardItem {
         guard original.count <= ClipboardLimits.imageBytes else { throw ClipboardStorageError.largeImage }
 
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -730,6 +736,54 @@ actor ClipboardPersistence {
         return try Data(contentsOf: url)
     }
 
+    func mergedImage(_ items: [ClipboardItem], layout: ClipboardImageMergeLayout) throws
+        -> (item: ClipboardItem, png: Data, files: [ClipboardFile]) {
+        guard ClipboardBatch.canMergeImages(items) else { throw ClipboardStorageError.invalidImage }
+        return try ClipboardFileAccess.withResolvedFiles(items.compactMap(\.imageFile)) { urls, updated in
+            var files = urls.makeIterator()
+            let originals = try items.map { item -> URL in
+                if let image = item.image {
+                    guard validImageNames(image) else { throw ClipboardStorageError.invalidHistory }
+                    return mediaDirectory.appendingPathComponent(image.fileName)
+                }
+                guard let url = files.next() else { throw ClipboardStorageError.missingImage }
+                return url
+            }
+            // Measure first so even a sparse grid is bounded before allocating its bitmap.
+            let sizes = try originals.map { url in
+                try Task.checkCancellation()
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                      let size = imageDimensions(source) else { throw ClipboardStorageError.invalidImage }
+                guard size.width <= ClipboardLimits.imagePixels / size.height else { throw ClipboardStorageError.largeImage }
+                return size
+            }
+            let canvas = try layout.canvas(for: sizes)
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: nil, width: canvas.width, height: canvas.height,
+                                          bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { throw ClipboardStorageError.invalidImage }
+            context.clear(CGRect(x: 0, y: 0, width: canvas.width, height: canvas.height))
+            for (url, frame) in zip(originals, canvas.frames) {
+                try Task.checkCancellation()
+                try autoreleasepool {
+                    let image = try previewImage(at: url, maxPixelSize: Int(max(frame.width, frame.height)))
+                    guard image.width == Int(frame.width), image.height == Int(frame.height)
+                    else { throw ClipboardStorageError.invalidImage }
+                    context.draw(image, in: frame)
+                }
+            }
+            guard let image = context.makeImage() else { throw ClipboardStorageError.invalidImage }
+            let png = try encodePNG(image)
+            guard let imageSource = CGImageSourceCreateWithData(png as CFData, nil)
+            else { throw ClipboardStorageError.invalidImage }
+            let source = ClipboardSource(name: "Pasket", bundleIdentifier: Bundle.main.bundleIdentifier)
+            var item = try storeImage(png, image: image, imageSource: imageSource, isGIF: false, source: source, at: .now)
+            item.title = "Merged Image · \(item.content)"
+            return (item, png, updated)
+        }
+    }
+
     func previewImage(_ image: ClipboardImage, thumbnail: Bool = false) throws -> CGImage {
         guard validImageNames(image) else { throw ClipboardStorageError.invalidHistory }
         let url = mediaDirectory.appendingPathComponent(thumbnail ? image.thumbnailName : image.fileName)
@@ -767,6 +821,10 @@ actor ClipboardPersistence {
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0 else { return nil }
+        // ImageIO applies the orientation when decoding the first frame.
+        if let orientation = properties[kCGImagePropertyOrientation] as? Int, (5...8).contains(orientation) {
+            return (height, width)
+        }
         return (width, height)
     }
 

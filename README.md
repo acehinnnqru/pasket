@@ -64,7 +64,13 @@ Select two or more images and choose **Options → Merge Images** (**Option-3**)
 Pasket selects the merged PNG at the top of history, shows its preview, and copies it to
 the clipboard. Press **Return** to paste it or **Option-P** to pin it.
 Two images go side by side by default. Three or more use a grid. You can also stack
-them vertically with **Top to Bottom**.
+them vertically with **Top to Bottom**. By default, images have a 12-pixel transparent gap.
+For a framed PNG, choose **Options → Background** and select **Aurora**, **Sunset**,
+**Mint**, or **Graphite** before merging. Each preset adds a continuous gradient and soft shadows.
+Use **Options → Round Outer Corners** to switch between rounded and square corners on the merged PNG.
+Each source image keeps its own shape. Outer corners default to square with **None** and rounded
+with a gradient. Changing the selection
+resets both options.
 
 **Reverse Order** is on by default for Paste Together, Merge Images, and Paste Queue.
 The numbers in the preview show the order. Turn it off in **Options** to start at the top.

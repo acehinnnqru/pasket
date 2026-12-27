@@ -838,11 +838,13 @@ final class ClipboardStore {
 
     @discardableResult
     func copySelection(separator: ClipboardTextSeparator = .newline, reversed: Bool = false,
-                       mergeLayout: ClipboardImageMergeLayout? = nil) async -> Bool {
+                       mergeLayout: ClipboardImageMergeLayout? = nil,
+                       mergeStyle: ClipboardImageMergeStyle = .init()) async -> Bool {
         guard !pasteQueue.isPasting else { return false }
         if mergeLayout != nil, !canMergeSelection || !canCopySelection || isSearching || storageBlocked { return false }
         pasteQueue.cancel()
-        return await copyItems(separator: separator, reversed: reversed, mergeLayout: mergeLayout)
+        return await copyItems(separator: separator, reversed: reversed,
+                               mergeLayout: mergeLayout, mergeStyle: mergeStyle)
     }
 
     @discardableResult
@@ -864,6 +866,7 @@ final class ClipboardStore {
 
     private func copyItems(_ requestedIDs: [UUID]? = nil, separator: ClipboardTextSeparator = .newline,
                            reversed: Bool = false, mergeLayout: ClipboardImageMergeLayout? = nil,
+                           mergeStyle: ClipboardImageMergeStyle = .init(),
                            requestIsCurrent: () -> Bool = { true }) async -> Bool {
         guard !isDebugMode, !isCopying, !isLoading else { return false }
         copiedChangeCount = nil
@@ -915,7 +918,7 @@ final class ClipboardStore {
             failingItem = first
             switch (mergeLayout, first.kind) {
             case (let layout?, _):
-                let merged = try await persistence.mergedImage(fullItems, layout: layout)
+                let merged = try await persistence.mergedImage(fullItems, layout: layout, style: mergeStyle)
                 guard isCurrent() else {
                     try await persistence.discardImportedImage(merged.item)
                     return false

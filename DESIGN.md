@@ -183,6 +183,15 @@ Primary actions share a subtle accent fill and outline instead of a separate sol
 
 Custom menu items have a minimum height of 32 and 8-point horizontal content padding.
 
+The image merge **Background** submenu replaces the paste action rows in place so all
+presets fit within the history panel. It uses the same menu surface and row style.
+A 32 × 16 point gradient sample uses `PasketShape.compact` and the exported colors.
+The sample matches the icon height and spans twice its width to show the color transition.
+Keep the preset name and selected checkmark visible so color alone never conveys selection.
+**Round Outer Corners** uses the same checkmark treatment as **Reverse Order**. It affects
+only the outer contour of the exported PNG. Source images retain their own corner shapes.
+The exported PNG uses pixel dimensions independent of these menu measurements.
+
 Use `PasketPicker` for the statistics date range, Settings type-filter memory, and equivalent
 single-selection dropdowns. All three screens, including the history type filter, share
 `PasketPickerLabel` and `PasketPickerMenu`. Triggers use `PasketButtonStyle(isActive:)`:

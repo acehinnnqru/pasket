@@ -481,12 +481,16 @@ struct ClipboardTests {
         #expect(fixture.store.copiedChangeCount == fixture.pasteboard.changeCount)
         let data = try #require(fixture.pasteboard.data(forType: .png))
         let bitmap = try #require(NSBitmapImageRep(data: data))
-        try #require(bitmap.pixelsWide == 2_002 && bitmap.pixelsHigh == 4)
-        let gifX = reversed ? 2_001 : 0
+        try #require(bitmap.pixelsWide == 2_014 && bitmap.pixelsHigh == 4)
+        let gapStart = reversed ? 2_001 : 1
+        for x in gapStart..<(gapStart + 12) {
+            #expect(try #require(bitmap.colorAt(x: x, y: 1)).alphaComponent == 0)
+        }
+        let gifX = reversed ? 2_013 : 0
         let firstFrame = try #require(bitmap.colorAt(x: gifX, y: 1))
         #expect(firstFrame.alphaComponent == 1 && firstFrame.blueComponent < 0.1)
         #expect(try #require(bitmap.colorAt(x: gifX, y: 0)).alphaComponent == 0)
-        #expect(try #require(bitmap.colorAt(x: reversed ? 0 : 2_001, y: 1)).blueComponent > 0.6)
+        #expect(try #require(bitmap.colorAt(x: reversed ? 0 : 2_013, y: 1)).blueComponent > 0.6)
         fixture.store.pollClipboard()
         await fixture.store.flush()
         let merged = try #require(fixture.store.items.first)
@@ -494,7 +498,7 @@ struct ClipboardTests {
         #expect(fixture.store.copyStatistics.totalCount == 3)
         #expect(fixture.store.selectedIDs == [merged.id])
         #expect(merged.source.name == "Pasket")
-        #expect(merged.image?.width == 2_002 && merged.image?.height == 4)
+        #expect(merged.image?.width == 2_014 && merged.image?.height == 4)
         #expect(fixture.store.items.dropFirst().map(\.id) == ids)
         #expect(fixture.store.items.dropFirst().map(\.copiedAt) == originals.map(\.copiedAt))
         #expect(try Data(contentsOf: url) == png)
@@ -533,7 +537,7 @@ struct ClipboardTests {
             #expect(fixture.store.query.isEmpty && fixture.store.filter == .images)
             #expect(fixture.store.totalCount == 3)
             let selected = try #require(fixture.store.selectedItem)
-            #expect(selected.image?.width == 20)
+            #expect(selected.image?.width == 32)
             mergedIDs.insert(selected.id)
         }
         #expect(mergedIDs.count == 1)
@@ -560,19 +564,100 @@ struct ClipboardTests {
         let data = try #require(fixture.pasteboard.data(forType: .png))
         let bitmap = try #require(NSBitmapImageRep(data: data))
         let grid = layout == .grid
-        try #require(bitmap.pixelsWide == (grid ? 9 : 7) && bitmap.pixelsHigh == (grid ? 8 : 10))
+        try #require(bitmap.pixelsWide == (grid ? 21 : 7) && bitmap.pixelsHigh == (grid ? 20 : 34))
         #expect(try #require(bitmap.colorAt(x: 0, y: 1)).alphaComponent == 0)
         #expect(try #require(bitmap.colorAt(x: 1, y: 1)).alphaComponent == 1)
-        #expect(try #require(bitmap.colorAt(x: grid ? 7 : 2, y: 4)).alphaComponent == 1)
-        #expect(try #require(bitmap.colorAt(x: 0, y: 7)).alphaComponent == 1)
-        if grid { #expect(try #require(bitmap.colorAt(x: 7, y: 7)).alphaComponent == 0) }
+        #expect(try #require(bitmap.colorAt(x: grid ? 19 : 2, y: grid ? 4 : 18)).alphaComponent == 1)
+        #expect(try #require(bitmap.colorAt(x: 0, y: bitmap.pixelsHigh - 1)).alphaComponent == 1)
+        for offset in 0..<12 {
+            if grid {
+                #expect(try #require(bitmap.colorAt(x: 7 + offset, y: 1)).alphaComponent == 0)
+            } else {
+                #expect(try #require(bitmap.colorAt(x: 2, y: 2 + offset)).alphaComponent == 0)
+            }
+            let lastGapStart = grid ? 5 : 19
+            #expect(try #require(bitmap.colorAt(x: 2, y: lastGapStart + offset)).alphaComponent == 0)
+        }
+        if grid { #expect(try #require(bitmap.colorAt(x: 19, y: 19)).alphaComponent == 0) }
         await fixture.cleanUp()
+    }
+
+    @Test func cornerChoiceOverridesBackgroundDefaults() {
+        var style = ClipboardImageMergeStyle()
+        #expect(!style.roundedCorners)
+        style.background = .aurora
+        #expect(style.roundedCorners)
+        style.roundedCorners.toggle()
+        style.background = .mint
+        #expect(!style.roundedCorners)
+        style.roundedCorners.toggle()
+        style.background = .transparent
+        #expect(style.roundedCorners)
+    }
+
+    @Test(arguments: ClipboardImageBackground.allCases, [false, true])
+    func mergedImagesRoundOnlyTheOuterCanvasWhenToggled(background: ClipboardImageBackground, rounded: Bool) async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        for width in [64, 80] {
+            fixture.pasteboard.clearContents()
+            let png = try Self.smallPNG(width: width, height: 48, clearBottomLeft: width == 64)
+            fixture.pasteboard.setData(png, forType: .png)
+            fixture.store.pollClipboard()
+            await fixture.store.flush()
+        }
+        let ids = fixture.store.items.map(\.id)
+        try #require(ids.count == 2)
+        fixture.store.select(ids[0])
+        fixture.store.select(ids[1], shift: true)
+        let style = ClipboardImageMergeStyle(background: background, roundedCorners: rounded)
+        try #require(await fixture.store.copySelection(mergeLayout: .horizontal, mergeStyle: style))
+        let data = try #require(fixture.pasteboard.data(forType: .png))
+        let bitmap = try #require(NSBitmapImageRep(data: data))
+        let transparent = background == .transparent
+        let inset = transparent ? 0 : 32
+        let gapStart = inset + 80
+        let gapEnd = gapStart + (transparent ? 12 : 16)
+        try #require(bitmap.pixelsWide == gapEnd + 64 + inset && bitmap.pixelsHigh == 48 + 2 * inset)
+        let right = bitmap.pixelsWide - 1
+        let bottom = bitmap.pixelsHigh - 1
+        for (x, y) in [(0, 0), (right, 0), (0, bottom), (right, bottom)] {
+            let corner = try #require(bitmap.colorAt(x: x, y: y))
+            #expect(corner.alphaComponent == (rounded ? 0 : 1))
+        }
+        let start = try #require(bitmap.colorAt(x: 40, y: 0))
+        let end = try #require(bitmap.colorAt(x: right - 40, y: bottom))
+        #expect(start.alphaComponent == 1 && end.alphaComponent == 1)
+        if !transparent { #expect(start != end) }
+
+        // The first source has square corners. Only the second has a transparent lower left corner.
+        let center = try #require(bitmap.colorAt(x: inset + 40, y: inset + 24))
+        #expect(try #require(bitmap.colorAt(x: gapEnd, y: inset + 24)) == center)
+        let firstInner = try #require(bitmap.colorAt(x: gapStart - 1, y: inset))
+        let secondInner = try #require(bitmap.colorAt(x: gapEnd, y: inset + 47))
+        #expect(firstInner == center)
+        #expect(try #require(bitmap.colorAt(x: gapEnd, y: inset)) == center)
+        #expect(secondInner != center)
+        #expect(secondInner.alphaComponent == (transparent ? 0 : 1))
+        for x in gapStart..<gapEnd {
+            let gap = try #require(bitmap.colorAt(x: x, y: inset + 24))
+            #expect(gap.alphaComponent == (transparent ? 0 : 1) && gap != center)
+        }
+        await fixture.cleanUp()
+    }
+
+    @Test func gradientInsetsCountTowardTheCanvasLimit() throws {
+        let sizes = [(width: 3_990, height: 5_000), (width: 3_990, height: 5_000)]
+        _ = try ClipboardImageMergeLayout.horizontal.canvas(for: sizes, background: .transparent)
+        #expect(throws: ClipboardStorageError.self) {
+            try ClipboardImageMergeLayout.horizontal.canvas(for: sizes, background: .aurora)
+        }
     }
 
     @Test func mergingChecksThePaddedCanvasLimitBeforeWriting() async throws {
         let fixture = try Fixture()
         await fixture.start()
-        for (width, height) in [(8_000, 1), (1, 5_000)] {
+        for (width, height) in [(7_999, 1), (1, 5_000)] {
             fixture.pasteboard.clearContents()
             fixture.pasteboard.setData(try Self.smallPNG(width: width, height: height), forType: .png)
             fixture.store.pollClipboard()
@@ -2339,13 +2424,14 @@ struct ClipboardTests {
         return try #require(Data(base64Encoded: base64))
     }
 
-    private static func smallPNG(width: Int = 8, height: Int = 6) throws -> Data {
+    private static func smallPNG(width: Int = 8, height: Int = 6, clearBottomLeft: Bool = false) throws -> Data {
         let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
                                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                                                   isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         let context = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
         context.cgContext.setFillColor(NSColor(deviceRed: 0.2, green: 0.4, blue: 0.8, alpha: 1).cgColor)
         context.cgContext.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        if clearBottomLeft { context.cgContext.clear(CGRect(x: 0, y: 0, width: 8, height: 8)) }
         return try #require(bitmap.representation(using: .png, properties: [:]))
     }
 }

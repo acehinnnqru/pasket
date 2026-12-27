@@ -130,12 +130,20 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   the preview. Press Return to paste it or use **Options → Pin** to open a floating window.
   Merging clears the search and switches Files to Images so the result is visible.
   Repeating the same merge reuses the entry. Saved images and individual image file references can be mixed.
-  Layout replaces the text separator choices and resets when the selection changes.
+  Layout, background, and corner options replace text separators and reset when the selection changes.
   Two images default to **Side by Side**.
   Larger selections default to **Grid**, filled left to right, then top to bottom.
-  **Top to Bottom** stacks images vertically. Images keep their pixel dimensions, centered with
-  transparent padding. GIFs contribute their first frame. The canvas is limited to 40 million
-  pixels and the PNG to 20 MiB. The original entries remain in history.
+  **Top to Bottom** stacks images vertically. Images keep their pixel dimensions and are
+  centered in their cells. GIFs contribute their first frame.
+  **Background → None** leaves a 12-pixel transparent gap between rows and columns with no
+  outer border. **Aurora**, **Sunset**, **Mint**, and **Graphite** fill the entire canvas with
+  one diagonal gradient. They add a 32-pixel outer inset, 16-pixel gaps, and a soft shadow per image.
+  **Round Outer Corners** defaults to off for **None** and on for gradients. Toggling it overrides
+  the default across background changes for the current selection. The merged PNG uses a
+  32-pixel outer radius limited to half its shorter side, with transparent pixels outside
+  the curve. Each source image retains its own silhouette. Transparent areas reveal the
+  background, and the shadow follows the source alpha channel. The canvas is limited to
+  40 million pixels including gaps and insets, and the PNG to 20 MiB. Originals stay in history.
 - **Start Paste Queue** freezes the selection in the displayed order and pastes the first item.
   If no Paste Next shortcut is configured, a dialog first prompts you to record one.
   **Save & Start Queue** checks and saves the shortcut, closes the dialog, and pastes the first item.
@@ -582,6 +590,13 @@ For the desktop smoke test:
    with the new PNG selected and visible at the top, previewed side by side, then in a grid.
    Confirm no pin opens automatically. Press Option-P to pin the result and check that the
    clipboard still contains the merged PNG.
+   Select the originals again. Open **Background** with Right Arrow, choose a gradient with
+   Up/Down and Return, and merge. Check the gradient across the gaps and outer inset.
+   Repeat with **Round Outer Corners** off and check that the PNG has square outer corners.
+   Merge a square-cornered image with a rounded one and verify both retain their shapes.
+   With **None**, turn on **Round Outer Corners** and check that the corners are transparent.
+   Reopen the menu with a new selection and verify **None** is selected. Check that Escape
+   returns from the backgrounds to the main menu before dismissing it.
    Switch to **Top to Bottom** and test Option-3 with reversed order.
    A missing file or image must leave the clipboard unchanged. Mixed types must offer
    Start Paste Queue as the primary action and explain why Paste Together is disabled.

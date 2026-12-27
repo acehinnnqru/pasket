@@ -22,6 +22,47 @@ nonisolated enum ClipboardTextSeparator: String, CaseIterable, Identifiable {
     }
 }
 
+nonisolated enum ClipboardImageBackground: String, CaseIterable, Sendable {
+    case transparent = "None"
+    case aurora = "Aurora"
+    case sunset = "Sunset"
+    case mint = "Mint"
+    case graphite = "Graphite"
+
+    var gap: Int { self == .transparent ? 12 : 16 }
+    var inset: Int { self == .transparent ? 0 : 32 }
+
+    // Share sRGB stops between the menu swatches and the exported PNG.
+    var colors: [CGColor] {
+        let stops: [Int] = switch self {
+        case .transparent: []
+        case .aurora: [0x78DCFF, 0x6276F8, 0xB46AF2]
+        case .sunset: [0xFFB873, 0xFC728A, 0xDA509D]
+        case .mint: [0xA6F5CE, 0x38CEB6, 0x188DA6]
+        case .graphite: [0x596172, 0x343947, 0x171923]
+        }
+        return stops.map { rgb in
+            CGColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                    blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        }
+    }
+}
+
+nonisolated struct ClipboardImageMergeStyle: Sendable {
+    var background: ClipboardImageBackground = .transparent
+    // Follow the background default until the user explicitly chooses a corner style.
+    private var roundedOverride: Bool?
+    var roundedCorners: Bool {
+        get { roundedOverride ?? (background != .transparent) }
+        set { roundedOverride = newValue }
+    }
+
+    init(background: ClipboardImageBackground = .transparent, roundedCorners: Bool? = nil) {
+        self.background = background
+        roundedOverride = roundedCorners
+    }
+}
+
 nonisolated enum ClipboardImageMergeLayout: CaseIterable, Sendable {
     case horizontal, vertical, grid
 
@@ -37,7 +78,8 @@ nonisolated enum ClipboardImageMergeLayout: CaseIterable, Sendable {
         }
     }
 
-    func canvas(for sizes: [(width: Int, height: Int)]) throws -> (width: Int, height: Int, frames: [CGRect]) {
+    func canvas(for sizes: [(width: Int, height: Int)], background: ClipboardImageBackground) throws
+        -> (width: Int, height: Int, frames: [CGRect]) {
         let columns = switch self {
         case .horizontal: sizes.count
         case .vertical: 1
@@ -49,23 +91,23 @@ nonisolated enum ClipboardImageMergeLayout: CaseIterable, Sendable {
             widths[index % columns] = max(widths[index % columns], size.width)
             heights[index / columns] = max(heights[index / columns], size.height)
         }
-        let width = widths.reduce(0, +)
-        let height = heights.reduce(0, +)
+        let width = widths.reduce(0, +) + (columns - 1) * background.gap + 2 * background.inset
+        let height = heights.reduce(0, +) + (heights.count - 1) * background.gap + 2 * background.inset
         guard width <= ClipboardLimits.imagePixels / height else { throw ClipboardStorageError.largeImage }
 
         // Fill rows from the top while Core Graphics draws from the bottom left.
-        var x = 0, top = height
+        var x = background.inset, top = height - background.inset
         var frames: [CGRect] = []
         for (index, size) in sizes.enumerated() {
             let column = index % columns, row = index / columns
             if column == 0, row > 0 {
-                x = 0
-                top -= heights[row - 1]
+                x = background.inset
+                top -= heights[row - 1] + background.gap
             }
             frames.append(CGRect(x: x + (widths[column] - size.width) / 2,
                                  y: top - (heights[row] - size.height) / 2 - size.height,
                                  width: size.width, height: size.height))
-            x += widths[column]
+            x += widths[column] + background.gap
         }
         return (width, height, frames)
     }

@@ -45,6 +45,7 @@ struct ContentView: View {
     @State private var pasteControlFrame: CGRect = .zero
     @State private var textSeparator: ClipboardTextSeparator = .newline
     @State private var mergeLayout: ClipboardImageMergeLayout?
+    @State private var mergeStyle = ClipboardImageMergeStyle()
     @State private var reversePasteOrder = true
     @AppStorage("hasShownReversePasteOrderHint") private var hasShownReversePasteOrderHint = false
     @State private var isShowingQueueSetup = false
@@ -127,6 +128,7 @@ struct ContentView: View {
                                                       imageCount: store.canMergeSelection ? store.selectedIDs.count : 0,
                                                       showsNumberShortcuts: isOptionHeld,
                                                       separator: $textSeparator, mergeLayout: $mergeLayout,
+                                                      mergeStyle: $mergeStyle,
                                                       reversed: $reversePasteOrder,
                                                       onPaste: { dismissMenus(); pasteCombinedSelection() },
                                                       onQueue: { dismissMenus(); startPasteQueue() },
@@ -305,6 +307,7 @@ struct ContentView: View {
             reversePasteOrder = true
             textSeparator = .newline
             mergeLayout = nil
+            mergeStyle = ClipboardImageMergeStyle()
             isInspectingSelection = false
             isConfirmingDeletion = false
             pendingDeletion = []
@@ -327,6 +330,7 @@ struct ContentView: View {
         .onChange(of: store.selectedIDs) {
             isInspectingSelection = false
             mergeLayout = nil
+            mergeStyle = ClipboardImageMergeStyle()
             if isPasteMenuPresented { dismissMenus() }
             if store.selectedIDs.count > 1, reversePasteOrder, !hasShownReversePasteOrderHint,
                !store.isDebugMode, store.toasts.current == nil {
@@ -961,7 +965,8 @@ struct ContentView: View {
     private func mergeSelectedImages(_ layout: ClipboardImageMergeLayout) {
         dismissMenus()
         let reversed = reversePasteOrder
-        Task { await store.copySelection(reversed: reversed, mergeLayout: layout) }
+        let style = mergeStyle
+        Task { await store.copySelection(reversed: reversed, mergeLayout: layout, mergeStyle: style) }
     }
 
     private func pasteCombinedSelection() {
@@ -1246,7 +1251,8 @@ private struct ClipboardMenuSurface: ViewModifier {
 
 private struct ClipboardPasteActionsMenu: View {
     private enum Row: Hashable {
-        case together, queue, merge, reverse
+        case together, queue, merge, reverse, background, roundedCorners, back
+        case preset(ClipboardImageBackground)
         case separator(ClipboardTextSeparator)
         case layout(ClipboardImageMergeLayout)
 
@@ -1255,6 +1261,10 @@ private struct ClipboardPasteActionsMenu: View {
             case .together: "Paste Together"
             case .queue: "Start Paste Queue"
             case .merge: "Merge Images"
+            case .background: "Background"
+            case .roundedCorners: "Rounded Corners"
+            case .back: "Back to Options"
+            case .preset(let value): value.rawValue
             case .reverse: "Reverse Order"
             case .separator(let value): value.title
             case .layout(let value): value.title
@@ -1266,6 +1276,8 @@ private struct ClipboardPasteActionsMenu: View {
             case .together: "doc.on.clipboard"
             case .queue: "text.insert"
             case .merge: "photo.stack"
+            case .back: "chevron.left"
+            case .background: "paintpalette"
             default: nil
             }
         }
@@ -1277,7 +1289,9 @@ private struct ClipboardPasteActionsMenu: View {
     let showsNumberShortcuts: Bool
     @Binding var separator: ClipboardTextSeparator
     @Binding var mergeLayout: ClipboardImageMergeLayout?
+    @Binding var mergeStyle: ClipboardImageMergeStyle
     @Binding var reversed: Bool
+    @State private var showsBackgrounds = false
     var onPaste: () -> Void
     var onQueue: () -> Void
     var onMerge: (ClipboardImageMergeLayout) -> Void
@@ -1298,7 +1312,12 @@ private struct ClipboardPasteActionsMenu: View {
 
     private var rows: [Row] {
         // A two-image grid duplicates Side by Side. Keep Reverse Order on Option-7.
-        numberedRows.filter { $0 != .layout(.grid) || imageCount > 2 }
+        guard imageCount > 1 else { return numberedRows }
+        if showsBackgrounds {
+            return [.back] + ClipboardImageBackground.allCases.map(Row.preset)
+        }
+        let actions = numberedRows.dropLast().filter { $0 != .layout(.grid) || imageCount > 2 }
+        return actions + [.background, .roundedCorners, .reverse]
     }
 
     private var enabledRows: [Row] {
@@ -1307,7 +1326,7 @@ private struct ClipboardPasteActionsMenu: View {
             case .together: canCombine && canPaste
             case .queue, .merge: canPaste
             case .separator: canCombine
-            case .layout, .reverse: true
+            case .layout, .reverse, .background, .roundedCorners, .back, .preset: true
             }
         }
     }
@@ -1316,6 +1335,8 @@ private struct ClipboardPasteActionsMenu: View {
         switch row {
         case .separator(let value): value == separator
         case .layout(let value): value == selectedLayout
+        case .preset(let value): value == mergeStyle.background
+        case .roundedCorners: mergeStyle.roundedCorners
         case .reverse: reversed
         default: false
         }
@@ -1350,6 +1371,14 @@ private struct ClipboardPasteActionsMenu: View {
                             .frame(width: 16)
                             .opacity(row.symbol != nil || isSelected(row) ? 1 : 0)
                         Text(row.title).frame(maxWidth: .infinity, alignment: .leading)
+                        if row == .background {
+                            Text(mergeStyle.background.rawValue).foregroundStyle(.secondary)
+                            swatch(mergeStyle.background)
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        } else if case .preset(let value) = row {
+                            swatch(value)
+                        }
                         if showsNumberShortcuts, let index = numberedRows.firstIndex(of: row) {
                             Text("\(index + 1)")
                                 .monospacedDigit().foregroundStyle(.secondary)
@@ -1357,6 +1386,9 @@ private struct ClipboardPasteActionsMenu: View {
                     }
                 }
                 .buttonStyle(PasketMenuItemStyle(isHighlighted: highlighted == row, isSelected: isSelected(row)))
+                .accessibilityIdentifier("mergeImageRoundedCorners", isEnabled: row == .roundedCorners)
+                .accessibilityHint("Toggle rounded or square corners on each image", isEnabled: row == .roundedCorners)
+                .accessibilityIdentifier("mergeImageBackground", isEnabled: row == .background)
                 .accessibilityIdentifier("mergeClipboardImages", isEnabled: row == .merge)
                 .accessibilityHint("Show the merged image in history and copy it to the clipboard", isEnabled: row == .merge)
                 .focusable(false)
@@ -1384,10 +1416,22 @@ private struct ClipboardPasteActionsMenu: View {
             choose(highlighted ?? lastHighlighted)
             return .handled
         }
-        .onExitCommand(perform: onDismiss)
+        .onKeyPress(.rightArrow) {
+            guard (highlighted ?? lastHighlighted) == .background else { return .ignored }
+            choose(.background)
+            return .handled
+        }
+        .onKeyPress(.leftArrow) {
+            guard showsBackgrounds else { return .ignored }
+            choose(.back)
+            return .handled
+        }
+        .onExitCommand {
+            if showsBackgrounds { choose(.back) } else { onDismiss() }
+        }
         .background {
             ShortcutEventMonitor { event in
-                guard showsNumberShortcuts,
+                guard !showsBackgrounds, showsNumberShortcuts,
                       event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option else { return false }
                 let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4,
                             kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7]
@@ -1397,6 +1441,17 @@ private struct ClipboardPasteActionsMenu: View {
             }
         }
         .accessibilityElement(children: .contain).accessibilityLabel("Paste actions and options")
+    }
+
+    @ViewBuilder
+    private func swatch(_ value: ClipboardImageBackground) -> some View {
+        if value != .transparent {
+            PasketShape.compact
+                .fill(LinearGradient(colors: value.colors.map { Color(cgColor: $0) },
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 32, height: 16)
+                .accessibilityHidden(true)
+        }
     }
 
     private func move(by offset: Int) {
@@ -1414,6 +1469,12 @@ private struct ClipboardPasteActionsMenu: View {
         case .together: onPaste()
         case .queue: onQueue()
         case .merge: onMerge(selectedLayout)
+        case .roundedCorners: mergeStyle.roundedCorners.toggle()
+        case .background, .back, .preset:
+            if case .preset(let value) = row { mergeStyle.background = value }
+            showsBackgrounds = row == .background
+            lastHighlighted = showsBackgrounds ? .preset(mergeStyle.background) : .background
+            highlighted = lastHighlighted
         case .separator(let value): separator = value
         case .layout(let value): mergeLayout = value
         case .reverse: reversed.toggle()

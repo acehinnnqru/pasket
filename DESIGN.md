@@ -188,8 +188,8 @@ presets fit within the history panel. It uses the same menu surface and row styl
 A 32 × 16 point gradient sample uses `PasketShape.compact` and the exported colors.
 The sample matches the icon height and spans twice its width to show the color transition.
 Keep the preset name and selected checkmark visible so color alone never conveys selection.
-**Rounded Corners** uses the same checkmark treatment as **Reverse Order**. It affects
-each source image in the exported PNG independently of the menu and swatch shapes.
+**Round Outer Corners** uses the same checkmark treatment as **Reverse Order**. It affects
+only the outer contour of the exported PNG. Source images retain their own corner shapes.
 The exported PNG uses pixel dimensions independent of these menu measurements.
 
 Use `PasketPicker` for the statistics date range, Settings type-filter memory, and equivalent

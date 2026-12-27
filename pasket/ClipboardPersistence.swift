@@ -736,25 +736,6 @@ actor ClipboardPersistence {
         return try Data(contentsOf: url)
     }
 
-    private func drawMergedImage(_ image: CGImage, in frame: CGRect, style: ClipboardImageMergeStyle,
-                                 context: CGContext) {
-        context.saveGState()
-        let shadow = style.background != .transparent
-        if shadow {
-            context.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: CGColor(gray: 0, alpha: 0.22))
-        }
-        if style.roundedCorners {
-            // Apply the shadow to the clipped image, including any transparent source pixels.
-            if shadow { context.beginTransparencyLayer(in: frame, auxiliaryInfo: nil) }
-            let radius = min(12, frame.width / 2, frame.height / 2)
-            context.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
-            context.clip()
-        }
-        context.draw(image, in: frame)
-        if shadow && style.roundedCorners { context.endTransparencyLayer() }
-        context.restoreGState()
-    }
-
     func mergedImage(_ items: [ClipboardItem], layout: ClipboardImageMergeLayout,
                      style: ClipboardImageMergeStyle) throws
         -> (item: ClipboardItem, png: Data, files: [ClipboardFile]) {
@@ -785,13 +766,20 @@ actor ClipboardPersistence {
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             else { throw ClipboardStorageError.invalidImage }
             let bounds = CGRect(x: 0, y: 0, width: canvas.width, height: canvas.height)
-            if background == .transparent {
-                context.clear(bounds)
-            } else {
+            context.clear(bounds)
+            if style.roundedCorners {
+                // Clip the whole composition, including the gradient and shadows.
+                let radius = min(32, bounds.width / 2, bounds.height / 2)
+                context.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                context.clip()
+            }
+            if background != .transparent {
                 guard let gradient = CGGradient(colorsSpace: space, colors: background.colors as CFArray,
                                                 locations: nil) else { throw ClipboardStorageError.invalidImage }
                 context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: bounds.maxY),
                                            end: CGPoint(x: bounds.maxX, y: 0), options: [])
+                // Let each source image's alpha channel define its silhouette and shadow.
+                context.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: CGColor(gray: 0, alpha: 0.22))
             }
             for (url, frame) in zip(originals, canvas.frames) {
                 try Task.checkCancellation()
@@ -799,7 +787,7 @@ actor ClipboardPersistence {
                     let image = try previewImage(at: url, maxPixelSize: Int(max(frame.width, frame.height)))
                     guard image.width == Int(frame.width), image.height == Int(frame.height)
                     else { throw ClipboardStorageError.invalidImage }
-                    drawMergedImage(image, in: frame, style: style, context: context)
+                    context.draw(image, in: frame)
                 }
             }
             guard let image = context.makeImage() else { throw ClipboardStorageError.invalidImage }

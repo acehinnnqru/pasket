@@ -596,12 +596,13 @@ struct ClipboardTests {
     }
 
     @Test(arguments: ClipboardImageBackground.allCases, [false, true])
-    func mergedImagesRespectBackgroundAndCorners(background: ClipboardImageBackground, rounded: Bool) async throws {
+    func mergedImagesRoundOnlyTheOuterCanvasWhenToggled(background: ClipboardImageBackground, rounded: Bool) async throws {
         let fixture = try Fixture()
         await fixture.start()
         for width in [64, 80] {
             fixture.pasteboard.clearContents()
-            fixture.pasteboard.setData(try Self.smallPNG(width: width, height: 48), forType: .png)
+            let png = try Self.smallPNG(width: width, height: 48, clearBottomLeft: width == 64)
+            fixture.pasteboard.setData(png, forType: .png)
             fixture.store.pollClipboard()
             await fixture.store.flush()
         }
@@ -618,19 +619,26 @@ struct ClipboardTests {
         let gapStart = inset + 80
         let gapEnd = gapStart + (transparent ? 12 : 16)
         try #require(bitmap.pixelsWide == gapEnd + 64 + inset && bitmap.pixelsHigh == 48 + 2 * inset)
-        if !transparent {
-            let start = try #require(bitmap.colorAt(x: 0, y: 0))
-            let end = try #require(bitmap.colorAt(x: 223, y: 111))
-            #expect(start.alphaComponent == 1 && end.alphaComponent == 1)
-            #expect(start != end)
+        let right = bitmap.pixelsWide - 1
+        let bottom = bitmap.pixelsHigh - 1
+        for (x, y) in [(0, 0), (right, 0), (0, bottom), (right, bottom)] {
+            let corner = try #require(bitmap.colorAt(x: x, y: y))
+            #expect(corner.alphaComponent == (rounded ? 0 : 1))
         }
+        let start = try #require(bitmap.colorAt(x: 40, y: 0))
+        let end = try #require(bitmap.colorAt(x: right - 40, y: bottom))
+        #expect(start.alphaComponent == 1 && end.alphaComponent == 1)
+        if !transparent { #expect(start != end) }
+
+        // The first source has square corners. Only the second has a transparent lower left corner.
         let center = try #require(bitmap.colorAt(x: inset + 40, y: inset + 24))
         #expect(try #require(bitmap.colorAt(x: gapEnd, y: inset + 24)) == center)
-        let firstCorner = try #require(bitmap.colorAt(x: inset, y: inset))
-        let lastCorner = try #require(bitmap.colorAt(x: gapEnd + 63, y: inset + 47))
-        #expect((firstCorner != center) == rounded)
-        #expect((lastCorner != center) == rounded)
-        #expect(firstCorner.alphaComponent == (transparent && rounded ? 0 : 1))
+        let firstInner = try #require(bitmap.colorAt(x: gapStart - 1, y: inset))
+        let secondInner = try #require(bitmap.colorAt(x: gapEnd, y: inset + 47))
+        #expect(firstInner == center)
+        #expect(try #require(bitmap.colorAt(x: gapEnd, y: inset)) == center)
+        #expect(secondInner != center)
+        #expect(secondInner.alphaComponent == (transparent ? 0 : 1))
         for x in gapStart..<gapEnd {
             let gap = try #require(bitmap.colorAt(x: x, y: inset + 24))
             #expect(gap.alphaComponent == (transparent ? 0 : 1) && gap != center)
@@ -2416,13 +2424,14 @@ struct ClipboardTests {
         return try #require(Data(base64Encoded: base64))
     }
 
-    private static func smallPNG(width: Int = 8, height: Int = 6) throws -> Data {
+    private static func smallPNG(width: Int = 8, height: Int = 6, clearBottomLeft: Bool = false) throws -> Data {
         let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
                                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                                                   isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         let context = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
         context.cgContext.setFillColor(NSColor(deviceRed: 0.2, green: 0.4, blue: 0.8, alpha: 1).cgColor)
         context.cgContext.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        if clearBottomLeft { context.cgContext.clear(CGRect(x: 0, y: 0, width: 8, height: 8)) }
         return try #require(bitmap.representation(using: .png, properties: [:]))
     }
 }

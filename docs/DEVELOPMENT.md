@@ -135,9 +135,11 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   **Background → None** leaves a 12-pixel transparent gap between rows and columns with no
   outer border. **Aurora**, **Sunset**, **Mint**, and **Graphite** fill the entire canvas with
   one diagonal gradient. They add a 32-pixel outer inset, 16-pixel gaps, and a soft shadow per image.
-  **Rounded Corners** defaults to off for **None** and on for gradients. Toggling it overrides
-  the default across background changes for the current selection. Each rounded image has a
-  12-pixel corner radius limited to half its shorter side. The canvas is limited to
+  **Round Outer Corners** defaults to off for **None** and on for gradients. Toggling it overrides
+  the default across background changes for the current selection. The merged PNG uses a
+  32-pixel outer radius limited to half its shorter side, with transparent pixels outside
+  the curve. Each source image retains its own silhouette. Transparent areas reveal the
+  background, and the shadow follows the source alpha channel. The canvas is limited to
   40 million pixels including gaps and insets, and the PNG to 20 MiB. Originals stay in history.
 - **Start Paste Queue** freezes the selection in the displayed order and pastes the first item.
   If no Paste Next shortcut is configured, a dialog first prompts you to record one.
@@ -587,8 +589,9 @@ For the desktop smoke test:
    clipboard still contains the merged PNG.
    Select the originals again. Open **Background** with Right Arrow, choose a gradient with
    Up/Down and Return, and merge. Check the gradient across the gaps and outer inset.
-   Repeat with **Rounded Corners** off and check that all four image corners remain square.
-   With **None**, turn on **Rounded Corners** and check that the corners are transparent.
+   Repeat with **Round Outer Corners** off and check that the PNG has square outer corners.
+   Merge a square-cornered image with a rounded one and verify both retain their shapes.
+   With **None**, turn on **Round Outer Corners** and check that the corners are transparent.
    Reopen the menu with a new selection and verify **None** is selected. Check that Escape
    returns from the backgrounds to the main menu before dismissing it.
    Switch to **Top to Bottom** and test Option-3 with reversed order.

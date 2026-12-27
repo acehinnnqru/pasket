@@ -65,8 +65,9 @@ Two images go side by side by default. Three or more use a grid. You can also st
 them vertically with **Top to Bottom**. By default, images have a 12-pixel transparent gap.
 For a framed PNG, choose **Options → Background** and select **Aurora**, **Sunset**,
 **Mint**, or **Graphite** before merging. Each preset adds a continuous gradient and soft shadows.
-Use **Options → Rounded Corners** to switch between rounded and square corners on each image.
-Corners default to square with **None** and rounded with a gradient. Changing the selection
+Use **Options → Round Outer Corners** to switch between rounded and square corners on the merged PNG.
+Each source image keeps its own shape. Outer corners default to square with **None** and rounded
+with a gradient. Changing the selection
 resets both options.
 
 **Reverse Order** is on by default for Paste Together, Merge Images, and Paste Queue.

@@ -1262,7 +1262,7 @@ private struct ClipboardPasteActionsMenu: View {
             case .queue: "Start Paste Queue"
             case .merge: "Merge Images"
             case .background: "Background"
-            case .roundedCorners: "Rounded Corners"
+            case .roundedCorners: "Round Outer Corners"
             case .back: "Back to Options"
             case .preset(let value): value.rawValue
             case .reverse: "Reverse Order"
@@ -1387,7 +1387,7 @@ private struct ClipboardPasteActionsMenu: View {
                 }
                 .buttonStyle(PasketMenuItemStyle(isHighlighted: highlighted == row, isSelected: isSelected(row)))
                 .accessibilityIdentifier("mergeImageRoundedCorners", isEnabled: row == .roundedCorners)
-                .accessibilityHint("Toggle rounded or square corners on each image", isEnabled: row == .roundedCorners)
+                .accessibilityHint("Round the four outer corners of the merged PNG", isEnabled: row == .roundedCorners)
                 .accessibilityIdentifier("mergeImageBackground", isEnabled: row == .background)
                 .accessibilityIdentifier("mergeClipboardImages", isEnabled: row == .merge)
                 .accessibilityHint("Show the merged image in history and copy it to the clipboard", isEnabled: row == .merge)

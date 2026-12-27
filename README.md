@@ -42,8 +42,10 @@ were using. **Escape** closes history and takes you back to your work.
 ### Keep a copy in view
 
 Select one entry and choose **Options → Pin** or press **Option-P**.
-Drag a pinned image to move it, scroll or pinch to zoom, and hover to reveal
-the close button. Text and file pins have a draggable header. Scroll and select
+Drag a window edge to resize it. Use the half-filled circle beside the close
+button to adjust each pin’s opacity from 20% to 100%. Hover over an image
+to reveal both buttons. Drag the image to move it, or scroll or pinch to zoom.
+Text and file pins have a draggable header. Scroll and select
 long text, or use the magnifying glass to preview a file and the folder to reveal
 it in Finder. Pinning leaves the clipboard unchanged. Pins close when you close
 their windows or quit Pasket.

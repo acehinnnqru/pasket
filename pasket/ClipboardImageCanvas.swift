@@ -5,9 +5,12 @@ import VisionKit
 struct ClipboardImagePinLayout: Equatable {
     let imageSize: CGSize
 
-    // Keep the hover control reachable on small images without stretching either axis.
+    var stacksControls: Bool { imageSize.height > imageSize.width }
+
+    // Two 32 × 28 buttons with a 6-point gap and inset on each side.
     private var minimumScale: CGFloat {
-        min(fitScale, max(44 / imageSize.width, 40 / imageSize.height))
+        let controls = stacksControls ? CGSize(width: 44, height: 74) : CGSize(width: 82, height: 40)
+        return min(fitScale, max(controls.width / imageSize.width, controls.height / imageSize.height))
     }
 
     private var fitScale: CGFloat { min(480 / imageSize.width, 400 / imageSize.height) }

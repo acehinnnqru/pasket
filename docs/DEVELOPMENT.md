@@ -111,9 +111,12 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   window across Spaces. Pinning the same entry again refreshes its window in place.
   Text, links, and email show their full selectable contents. Images and previewable single
   image files fill their window. Drag the image to move it, scroll or pinch to zoom around
-  the pointer, and hover to reveal the close button. Resizing keeps the image's aspect ratio.
+  the pointer, and hover to reveal the opacity and close buttons. Resizing keeps the image's aspect ratio.
   Other files appear in a scrollable list. Each row has a magnifying glass for **Quick Look**
   and a folder for **Reveal in Finder**. Drag the header to move a text or file pin.
+  Drag a window edge to resize any pin. The half-filled circle opens an opacity slider
+  that adjusts the whole window from 20% to 100% in one percentage point steps.
+  Each new window starts at 100%. Refreshing an existing window preserves its opacity.
   Pins stay open independently of history until closed or Pasket quits. Use the close button,
   or focus the window and press Escape or Command-W.
 - With multiple entries selected, **Paste Together** combines text, links, and emails using a new

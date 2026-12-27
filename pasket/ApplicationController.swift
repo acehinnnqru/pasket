@@ -263,9 +263,12 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         let window = pins[id] ?? makePinWindow(for: content, on: screen)
         window.title = content.title
         let minimum = window.imageLayout?.minimumSize ?? ClipboardPin.minimumWindowSize
-        let hosting = NSHostingView(rootView: ClipboardPinView(content: content) { [weak window] in
-            window?.close()
-        }.frame(minWidth: minimum.width, minHeight: minimum.height)
+        let hosting = NSHostingView(rootView: ClipboardPinView(
+            content: content,
+            opacity: window.alphaValue,
+            onOpacityChange: { [weak window] in window?.alphaValue = $0 },
+            onClose: { [weak window] in window?.close() }
+        ).frame(minWidth: minimum.width, minHeight: minimum.height)
             .modifier(PasketAccentColor(preferences: accentColor))
             .modifier(PasketAppearance(preferences: appearance)))
         hosting.sizingOptions = [.minSize]

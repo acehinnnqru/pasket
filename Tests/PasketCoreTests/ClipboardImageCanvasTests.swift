@@ -8,14 +8,14 @@ import VisionKit
 struct ClipboardImageCanvasTests {
     @Test(arguments: [
         CGSize(width: 640, height: 400), CGSize(width: 400, height: 1000),
-        CGSize(width: 24, height: 12), CGSize(width: 300, height: 300)
+        CGSize(width: 24, height: 12), CGSize(width: 12, height: 24), CGSize(width: 300, height: 300)
     ])
     func imagePinFitsWithoutMarginsAndKeepsItsAspectRatio(size: CGSize) {
         let layout = ClipboardImagePinLayout(imageSize: size)
         #expect(layout.initialSize.width <= 480)
         #expect(layout.initialSize.height <= 400)
-        #expect(layout.minimumSize.width >= 44)
-        #expect(layout.minimumSize.height >= 40)
+        #expect(layout.minimumSize.width >= (size.height > size.width ? 44 : 82))
+        #expect(layout.minimumSize.height >= (size.height > size.width ? 74 : 40))
         for dimensions in [layout.initialSize, layout.minimumSize] {
             #expect(abs(dimensions.width / dimensions.height - size.width / size.height) < 0.0001)
         }

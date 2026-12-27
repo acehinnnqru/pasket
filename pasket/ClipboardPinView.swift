@@ -42,9 +42,17 @@ extension ClipboardPin {
 
 struct ClipboardPinView: View {
     let content: ClipboardPin
+    @State var opacity: Double
+    let onOpacityChange: (Double) -> Void
     let onClose: () -> Void
     @State private var isHovered = false
+    @State private var showingOpacity = false
     @FocusState private var closeFocused: Bool
+    @FocusState private var opacityFocused: Bool
+
+    private var showsControls: Bool {
+        isHovered || closeFocused || opacityFocused || showingOpacity
+    }
 
     var body: some View {
         Group {
@@ -58,12 +66,16 @@ struct ClipboardPinView: View {
                     .accessibilityLabel(content.title)
                     .accessibilityHint("Drag to move. Scroll or pinch to zoom.")
                     .overlay(alignment: .topTrailing) {
-                        closeButton
-                            .focused($closeFocused)
-                            .background(.regularMaterial, in: PasketShape.control)
-                            .padding(6)
-                            .opacity(isHovered || closeFocused ? 1 : 0)
-                            .allowsHitTesting(isHovered || closeFocused)
+                        Group {
+                            if content.imageLayout?.stacksControls == true {
+                                VStack(spacing: 6) { imageCloseButton; imageOpacityButton }
+                            } else {
+                                HStack(spacing: 6) { imageOpacityButton; imageCloseButton }
+                            }
+                        }
+                        .padding(6)
+                        .opacity(showsControls ? 1 : 0)
+                        .allowsHitTesting(showsControls)
                     }
                     .onHover { isHovered = $0 }
             case .text(let text):
@@ -81,9 +93,54 @@ struct ClipboardPinView: View {
             ShortcutEventMonitor { event in
                 guard event.keyCode == UInt16(kVK_Escape),
                       event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return false }
-                if !event.isARepeat { onClose() }
+                if !event.isARepeat {
+                    if showingOpacity { showingOpacity = false } else { onClose() }
+                }
                 return true
             }
+        }
+    }
+
+    private var imageCloseButton: some View {
+        closeButton.focused($closeFocused)
+            .background(.regularMaterial, in: PasketShape.control)
+    }
+
+    private var imageOpacityButton: some View {
+        opacityButton.focused($opacityFocused)
+            .background(.regularMaterial, in: PasketShape.control)
+    }
+
+    private var opacityButton: some View {
+        Button { showingOpacity.toggle() } label: {
+            Image(systemName: "circle.lefthalf.filled").frame(width: 14, height: 16)
+        }
+        .buttonStyle(PasketButtonStyle(isActive: showingOpacity))
+        .help("Adjust pin opacity")
+        .accessibilityLabel("Pin opacity")
+        .accessibilityValue(opacity.formatted(.percent))
+        .accessibilityIdentifier("pinOpacity")
+        .popover(isPresented: $showingOpacity) {
+            VStack(spacing: 10) {
+                HStack {
+                    Text("Opacity").font(.system(size: 13, weight: .medium))
+                    Spacer()
+                    Text(opacity, format: .percent).monospacedDigit()
+                }
+                Slider(value: Binding(
+                    get: { opacity },
+                    set: { value in
+                        opacity = (value * 100).rounded() / 100
+                        onOpacityChange(opacity)
+                    }
+                ), in: 0.2...1) {
+                    Text("Pin opacity")
+                }
+                .labelsHidden()
+                .accessibilityValue(opacity.formatted(.percent))
+            }
+            .padding(12)
+            .frame(width: ClipboardPin.minimumWindowSize.width)
         }
     }
 
@@ -109,6 +166,7 @@ struct ClipboardPinView: View {
                 .overlay { PasketWindowDragRegion() }
                 .help("Drag to move the pinned window")
                 .accessibilityIdentifier("pinWindowDragArea")
+                opacityButton
                 closeButton
             }
             .padding(.trailing, 14)

@@ -261,13 +261,19 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     }
 
     private func pinSelection() async {
-        guard let panel, panel.isVisible, let id = store.selectedID,
-              let content = await store.pinSelection(), panel.isVisible else { return }
+        guard let panel, panel.isVisible, let selection = await store.pinSelection(), panel.isVisible else { return }
         let screen = panel.screen?.visibleFrame ?? panel.frame
         hidePanel()
+        let windows = selection.map { preparePin($0.content, id: $0.id) }
+        positionNewPins(windows.filter { !$0.isVisible }, on: screen)
+        let reduceMotion = self.reduceMotion
+        for window in windows { window.present(takingFocus: false, reduceMotion: reduceMotion) }
+    }
+
+    private func preparePin(_ content: ClipboardPin, id: UUID) -> ClipboardPinPanel {
         // A copied file can keep its history ID even when its contents change.
         if let previous = pins[id], previous.imageLayout != content.imageLayout { previous.close() }
-        let window = pins[id] ?? makePinWindow(for: content, on: screen)
+        let window = pins[id] ?? makePinWindow(for: content)
         window.title = content.title
         let minimum = window.imageLayout?.minimumSize ?? ClipboardPin.minimumWindowSize
         let hosting = NSHostingView(rootView: ClipboardPinView(
@@ -281,10 +287,28 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         hosting.sizingOptions = [.minSize]
         window.contentView = hosting
         pins[id] = window
-        window.present(takingFocus: false, reduceMotion: reduceMotion)
+        return window
     }
 
-    private func makePinWindow(for content: ClipboardPin, on screen: NSRect) -> ClipboardPinPanel {
+    private func positionNewPins(_ windows: [ClipboardPinPanel], on screen: NSRect) {
+        // Stagger top-left corners together so a large image cannot completely cover a smaller one.
+        guard let width = windows.map({ $0.frame.width }).max(),
+              let height = windows.map({ $0.frame.height }).max() else { return }
+        let step: CGFloat = 24
+        let span = CGFloat(windows.count - 1) * step
+        let offset = CGFloat((pins.count - windows.count) % 6) * step
+        var x = max(screen.minX, min(screen.midX - width / 2 + offset, screen.maxX - width - span))
+        var y = min(screen.maxY, max(screen.midY + height / 2 - offset, screen.minY + height + span))
+        for window in windows {
+            window.setFrameTopLeftPoint(NSPoint(x: x, y: y))
+            x += step
+            y -= step
+            if x + width > screen.maxX { x = screen.minX }
+            if y - height < screen.minY { y = screen.maxY }
+        }
+    }
+
+    private func makePinWindow(for content: ClipboardPin) -> ClipboardPinPanel {
         let size = content.windowSize
         let window = ClipboardPinPanel(contentRect: NSRect(origin: .zero, size: size),
                                        styleMask: [.borderless, .resizable, .nonactivatingPanel],
@@ -303,9 +327,6 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             window.contentAspectRatio = layout.imageSize
         }
         window.delegate = self
-        let offset = CGFloat(pins.count % 6) * 24
-        window.setFrameOrigin(NSPoint(x: min(screen.midX - size.width / 2 + offset, screen.maxX - size.width),
-                                      y: max(screen.midY - size.height / 2 - offset, screen.minY)))
         return window
     }
 

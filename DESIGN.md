@@ -248,8 +248,9 @@ button styling for the opacity and close controls. A 220-by-112 minimum keeps th
 Text and file pins start 360 points wide, with the standard 18-by-16 content inset.
 Limit the initial viewport to 240 points of text or six file rows and scroll the rest
 so a long entry leaves room for the app underneath. File rows use separate magnifying glass
-and folder buttons for Quick Look and Reveal in Finder. Stagger new pins by 24 points
-so the previous window stays reachable.
+and folder buttons for Quick Look and Reveal in Finder. Stagger new pins by 24 points.
+For a batch, align the stagger to the top-left corners across text, image, and file
+windows so a larger window leaves the previous one reachable. Keep existing pins in place.
 
 An image pin is a borderless reference image. Its window follows the image aspect ratio
 and starts within 480 by 400 points. Omit the header, material, clipping, shadow, and

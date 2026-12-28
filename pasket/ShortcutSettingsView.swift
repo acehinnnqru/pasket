@@ -379,7 +379,7 @@ struct ShortcutSettingsView: View {
                 Divider().opacity(0.35).padding(.leading, 40)
                 shortcutRow(
                     title: "Pin",
-                    description: "History panel only · Keep the selected item on screen",
+                    description: "History panel only · Keep each selected item on screen",
                     icon: Image(systemName: "pin"),
                     shortcut: shortcuts.pinShortcut,
                     action: .pin

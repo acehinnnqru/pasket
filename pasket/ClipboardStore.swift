@@ -210,26 +210,62 @@ final class ClipboardStore {
     var hasMoreItems: Bool { !isDebugMode && items.count < matchingCount }
 
     var canPinSelection: Bool {
-        selectedIDs.count == 1 && canCopySelection && !isSearching && !isStorageBlocked && !pasteQueue.isPasting
+        canCopySelection && !isSearching && !isStorageBlocked && !pasteQueue.isPasting
     }
 
-    func pinSelection() async -> ClipboardPin? {
-        guard canPinSelection, let item = selectedItem else { return nil }
+    func pinSelection() async -> [(id: UUID, content: ClipboardPin)]? {
+        guard canPinSelection else { return nil }
         let presentation = presentationID
+        let ids = selectedIDs
+        let selection = selectedItems
+        func isCurrent() -> Bool {
+            !Task.isCancelled && presentationID == presentation && selectedIDs == ids && !isSearching
+        }
+
+        // Prepare the entire selection before dismissing history or showing any windows.
+        var pins: [(id: UUID, content: ClipboardPin)] = []
+        for item in selection {
+            guard isCurrent() else { return nil }
+            guard let content = await pinContent(for: item, isCurrent: isCurrent) else {
+                if isCurrent() {
+                    toasts.show("An item is unavailable. Check your selection and try again.",
+                                source: .notice, title: "Could Not Pin Selection", style: .error)
+                }
+                return nil
+            }
+            pins.append((item.id, content))
+        }
+        guard isCurrent(), canPinSelection, selectedItems.elementsEqual(selection, by: {
+            $0.id == $1.id && $0.copiedAt == $1.copiedAt
+        }) else { return nil }
+        return pins
+    }
+
+    private func pinContent(for item: ClipboardItem, isCurrent: () -> Bool) async -> ClipboardPin? {
         if item.hasImagePreview {
-            await loadPreview(for: item)
-        } else if item.kind != .file, selectedDetail?.id != item.id {
-            // History rows only carry the first 500 characters.
-            await loadSelection()
+            if previewID == item.id, let previewImage {
+                return .image(previewImage, animated: previewAnimatedImage)
+            }
+            if let preview = await readPreview(for: item, isCurrent: isCurrent) {
+                return .image(preview.image, animated: preview.animated)
+            }
+            // A readable image file can still be pinned as a file if decoding fails.
+            guard item.kind == .file, !unavailableItems.contains(item.id) else { return nil }
         }
-        guard !Task.isCancelled, presentationID == presentation, canPinSelection,
-              let current = selectedItem, current.id == item.id, current.copiedAt == item.copiedAt else { return nil }
-        if current.hasImagePreview, previewID == current.id, let previewImage {
-            return .image(previewImage, animated: previewAnimatedImage)
+        if item.kind == .file {
+            // An original can disappear after the panel's last availability check.
+            if !item.hasImagePreview, !(await isMediaAvailable(item)) {
+                if isCurrent() { unavailableItems.insert(item.id) }
+                return nil
+            }
+            return .files(item.files)
         }
-        if current.kind == .file { return .files(current.files) }
-        guard current.kind != .image, let selectedDetail, selectedDetail.id == current.id else { return nil }
-        return .text(selectedDetail.content)
+        // History summaries only carry the first 500 characters.
+        if let selectedDetail, selectedDetail.id == item.id, selectedDetail.copiedAt == item.copiedAt {
+            return .text(selectedDetail.content)
+        }
+        guard let detail = try? await loadFullItem(item.id) else { return nil }
+        return .text(detail.content)
     }
 
     func start() async {
@@ -900,9 +936,7 @@ final class ClipboardStore {
             await saveTask?.value
             guard isCurrent() else { return false }
             for id in ids {
-                let fullItem: ClipboardItem?
-                if let pending = pendingItem(id) { fullItem = pending }
-                else { fullItem = try await persistence.item(id) }
+                let fullItem = try await loadFullItem(id)
                 guard isCurrent() else { return false }
                 guard let fullItem else {
                     copyError = "An item is no longer available. Select the items again."
@@ -1079,7 +1113,7 @@ final class ClipboardStore {
                 }
             }
         } catch {
-            let available = await isImageAvailable(item)
+            let available = await isMediaAvailable(item)
             if thumbnailRequests[item.id] == thumbnailRequest, items.contains(where: { $0.id == item.id }) {
                 if !available {
                     unavailableItems.insert(item.id)
@@ -1113,43 +1147,54 @@ final class ClipboardStore {
         previewID = item.id
         missingPreviews.remove(item.id)
         let requestID = previewRequestID
+        guard let preview = await readPreview(for: item, isCurrent: {
+            previewRequestID == requestID && selectedItem?.id == item.id
+        }) else { return }
+        previewImage = preview.image
+        previewAnimatedImage = preview.animated
+    }
+
+    // Batch pins need the same bitmap and GIF as the preview without changing the focused row.
+    private func readPreview(for item: ClipboardItem, isCurrent: () -> Bool) async -> (image: NSImage, animated: NSImage?)? {
         do {
             let preview: CGImage
             var animatedData: Data?
             if let image = item.image {
                 preview = try await persistence.previewImage(image)
-                if image.isGIF, !Task.isCancelled, previewRequestID == requestID {
+                if image.isGIF, !Task.isCancelled, isCurrent() {
                     animatedData = try? await persistence.imageData(image)
                 }
             } else if let file = item.imageFile {
                 let result = try await persistence.previewImageFile(file)
-                guard previewRequestID == requestID else { return }
+                guard !Task.isCancelled, isCurrent() else { return nil }
                 updateFiles([result.file], for: item.id, replacing: item.files)
                 preview = result.image
                 animatedData = result.animatedData
             } else {
-                return
+                return nil
             }
-            guard !Task.isCancelled, previewRequestID == requestID, selectedItem?.id == item.id else { return }
-            previewImage = NSImage(cgImage: preview, size: NSSize(width: preview.width, height: preview.height))
+            guard !Task.isCancelled, isCurrent() else { return nil }
+            let still = NSImage(cgImage: preview, size: NSSize(width: preview.width, height: preview.height))
             if let animatedData, let image = NSImage(data: animatedData), image.representations.contains(where: {
                 guard let bitmap = $0 as? NSBitmapImageRep else { return false }
                 return (bitmap.value(forProperty: .frameCount) as? Int ?? 0) > 1
             }) {
-                previewAnimatedImage = image
+                return (still, image)
             }
+            return (still, nil)
         } catch {
-            let available = await isImageAvailable(item)
-            guard !Task.isCancelled, previewRequestID == requestID, selectedItem?.id == item.id else { return }
+            let available = await isMediaAvailable(item)
+            guard !Task.isCancelled, isCurrent() else { return nil }
             missingPreviews.insert(item.id)
             if !available {
                 unavailableItems.insert(item.id)
                 if let image = item.image { await withdrawUnavailableImage(item.id, image: image) }
             }
+            return nil
         }
     }
 
-    private func isImageAvailable(_ item: ClipboardItem) async -> Bool {
+    private func isMediaAvailable(_ item: ClipboardItem) async -> Bool {
         if let image = item.image { return await persistence.hasImage(image) }
         let files = item.files
         return await Task.detached(priority: .utility) { ClipboardFileAccess.areAvailable(files) }.value
@@ -1478,10 +1523,9 @@ final class ClipboardStore {
 
     func loadSelection() async {
         guard !isDebugMode, let id = selectedID else { return }
-        if let pending = pendingItem(id) { selectedDetail = pending; return }
         let generation = queryGeneration
         do {
-            let detail = try await persistence.item(id)
+            let detail = try await loadFullItem(id)
             guard selectedID == id, generation == queryGeneration, !isDebugMode else { return }
             selectedDetail = detail
         } catch {
@@ -1489,9 +1533,9 @@ final class ClipboardStore {
         }
     }
 
-    private func pendingItem(_ id: UUID) -> ClipboardItem? {
+    private func loadFullItem(_ id: UUID) async throws -> ClipboardItem? {
         for case .upsert(let item) in pendingMutations.reversed() where item.id == id { return item }
-        return nil
+        return try await persistence.item(id)
     }
 
     // Used by termination and tests to wait for queued imports and atomic writes.

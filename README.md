@@ -41,7 +41,9 @@ were using. **Escape** closes history and takes you back to your work.
 
 ### Keep a copy in view
 
-Select one entry and choose **Options → Pin** or press **Option-P**.
+Select one or more entries and choose **Options → Pin** or press **Option-P**.
+Use **Command-click** to pick individual entries or **Shift-click** to select a range.
+Each entry opens in its own floating window, even when you select text and images together.
 Drag a window edge to resize it. Use the half-filled circle beside the close
 button to adjust each pin’s opacity from 20% to 100%. Hover over an image
 to reveal both buttons. Drag the image to move it, or scroll or pinch to zoom.

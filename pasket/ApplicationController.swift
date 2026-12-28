@@ -278,6 +278,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         let minimum = window.imageLayout?.minimumSize ?? ClipboardPin.minimumWindowSize
         let hosting = NSHostingView(rootView: ClipboardPinView(
             content: content,
+            captureFilters: store.captureFilters,
             opacity: window.alphaValue,
             onOpacityChange: { [weak window] in window?.alphaValue = $0 },
             onClose: { [weak window] in window?.close() }
@@ -465,6 +466,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 loginItem: loginItem,
                 imageSavePreferences: imageSavePreferences,
                 onChooseImageSaveFolder: { [weak self] in Task { await self?.chooseImageSaveFolder() } },
+                onChooseExcludedApps: { [weak self] in Task { await self?.chooseExcludedApps() } },
                 onClose: { [weak self] in self?.settingsWindow?.close() }
             ).modifier(PasketAccentColor(preferences: accentColor))
                 .modifier(PasketAppearance(preferences: appearance)))
@@ -477,6 +479,28 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             ))
         }
         bringSettingsToFront()
+    }
+
+    private func chooseExcludedApps() async {
+        guard let window = settingsWindow, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Exclude Apps from Clipboard History"
+        panel.prompt = "Exclude"
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = true
+        guard await panel.beginSheetModal(for: window) == .OK else { return }
+        let apps = panel.urls.compactMap { url in
+            defer { url.stopAccessingSecurityScopedResource() }
+            return ClipboardCaptureFilters.Application(url: url)
+        }
+        store.captureFilters.add(apps)
+        if apps.count < panel.urls.count {
+            let alert = NSAlert()
+            alert.messageText = "Some Apps Could Not Be Excluded"
+            alert.informativeText = "Pasket needs a bundle identifier for each app. Pause collection before copying from apps missing from the list."
+            _ = await alert.beginSheetModal(for: window)
+        }
     }
 
     private func chooseImageSaveFolder() async {

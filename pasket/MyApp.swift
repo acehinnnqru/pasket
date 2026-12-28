@@ -19,7 +19,7 @@ struct PasketApp: App {
             }
             if appDelegate.controller.store.pasteQueue.isActive {
                 Divider()
-                Text("Next: \(appDelegate.controller.store.pasteQueue.next?.title ?? "")")
+                Text("Next: \(appDelegate.controller.store.nextPasteTitle)")
                 Text("\(appDelegate.controller.store.pasteQueue.remainingCount) remaining")
                 Button("Paste Next\(appDelegate.controller.shortcuts.pasteNextShortcut.map { " (\($0.displayName))" } ?? "")") {
                     appDelegate.controller.pasteNextQueuedItem()
@@ -28,17 +28,18 @@ struct PasketApp: App {
                 Button("Cancel Paste Queue") { appDelegate.controller.store.pasteQueue.cancel() }
             }
             Divider()
-            Button(appDelegate.controller.store.clipboardAccessDenied ? "Allow Clipboard Access…"
-                   : appDelegate.controller.store.isPaused ? "Resume Collection" : "Pause Collection") {
-                let store = appDelegate.controller.store
-                if store.clipboardAccessDenied {
+            if appDelegate.controller.store.clipboardAccessDenied {
+                Button("Allow Clipboard Access…") {
                     appDelegate.controller.showPanel()
-                    store.setPaused(false)
-                } else {
-                    store.setPaused(!store.isPaused)
+                    appDelegate.controller.store.requestClipboardAccessIfNeeded()
                 }
+                .disabled(!appDelegate.controller.store.canToggleCollection)
             }
-            .disabled(appDelegate.controller.store.isLoading || appDelegate.controller.store.isStorageBlocked)
+            Button(appDelegate.controller.store.isPaused ? "Resume Collection" : "Pause Collection") {
+                let store = appDelegate.controller.store
+                store.setPaused(!store.isPaused)
+            }
+            .disabled(!appDelegate.controller.store.canToggleCollection)
             #if DEBUG
             Toggle("Debug Mode", isOn: Binding(
                 get: { appDelegate.controller.store.isDebugMode },

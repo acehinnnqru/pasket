@@ -6,6 +6,7 @@ final class ClipboardPasteQueue {
     struct Entry: Identifiable {
         let id: UUID
         let title: String
+        let passwordMask: String?
     }
 
     private(set) var entries: [Entry] = []
@@ -27,7 +28,7 @@ final class ClipboardPasteQueue {
     func start(_ items: [ClipboardItem]) -> Bool {
         guard !isPasting, !items.isEmpty else { return false }
         cancel()
-        entries = items.map { Entry(id: $0.id, title: $0.title) }
+        entries = items.map { Entry(id: $0.id, title: $0.title, passwordMask: $0.passwordMask) }
         expectedChangeCount = clipboardChangeCount()
         let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { _ = self?.checkClipboard() }

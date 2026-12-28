@@ -106,6 +106,12 @@ explanation text beside a shortcut or numeric input. Both use 13-point medium ti
 11-point secondary explanations, and a 4-point gap. Additional card-wide notes remain
 separate blocks with 12-point spacing. Use `PasketPicker` for dropdown controls.
 
+When a settings title and control explain the action, omit the explanation and its gap.
+For limitations such as source detection in Excluded Apps, place a secondary
+`exclamationmark.circle` beside the title at the title's font size. Give the symbol
+4 points of padding for a larger hover target. Use a descriptive accessibility label
+and native help so the same details are available on hover and through VoiceOver.
+
 ## Setup and dialog layout
 
 Setup and shortcut-recording panels use the same outer alignment as Settings:
@@ -315,6 +321,11 @@ Keep history selection, focus, and hover distinct: selected rows use an accent f
 the focused row receives an accent outline; hover feedback must not obscure selection.
 Preserve menu checkmarks, selected accessibility traits, and disabled interaction behavior.
 When changing state appearance, review all states of the component together.
+
+When **Mask Passwords** is enabled, use the same masked text in history rows,
+previews, selection summaries, pins, the paste queue, and accessibility labels.
+Render the mask as nonselectable text so copying a selection cannot substitute
+the displayed asterisks for the original. Preserve ordinary text selection elsewhere.
 
 History image previews and loaded thumbnails have no added background fill, so image
 transparency and aspect-fit margins reveal the surrounding panel or row surface.

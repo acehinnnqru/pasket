@@ -12,7 +12,7 @@ extension ClipboardPin {
 
     var title: String {
         switch self {
-        case .text: "Pinned Text"
+        case .text, .password: "Pinned Text"
         case .image: "Pinned Image"
         case .files(let files): files.count == 1 ? "Pinned File" : "\(files.count) Pinned Files"
         }
@@ -24,7 +24,7 @@ extension ClipboardPin {
         let verticalPadding: CGFloat = 2 * 16
         let minimum = Self.minimumWindowSize
         switch self {
-        case .text(let text):
+        case .text(let text), .password(let text):
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineSpacing = 3
             let bounds = (text as NSString).boundingRect(
@@ -42,6 +42,7 @@ extension ClipboardPin {
 
 struct ClipboardPinView: View {
     let content: ClipboardPin
+    let captureFilters: ClipboardCaptureFilters
     @State var opacity: Double
     let onOpacityChange: (Double) -> Void
     let onClose: () -> Void
@@ -78,10 +79,10 @@ struct ClipboardPinView: View {
                         .allowsHitTesting(showsControls)
                     }
                     .onHover { isHovered = $0 }
-            case .text(let text):
+            case .text(let text), .password(let text):
                 panel {
                     ScrollView {
-                        ClipboardTextPreview(text: text).padding(.horizontal, 18)
+                        ClipboardTextPreview(text: text, mask: passwordMask).padding(.horizontal, 18)
                     }
                     .padding(.vertical, 16)
                 }
@@ -99,6 +100,11 @@ struct ClipboardPinView: View {
                 return true
             }
         }
+    }
+
+    private var passwordMask: String? {
+        guard captureFilters.maskPasswords, case .password(let text) = content else { return nil }
+        return ClipboardPassword.mask(text)
     }
 
     private var imageCloseButton: some View {

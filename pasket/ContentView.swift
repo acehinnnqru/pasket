@@ -561,12 +561,13 @@ struct ContentView: View {
     }
 
     private func historyButton(for item: ClipboardItem) -> some View {
-        Button {
+        let title = store.captureFilters.displayTitle(for: item)
+        return Button {
             let flags = historyClickModifiers
             store.select(item.id, command: flags.contains(.command), shift: flags.contains(.shift))
             searchFocused = true
         } label: {
-            HistoryRow(item: item, isSelected: store.selectedIDs.contains(item.id),
+            HistoryRow(item: item, title: title, isSelected: store.selectedIDs.contains(item.id),
                        isFocused: store.selectedID == item.id,
                        isMarked: store.markedIDs.contains(item.id)
                            || (store.markedIDs.isEmpty && store.selectedIDs.count > 1
@@ -582,7 +583,7 @@ struct ContentView: View {
             searchFocused = true
             copySelection()
         })
-        .accessibilityLabel("\(item.title), \(item.kind.title), from \(item.source.name)")
+        .accessibilityLabel("\(title), \(item.kind.title), from \(item.source.name)")
         .accessibilityAddTraits(store.selectedIDs.contains(item.id) ? .isSelected : [])
         .task(id: item.copiedAt) { await store.loadThumbnail(for: item) }
         .contextMenu {
@@ -623,7 +624,8 @@ struct ContentView: View {
                                     HStack(spacing: 10) {
                                         Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
                                         Image(systemName: item.kind.symbol)
-                                        Text(item.title).lineLimit(2).multilineTextAlignment(.leading)
+                                        Text(store.captureFilters.displayTitle(for: item))
+                                            .lineLimit(2).multilineTextAlignment(.leading)
                                         Spacer(minLength: 0)
                                         Image(systemName: "chevron.right").foregroundStyle(.secondary)
                                     }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
@@ -665,7 +667,10 @@ struct ContentView: View {
                             }
                         }
                     default:
-                        ScrollView { ClipboardTextPreview(text: item.content) }
+                        ScrollView {
+                            ClipboardTextPreview(text: item.content,
+                                                 mask: store.captureFilters.maskPasswords ? item.passwordMask : nil)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -764,11 +769,11 @@ struct ContentView: View {
     }
 
     private var collectionControl: some View {
-        let isCollecting = !store.isPaused && !store.isDebugMode && !store.isLoading
-            && !store.isStorageBlocked && !store.clipboardAccessDenied
+        let isCollecting = !store.isPaused && store.canToggleCollection && !store.clipboardAccessDenied
 
         return Button {
-            store.setPaused(store.clipboardAccessDenied ? false : !store.isPaused)
+            if store.clipboardAccessDenied { store.requestClipboardAccessIfNeeded() }
+            else { store.setPaused(!store.isPaused) }
             searchFocused = true
         } label: {
             ClipboardCollectionIndicator(isCollecting: isCollecting)
@@ -778,7 +783,7 @@ struct ContentView: View {
         .buttonStyle(PasketButtonStyle())
         .focusable(false)
         .fixedSize()
-        .disabled(store.isDebugMode || store.isLoading || store.isStorageBlocked)
+        .disabled(!store.canToggleCollection)
         .help(store.clipboardAccessDenied ? "Allow Clipboard Access…" : store.isPaused ? "Resume" : "Pause")
         .accessibilityLabel("Clipboard collection")
         .accessibilityValue(store.clipboardAccessDenied ? "Clipboard access needed" : isCollecting ? "Collecting" : store.isPaused ? "Paused" : "Inactive")
@@ -999,7 +1004,7 @@ struct ContentView: View {
         HStack(spacing: 10) {
             Image(systemName: "text.insert").foregroundStyle(Color.accentColor)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Next: \(store.pasteQueue.next?.title ?? "")").lineLimit(1)
+                Text("Next: \(store.nextPasteTitle)").lineLimit(1)
                 Text("\(store.pasteQueue.remainingCount) remaining · \(shortcuts.pasteNextShortcut.map { "\($0.displayName) to paste next" } ?? "Choose Paste Next when ready")")
                     .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -1673,6 +1678,7 @@ private struct HistoryRowButtonStyle: ButtonStyle {
 
 private struct HistoryRow: View {
     let item: ClipboardItem
+    let title: String
     let isSelected: Bool
     let isFocused: Bool
     let isMarked: Bool
@@ -1703,7 +1709,7 @@ private struct HistoryRow: View {
                     transaction.disablesAnimations = true
                 }
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.title).font(.system(size: 13)).lineLimit(1)
+                Text(title).font(.system(size: 13)).lineLimit(1)
                 Text("\(item.source.name) · \(item.copiedAt.formatted(date: .abbreviated, time: .shortened))")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -1746,14 +1752,21 @@ private struct HistoryRow: View {
 
 struct ClipboardTextPreview: View {
     let text: String
+    let mask: String?
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 14))
-            .lineSpacing(3)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        Group {
+            if let mask {
+                // Never copy the display-only asterisks via native text selection.
+                Text(verbatim: mask).textSelection(.disabled)
+            } else {
+                Text(text).textSelection(.enabled)
+            }
+        }
+        .font(.system(size: 14))
+        .lineSpacing(3)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

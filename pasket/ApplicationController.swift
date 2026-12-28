@@ -125,6 +125,9 @@ final class ApplicationController: NSObject, NSWindowDelegate {
 
     func start(showHistoryOnLaunch: Bool = true) {
         applyDockPreferences()
+        #if PASKET_DIRECT
+        AppUpdates.shared.start()
+        #endif
         shortcuts.onInvoke = { [weak self] in self?.togglePanel() }
         shortcuts.onPasteNext = { [weak self] in self?.pasteNextQueuedItem() }
         shortcuts.start()

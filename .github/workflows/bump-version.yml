@@ -99,10 +99,15 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Require the release deploy key
+      - name: Check required keys before reserving a version
         env:
           RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+          HAS_SPARKLE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY != '' }}
         run: |
+          if [[ "$HAS_SPARKLE_KEY" != true ]]; then
+            echo '::error::Configure SPARKLE_PRIVATE_KEY for GitHub updates before creating a release tag.'
+            exit 1
+          fi
           if [[ -z "$RELEASE_DEPLOY_KEY" ]]; then
             echo '::error::Configure RELEASE_DEPLOY_KEY with the private SSH key for a writable repository deploy key.'
             exit 1

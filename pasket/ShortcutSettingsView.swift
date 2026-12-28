@@ -45,6 +45,9 @@ struct ShortcutSettingsView: View {
                     appearanceSection
                     accentColorSection
                     dockIconSection
+                    #if PASKET_DIRECT
+                    UpdateSettingsView(updates: .shared)
+                    #endif
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 16)
@@ -1397,6 +1400,53 @@ private struct HistoryRetentionDraft {
         return settings.isValid ? settings : nil
     }
 }
+
+#if PASKET_DIRECT
+struct UpdateSettingsView: View {
+    @ObservedObject var updates: AppUpdates
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SettingsSectionHeader(title: "Updates")
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsToggleRow(
+                    title: "Automatically check for updates",
+                    detail: "Check for new versions daily. Your clipboard history stays on this Mac.",
+                    isOn: Binding(get: { updates.checksAutomatically }, set: updates.setChecksAutomatically),
+                    accessibilityIdentifier: "automaticUpdateChecks"
+                )
+                Divider().opacity(0.35)
+                SettingsToggleRow(
+                    title: "Automatically install updates",
+                    detail: "Download updates in the background and install them when you quit Pasket.",
+                    isOn: Binding(get: { updates.installsAutomatically }, set: updates.setInstallsAutomatically),
+                    accessibilityIdentifier: "automaticUpdateInstallation"
+                )
+                .disabled(!updates.checksAutomatically)
+                Divider().opacity(0.35)
+                SettingsToggleRow(
+                    title: "Include beta updates",
+                    detail: "Try beta versions and release candidates early. They may be less stable. Turning this off keeps your current version until a newer stable release is available.",
+                    isOn: Binding(get: { updates.channel.includesBeta }, set: updates.setIncludesBeta),
+                    accessibilityIdentifier: "includeBetaUpdates"
+                )
+                .disabled(updates.sessionInProgress)
+                Divider().opacity(0.35)
+                SettingsControlRow(title: "Version \(updates.currentVersion)",
+                                   detail: updates.availableVersion.map { "Version \($0) is available." }
+                                       ?? (updates.channel.includesBeta ? "Stable and beta updates" : "Stable updates only")) {
+                    Button("Check for Updates…", action: updates.checkForUpdates)
+                        .buttonStyle(PasketButtonStyle())
+                        .disabled(!updates.canCheck)
+                        .accessibilityIdentifier("checkForUpdates")
+                }
+            }
+            .padding(12)
+            .modifier(SettingsCard())
+        }
+    }
+}
+#endif
 
 private struct SettingsToggleRow: View {
     let title: String

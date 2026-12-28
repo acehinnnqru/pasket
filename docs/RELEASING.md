@@ -11,8 +11,9 @@ manually entered version.
 
 Every release automatically publishes GitHub ZIP/DMG assets and uploads the same
 version to TestFlight. No upload checkbox is required. Configure both the GitHub
-release signing secrets and the TestFlight signing secrets described below before
-starting a release.
+release signing secrets and the TestFlight signing secrets described below. Complete
+the [Sparkle and Pages setup](#updates-for-github-downloads) before the first release
+with in-app updates.
 
 For example, after releasing `1.0.0`:
 
@@ -74,6 +75,8 @@ notary service, staples the ticket, and publishes these GitHub Release assets
 - `pasket-v1.2.4-universal.zip`: contains the signed, notarized `pasket.app`.
 - `pasket-v1.2.4-universal.dmg`: contains the same app and an Applications shortcut
   for drag-and-drop installation. The disk image is also signed, notarized, and stapled.
+- `pasket-v1.2.4-universal.dmg.sig` contains the Sparkle signature of the final DMG.
+  Alpha releases omit this file.
 
 There is no separate `.app` asset: an app is a directory bundle, and the ZIP
 preserves its structure, signature, and notarization ticket for downloading.
@@ -90,6 +93,7 @@ Add these **repository secrets** under **Settings → Secrets and variables → 
 | `RELEASE_DEPLOY_KEY` | Complete private SSH key for the repository's writable release deploy key, including its header/footer and real line breaks. This is separate from Apple's `.p8` API key and P12 signing certificate. |
 | `DEVELOPER_ID_CERTIFICATE_BASE64` | Base64-encoded `.p12` export containing one **Developer ID Application** certificate and its private key. |
 | `DEVELOPER_ID_CERTIFICATE_PASSWORD` | The nonempty password chosen when exporting the `.p12`. |
+| `SPARKLE_PRIVATE_KEY` | Base64 of a dedicated 32-byte Ed25519 seed. Back it up securely and reuse it for all direct releases. |
 | `APPLE_TEAM_ID` | The Apple Developer team ID associated with the certificate. |
 | `APPLE_API_KEY_ID` | The key ID of an App Store Connect **team API key** for notarization. |
 | `APPLE_API_ISSUER_ID` | The issuer UUID for that team API key. |
@@ -186,6 +190,58 @@ for the underlying signing and notarization requirements. The first real signed
 release must be verified in Actions after these secrets are configured; local
 unsigned builds do not exercise Apple's notarization service or Gatekeeper.
 
+## Updates for GitHub downloads
+
+GitHub Pages serves one signed XML file at the default project address,
+`https://acehinnnqru.github.io/pasket/appcast.xml`. Pasket reads this file to
+find compatible builds and their download links. GitHub Releases hosts the DMGs.
+No custom domain, homepage, or extra Git commits are needed.
+
+Before the first direct build, configure these two items once.
+
+1. Generate a new 32-byte signing seed and save the base64 value in a password manager.
+   For example, use `openssl rand -base64 32` in a private terminal. Avoid putting
+   it in a command argument, a repository file, or clipboard history. Set the
+   [Actions repository secret](https://github.com/acehinnnqru/pasket/settings/secrets/actions)
+   named `SPARKLE_PRIVATE_KEY` to that value. An existing modern Sparkle export
+   with the same format also works. Keep this key separate from Apple and SSH keys.
+   The bump workflow checks that the secret exists before committing or tagging.
+   The release workflow derives the public key before building. An invalid key
+   stops the GitHub build. Replacing the key without a migration prevents existing
+   installations from authenticating the feed.
+2. In [Settings → Pages](https://github.com/acehinnnqru/pasket/settings/pages), choose
+   **GitHub Actions** for the source. If the `github-pages` environment restricts
+   deployments, allow release tags matching `v*` and the default branch for manual
+   retries. The workflow publishes only `appcast.xml` to this project site. Keep
+   the site URL in [updates.py](../.github/scripts/updates.py) in sync with Pages.
+
+| Release stage | Stable subscription | Beta subscription | TestFlight eligibility |
+| --- | --- | --- | --- |
+| Alpha | — | — | Internal only |
+| Beta or RC | — | Yes | Internal and external |
+| Stable | Yes | Yes | Internal and external |
+
+The [direct build script](../.github/scripts/build-direct.sh) uses a checksum-pinned
+Sparkle framework and generates the direct-only plist and entitlements. The packaging
+script signs the nested helpers and framework before sealing and notarizing Pasket.
+After stapling, the workflow signs the final DMG with Sparkle. The EdDSA signature
+travels with the GitHub release so retries can verify the same bytes.
+
+After a non-alpha release goes live, the serialized Pages job rebuilds the
+[appcast](../.github/scripts/appcast.py) from published releases with signatures.
+It checks the latest stable image and any newer beta or RC, includes the GitHub
+release notes as plain text, and signs and verifies the feed before deployment.
+Re-running an older job cannot promote an older beta over a newer stable release.
+If only deployment fails, rerun the failed Pages job in the existing run.
+
+After publishing, check that Pages serves the signed XML unchanged.
+Test an upgrade between two signed builds in Applications.
+Verify Stable skips prereleases, Beta accepts RC, and both receive the subsequent
+stable release. Check installation on quit, relaunch, clipboard history, and
+Accessibility access. Versions predating Sparkle need one manual installation.
+See the [Sparkle guide](https://sparkle-project.org/documentation/) and
+[sandboxing requirements](https://sparkle-project.org/documentation/sandboxing/).
+
 ## TestFlight uploads
 
 [Upload macOS app to TestFlight](../.github/workflows/testflight.yml) is a reusable
@@ -200,6 +256,14 @@ tag, including tag pushes, manual runs for an existing tag, and reusable workflo
 calls. This applies to alpha, beta, rc, and stable releases. There is no upload
 opt-in checkbox or enablement variable. **Bump version and release** starts the release
 workflow through its tag push; it does not call TestFlight separately.
+
+TestFlight handles updates. The archive uses the regular Xcode configuration and
+the upload script rejects Sparkle dependencies, embedded frameworks and feed settings.
+Alpha exports set `testFlightInternalTestingOnly`. For a beta, RC, or stable build,
+add the processed build to the external group behind the
+[public invitation](https://testflight.apple.com/join/zmTpjDWR) and complete any
+[required review](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/).
+An upload alone does not distribute a build to this group.
 
 For a first upload or a retry, use **Actions → Upload macOS app to TestFlight →
 Run workflow**, select the default branch, and enter an existing version tag.

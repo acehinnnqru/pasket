@@ -38,6 +38,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       commit: ${{ steps.tag.outputs.commit }}
+      sparkle: ${{ steps.tag.outputs.sparkle }}
     steps:
       - name: Check out the release tag
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -53,6 +54,10 @@ jobs:
           python3 .github/scripts/version.py check "$RELEASE_TAG" >/dev/null 2>&1
           commit="$(git rev-parse --verify HEAD)"
           printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+          # Pre-updater tags must remain retryable without new tooling.
+          if [[ -f .github/scripts/build-direct.sh ]]; then
+            echo "sparkle=true" >> "$GITHUB_OUTPUT"
+          fi
           echo 'Release tag validation succeeded.'
 
       - name: Check version tooling
@@ -106,8 +111,25 @@ jobs:
           [[ "${xcode_version%%$'\n'*}" == "Xcode 27.1" ]]
           echo 'Toolchain validation succeeded.'
 
+      - name: Prepare the pinned Sparkle distribution
+        if: needs.validate.outputs.sparkle == 'true'
+        env:
+          SPARKLE_DIR: ${{ runner.temp }}/sparkle
+        run: bash .github/scripts/prepare-sparkle.sh
+
+      - name: Derive the embedded update key
+        if: needs.validate.outputs.sparkle == 'true'
+        id: sparkle
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          public_key="$(printf '%s\n' "$SPARKLE_PRIVATE_KEY" | xcrun swift .github/scripts/sparkle-public-key.swift)"
+          printf 'public_key=%s\n' "$public_key" >> "$GITHUB_OUTPUT"
+
       - name: Build, sign, notarize, and package
         env:
+          SPARKLE_DIR: ${{ runner.temp }}/sparkle
+          SPARKLE_PUBLIC_KEY: ${{ steps.sparkle.outputs.public_key }}
           DEVELOPER_ID_CERTIFICATE_BASE64: ${{ secrets.DEVELOPER_ID_CERTIFICATE_BASE64 }}
           DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -130,8 +152,17 @@ jobs:
             exit "$status"
           fi
 
+      - name: Sign the stapled update image
+        if: needs.validate.outputs.sparkle == 'true' && !contains(env.RELEASE_TAG, '-alpha.')
+        env:
+          SPARKLE_DIR: ${{ runner.temp }}/sparkle
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          python3 -B .github/scripts/appcast.py "$RUNNER_TEMP/pasket-assets/pasket-$RELEASE_TAG-universal.dmg"
+
       - name: Publish GitHub Release
         env:
+          SPARKLE: ${{ needs.validate.outputs.sparkle }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -157,12 +188,65 @@ jobs:
           fi
 
           category=asset-upload
-          gh release upload "$RELEASE_TAG" \
-            "$asset_directory/pasket-$RELEASE_TAG-universal.zip" \
-            "$asset_directory/pasket-$RELEASE_TAG-universal.dmg" --clobber >/dev/null 2>&1
+          base="$asset_directory/pasket-$RELEASE_TAG-universal"
+          assets=("$base.zip" "$base.dmg")
+          if [[ "$SPARKLE" == true && "$RELEASE_TAG" != *-alpha.* ]]; then
+            assets+=("$base.dmg.sig")
+          fi
+          gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber >/dev/null 2>&1
           category=release-publish
           gh release edit "$RELEASE_TAG" --draft=false "${release_flags[@]}" >/dev/null 2>&1
           echo 'GitHub publication succeeded.'
+
+  updates:
+    name: Publish the signed update feed
+    needs: [validate, release]
+    if: needs.validate.outputs.sparkle == 'true' && !contains(inputs.tag || github.ref_name, '-alpha.')
+    runs-on: xcode-27
+    timeout-minutes: 15
+    # Always rebuild from the latest published releases after acquiring the lock.
+    concurrency:
+      group: pasket-pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out the verified release and its tags
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare the pinned Sparkle distribution
+        env:
+          SPARKLE_DIR: ${{ runner.temp }}/sparkle
+        run: bash .github/scripts/prepare-sparkle.sh
+
+      - name: Verify published images and sign the update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SPARKLE_DIR: ${{ runner.temp }}/sparkle
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: python3 -B .github/scripts/appcast.py "$RUNNER_TEMP/pages/appcast.xml"
+
+      - name: Upload the feed
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/pages
+          name: pasket-updates-${{ github.run_attempt }}
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: pasket-updates-${{ github.run_attempt }}
 
   testflight:
     needs: validate

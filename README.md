@@ -13,6 +13,7 @@
 
 <p align="center">
   <a href="https://github.com/acehinnnqru/pasket/releases/latest">Download for macOS</a> ·
+  <a href="https://testflight.apple.com/join/zmTpjDWR">Join TestFlight Beta</a> ·
   <a href="#features">Features</a> ·
   <a href="#getting-started">Getting started</a>
 </p>
@@ -161,14 +162,29 @@ backups. Removing an entry from Pasket never deletes the original file.
 
 Requires **macOS 26 or later**. Release builds support **Apple Silicon and Intel**.
 
-1. Download the DMG or ZIP from [GitHub Releases](https://github.com/acehinnnqru/pasket/releases/latest).
-2. Move **pasket.app** to **Applications** and open it.
-3. Follow the setup guide to allow clipboard collection and grant **Accessibility**
+Choose one way to install Pasket on your Mac.
+
+- **GitHub** — Download the DMG or ZIP from [GitHub Releases](https://github.com/acehinnnqru/pasket/releases/latest)
+  and move **pasket.app** to **Applications**.
+- **TestFlight** — [Join the Pasket beta](https://testflight.apple.com/join/zmTpjDWR)
+  and install Pasket through TestFlight. TestFlight manages updates for this version.
+
+1. Open Pasket and follow the setup guide to allow clipboard collection and grant **Accessibility**
    access for automatic paste. If prompted, quit and reopen Pasket to apply access.
-4. Set a history shortcut, or continue with menu bar access. No history shortcut
+2. Set a history shortcut, or continue with menu bar access. No history shortcut
    is assigned by default.
-5. Copy something, open **Clipboard History** from the menu bar, and press
+3. Copy something, open **Clipboard History** from the menu bar, and press
    **Return** on an entry to paste it.
+
+### Updates for GitHub downloads
+
+Choose **Check for Updates…** from the menu bar, or open **Settings → Updates**
+to manage automatic checks and installation. If your version has no update controls,
+install a newer GitHub release manually once to get them.
+
+Turn on **Include beta updates** to receive betas and release candidates alongside
+stable releases. Turning it off keeps your current version until a newer stable
+release is available. Alpha builds are available by manual download only.
 
 ## Development
 

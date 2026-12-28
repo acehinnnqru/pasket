@@ -475,10 +475,39 @@ code owners. A new run cancels an in-progress check for the same pull request.
 [GitHub's pull request stage guide](https://docs.github.com/en/pull-requests/how-tos/create-pull-requests/changing-the-stage-of-a-pull-request)
 
 The workflow uses read-only repository permissions. It checks release tooling,
-runs the core suite, and compiles the complete Debug app without signing using
-Xcode 27.1. To validate a branch outside a pull request, use **Actions → CI →
+runs the core suite, and compiles the complete Debug app and the direct Release
+variant without signing using Xcode 27.1. To validate a branch outside a pull request, use **Actions → CI →
 Run workflow** and select the branch. Use the PR's **Ready for review** trigger
 to satisfy its required check.
+
+### Testing direct updates
+
+Normal Debug and TestFlight builds omit the updater. Only the GitHub packaging
+script defines `PASKET_DIRECT` and links Sparkle. Its installer and downloader run
+as XPC services so the clipboard app needs no outgoing network entitlement.
+Automatic checks start enabled and automatic installation starts disabled.
+Sparkle persists those settings. Pasket remembers the beta choice separately.
+The first beta or RC install opts into Beta. A first stable or alpha install
+uses Stable. The preference survives installation of a newer stable release.
+Build numbers order updates even when the marketing version is unchanged.
+
+To reproduce the extra CI checks locally, run these commands from the repository
+root after the standard unsigned Debug build. They use temporary test material
+and do not publish anything.
+
+```sh
+export SPARKLE_DIR="$PWD/.build/sparkle"
+bash .github/scripts/prepare-sparkle.sh
+python3 -B .github/scripts/test_updates.py
+SPARKLE_PUBLIC_KEY="$(openssl rand -base64 32 | xcrun swift .github/scripts/sparkle-public-key.swift)"
+export SPARKLE_PUBLIC_KEY
+tag="$(python3 .github/scripts/version.py read | plutil -extract tag raw -o - -)"
+bash .github/scripts/build-direct.sh .build/direct "$tag" CODE_SIGNING_ALLOWED=NO
+bash .github/scripts/verify-store.sh .build/DerivedData/Build/Products/Debug/pasket.app
+```
+
+The test public key cannot authenticate production updates. For a real update
+test, follow the [release guide](RELEASING.md#updates-for-github-downloads).
 
 ### Runner setup
 

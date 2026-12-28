@@ -69,7 +69,8 @@ class TestDistributionProfile(unittest.TestCase):
                 self.validate(profile)
 
     def test_preserves_tagged_build_number_and_both_signing_identities(self):
-        options = export_options(TEAM, BUNDLE, PROFILE_UUID, IDENTITY, "INSTALLER_HASH")
+        options = export_options(TEAM, BUNDLE, PROFILE_UUID, IDENTITY, "INSTALLER_HASH", "v1.0.0")
+        self.assertFalse(options["testFlightInternalTestingOnly"])
         self.assertFalse(options["manageAppVersionAndBuildNumber"])
         self.assertEqual(options["method"], "app-store-connect")
         self.assertEqual(options["destination"], "upload")
@@ -78,6 +79,11 @@ class TestDistributionProfile(unittest.TestCase):
         self.assertEqual(options["installerSigningCertificate"], "INSTALLER_HASH")
         self.assertEqual(options["provisioningProfiles"], {BUNDLE: PROFILE_UUID})
         self.assertEqual(options["teamID"], TEAM)
+
+    def test_only_alpha_is_restricted_to_internal_testflight(self):
+        for tag in ("v1.2.3-alpha.1", "v1.2.3-beta.1", "v1.2.3-rc.1", "v1.2.3"):
+            options = export_options(TEAM, BUNDLE, PROFILE_UUID, IDENTITY, "INSTALLER_HASH", tag)
+            self.assertEqual(options["testFlightInternalTestingOnly"], tag == "v1.2.3-alpha.1")
 
 
 class TestUploadGuard(unittest.TestCase):

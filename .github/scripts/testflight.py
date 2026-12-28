@@ -36,7 +36,7 @@ def validate_profile(profile, team, bundle_id, signing_identity):
     return profile_uuid
 
 
-def export_options(team, bundle_id, profile_uuid, app_identity, installer_identity):
+def export_options(team, bundle_id, profile_uuid, app_identity, installer_identity, tag):
     return {
         "method": "app-store-connect",
         "destination": "upload",
@@ -47,17 +47,18 @@ def export_options(team, bundle_id, profile_uuid, app_identity, installer_identi
         "provisioningProfiles": {bundle_id: profile_uuid},
         # Preserve the build number reserved by the repository's release tag.
         "manageAppVersionAndBuildNumber": False,
+        "testFlightInternalTestingOnly": "-alpha." in tag,
         "uploadSymbols": True,
     }
 
 
 def main():
-    profile_path, team, bundle_id, app_identity, installer_identity, output_path = sys.argv[1:]
+    profile_path, team, bundle_id, app_identity, installer_identity, output_path, tag = sys.argv[1:]
     with Path(profile_path).open("rb") as source:
         profile = plistlib.load(source)
     profile_uuid = validate_profile(profile, team, bundle_id, app_identity)
     with Path(output_path).open("wb") as destination:
-        plistlib.dump(export_options(team, bundle_id, profile_uuid, app_identity, installer_identity), destination)
+        plistlib.dump(export_options(team, bundle_id, profile_uuid, app_identity, installer_identity, tag), destination)
     print(profile_uuid)
 
 

@@ -73,7 +73,7 @@ distribution_stage provisioning provisioning
 security cms -D -i "$work_directory/profile.provisionprofile" > "$work_directory/profile.plist"
 bundle_id=com.acehinnnqru.pasket
 profile_uuid="$(python3 -B .github/scripts/testflight.py "$work_directory/profile.plist" \
-  "$APPLE_TEAM_ID" "$bundle_id" "$app_identities" "$installer_identities" "$work_directory/ExportOptions.plist")"
+  "$APPLE_TEAM_ID" "$bundle_id" "$app_identities" "$installer_identities" "$work_directory/ExportOptions.plist" "$RELEASE_TAG")"
 # Support both current Xcode and the legacy provisioning profile directory.
 for profile_directory in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
   mkdir -p "$profile_directory"
@@ -104,6 +104,7 @@ app_path="$archive_path/Products/Applications/pasket.app"
 # Limit permission changes to the app payload; credentials stay private.
 chmod -R a+rX "$app_path"
 architectures="$(lipo -archs "$app_path/Contents/MacOS/pasket")"
+bash .github/scripts/verify-store.sh "$app_path"
 for architecture in arm64 x86_64; do
   if [[ " $architectures " != *" $architecture "* ]]; then
     exit 1

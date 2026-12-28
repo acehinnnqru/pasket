@@ -58,6 +58,9 @@ struct PasketApp: App {
                 appDelegate.controller.showSettings()
             }
             .keyboardShortcut(appDelegate.controller.shortcuts.settingsShortcut?.menuKeyboardShortcut)
+            #if PASKET_DIRECT
+            UpdateMenuButton(updates: .shared)
+            #endif
             Divider()
             Button("Quit Pasket") {
                 NSApplication.shared.terminate(nil)
@@ -74,6 +77,19 @@ struct PasketApp: App {
         .menuBarExtraStyle(.menu)
     }
 }
+
+#if PASKET_DIRECT
+private struct UpdateMenuButton: View {
+    @ObservedObject var updates: AppUpdates
+
+    var body: some View {
+        Button(updates.availableVersion.map { "View Update to \($0)…" } ?? "Check for Updates…",
+               action: updates.checkForUpdates)
+            .disabled(!updates.canCheck)
+            .accessibilityIdentifier("checkForUpdatesMenu")
+    }
+}
+#endif
 
 private extension GlobalShortcut {
     var menuKeyboardShortcut: KeyboardShortcut? {

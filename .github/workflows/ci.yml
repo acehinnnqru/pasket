@@ -54,3 +54,15 @@ jobs:
         run: |
           xcodebuild -project pasket.xcodeproj -scheme pasket -configuration Debug \
             -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO build
+          bash .github/scripts/verify-store.sh .build/DerivedData/Build/Products/Debug/pasket.app
+
+      - name: Exercise signed feeds and compile the unsigned GitHub variant
+        env:
+          SPARKLE_DIR: ${{ runner.temp }}/sparkle
+        run: |
+          bash .github/scripts/prepare-sparkle.sh
+          python3 -B .github/scripts/test_updates.py
+          SPARKLE_PUBLIC_KEY="$(openssl rand -base64 32 | xcrun swift .github/scripts/sparkle-public-key.swift)"
+          export SPARKLE_PUBLIC_KEY
+          tag="$(python3 .github/scripts/version.py read | plutil -extract tag raw -o - -)"
+          bash .github/scripts/build-direct.sh "$RUNNER_TEMP/direct" "$tag" CODE_SIGNING_ALLOWED=NO

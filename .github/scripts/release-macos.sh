@@ -52,16 +52,35 @@ distribution_error=signing
 signing_keychain_ready
 
 distribution_stage build build
-xcodebuild -project pasket.xcodeproj -scheme pasket -configuration Release \
-  -destination 'generic/platform=macOS' -derivedDataPath "$work_directory/DerivedData" \
-  ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
+bash .github/scripts/build-direct.sh "$work_directory" "$RELEASE_TAG" \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$signing_identity" \
   DEVELOPMENT_TEAM="$APPLE_TEAM_ID" PROVISIONING_PROFILE_SPECIFIER= \
   ENABLE_HARDENED_RUNTIME=YES CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
-  OTHER_CODE_SIGN_FLAGS="--timestamp --keychain \"$keychain_path\"" build
+  OTHER_CODE_SIGN_FLAGS="--timestamp --keychain \"$keychain_path\""
+
+app_path="$work_directory/DerivedData/Build/Products/Release/pasket.app"
+# Direct builds use xcodebuild build, not archive/export. Sign nested code
+# inside out, then seal the app again with Xcode's expanded sandbox entitlements.
+distribution_error=signing
+framework="$app_path/Contents/Frameworks/Sparkle.framework"
+helpers="$framework/Versions/Current"
+sign_component() (
+  umask 022
+  codesign --force --sign "$signing_identity" --keychain "$keychain_path" \
+    --options runtime --timestamp "$@"
+)
+sign_component "$helpers/XPCServices/Installer.xpc"
+sign_component --preserve-metadata=entitlements "$helpers/XPCServices/Downloader.xpc"
+sign_component "$helpers/Autoupdate"
+sign_component "$helpers/Updater.app"
+sign_component "$framework"
+sign_component --preserve-metadata=entitlements "$app_path"
 
 distribution_stage verification verification
-app_path="$work_directory/DerivedData/Build/Products/Release/pasket.app"
+codesign -d --entitlements - "$app_path" > "$work_directory/signed.plist"
+for suffix in spks spki; do
+  plutil -p "$work_directory/signed.plist" | grep -F "com.acehinnnqru.pasket-$suffix" >/dev/null
+done
 architectures="$(lipo -archs "$app_path/Contents/MacOS/pasket")"
 for architecture in arm64 x86_64; do
   if [[ " $architectures " != *" $architecture "* ]]; then

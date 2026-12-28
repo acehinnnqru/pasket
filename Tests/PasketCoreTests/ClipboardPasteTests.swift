@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import Testing
 @testable import PasketCore
@@ -27,7 +28,7 @@ struct ClipboardPasteTests {
             await fixture.controller.paste(to: target, expectedChangeCount: count, dismiss: fixture.dismiss)
         })
         #expect(delivered)
-        #expect(fixture.events == ["wait", "dismiss", "wait", "wait", "paste:42"])
+        #expect(fixture.events == ["wait", "dismiss", "wait", "wait", "wait", "paste:42"])
         #expect(queue.next?.id == items[1].id)
         #expect(fixture.controller.toasts.current == nil)
         queue.cancel()
@@ -59,6 +60,17 @@ struct ClipboardPasteTests {
         #expect(!queue.isActive)
     }
 
+    @Test func pasteSendsOneVBetweenCommandPressAndRelease() throws {
+        let events = try #require(ClipboardPasteController.makePasteEvents(for: .defaultPaste))
+        #expect(events.map(\.type) == [.flagsChanged, .keyDown, .keyUp, .flagsChanged])
+        #expect(events.map { Int($0.getIntegerValueField(.keyboardEventKeycode)) } ==
+                [kVK_Command, kVK_ANSI_V, kVK_ANSI_V, kVK_Command])
+        let modifiers = try events.map { event in
+            try #require(NSEvent(cgEvent: event)).modifierFlags.intersection(.deviceIndependentFlagsMask)
+        }
+        #expect(modifiers == [.command, .command, .command, []])
+    }
+
     @Test func postsCommandVAndWaitsForTheInvocationKeyToBeReleased() async {
         let fixture = Fixture()
         fixture.released = false
@@ -84,6 +96,39 @@ struct ClipboardPasteTests {
         let pasted = await fixture.paste()
         #expect(pasted)
         #expect(fixture.events == ["wait", "dismiss", "wait", "paste:42"])
+    }
+
+    @Test func activeAppWaitsForPasketToReleaseKeyboardFocus() async {
+        let fixture = Fixture()
+        fixture.hasKeyWindow = true
+        fixture.onWait = { if fixture.waits == 3 { fixture.hasKeyWindow = false } }
+        #expect(await fixture.paste())
+        #expect(fixture.events == ["wait", "dismiss", "wait", "wait", "wait", "paste:42"])
+    }
+
+    @Test func retainedKeyboardFocusTimesOutWithoutPosting() async {
+        let fixture = Fixture()
+        fixture.hasKeyWindow = true
+        #expect(await fixture.paste() == false)
+        #expect(!fixture.events.contains("paste:42"))
+    }
+
+    @Test func clipboardChangeWhileFocusSettlesCancelsPaste() async {
+        let fixture = Fixture()
+        fixture.hasKeyWindow = true
+        fixture.onWait = {
+            if fixture.waits == 2 { fixture.hasKeyWindow = false }
+            if fixture.waits == 3 { fixture.changeCount += 1 }
+        }
+        #expect(await fixture.paste() == false)
+        #expect(!fixture.events.contains("paste:42"))
+    }
+
+    @Test func modifiersPressedAfterDismissalPreventPaste() async {
+        let fixture = Fixture()
+        fixture.onWait = { fixture.released = fixture.waits != 2 }
+        #expect(await fixture.paste() == false)
+        #expect(fixture.events == ["wait", "dismiss", "wait"])
     }
 
     @Test func waitsForReturnAndModifiersToBeReleased() async {
@@ -236,6 +281,7 @@ struct ClipboardPasteTests {
     var terminated = false
     var allowed = true
     var released = true
+    var hasKeyWindow = false
     var canPost = true
     var changeCount = 1
     var waits = 0
@@ -247,6 +293,7 @@ struct ClipboardPasteTests {
     lazy var controller = ClipboardPasteController(
         hasAccess: { self.allowed },
         inputReleased: { code in self.releaseKeyCode = code; return self.released },
+        hasKeyWindow: { self.hasKeyWindow },
         clipboardChangeCount: { self.changeCount },
         postPaste: { pid, shortcut in
             self.postedShortcut = shortcut

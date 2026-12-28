@@ -13,7 +13,7 @@ struct ClipboardCollectionIndicator: NSViewRepresentable {
     func updateNSView(_ nsView: IndicatorView, context: Context) {
         let color: Color = isCollecting ? .accentColor : .secondary
         nsView.update(color: color.resolve(in: environment).cgColor, isCollecting: isCollecting,
-                      animates: isCollecting && !environment.accessibilityReduceMotion)
+                      animates: isCollecting && !environment.pasketReduceMotion)
     }
 
     final class IndicatorView: NSView {

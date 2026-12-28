@@ -12,11 +12,12 @@ struct ShortcutSettingsView: View {
     @Bindable var imageSavePreferences: ClipboardImageSavePreferences
     var onChooseImageSaveFolder: () -> Void = {}
     var onClose: () -> Void = {}
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var focusedHistoryField: HistoryLimitField?
     @State private var presentedPicker: SettingsPicker?
 
     private enum SettingsPicker: Equatable {
-        case typeFilter, appearance
+        case typeFilter, appearance, motion
     }
 
     var body: some View {
@@ -215,14 +216,27 @@ struct ShortcutSettingsView: View {
     private var appearanceSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             SettingsSectionHeader(title: "Appearance")
-            SettingsControlRow(title: "Style", detail: appearance.appearance.explanation) {
-                PasketPicker(title: "Appearance", selection: Binding<AppearanceOption>(
-                    get: { appearance.appearance },
-                    set: { appearance.select($0) }
-                ), isPresented: pickerPresentation(.appearance), options: AppearanceOption.allCases) { option in
-                    option.title
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsControlRow(title: "Style", detail: appearance.appearance.explanation) {
+                    PasketPicker(title: "Appearance", selection: Binding<AppearanceOption>(
+                        get: { appearance.appearance },
+                        set: { appearance.select($0) }
+                    ), isPresented: pickerPresentation(.appearance), options: AppearanceOption.allCases) { option in
+                        option.title
+                    }
+                    .accessibilityIdentifier("appearanceStyle")
                 }
-                .accessibilityIdentifier("appearanceStyle")
+                Divider().opacity(0.35)
+                SettingsControlRow(title: "Motion",
+                                   detail: appearance.motion.explanation(systemReduceMotion: systemReduceMotion)) {
+                    PasketPicker(title: "Motion", selection: Binding(
+                        get: { appearance.motion },
+                        set: { appearance.selectMotion($0) }
+                    ), isPresented: pickerPresentation(.motion), options: MotionOption.allCases) { option in
+                        option.title
+                    }
+                    .accessibilityIdentifier("appearanceMotion")
+                }
             }
             .padding(12)
             .modifier(SettingsCard())
@@ -891,7 +905,7 @@ struct ShortcutRecordingView: View {
 
 private struct DockIconOptionButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pasketReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -912,7 +926,7 @@ private struct DockIconOptionButtonStyle: ButtonStyle {
 private struct AccentColorSwatchButtonStyle: ButtonStyle {
     let isSelected: Bool
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pasketReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {

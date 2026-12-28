@@ -43,12 +43,18 @@ indicator. Choose System (the default) to follow the macOS accent color, or Blue
 Red, Orange, Yellow, Green, or Graphite. Changes apply immediately to history and Settings and
 save automatically for the next launch.
 
-Settings → Appearance selects Liquid Glass (the default) or Classic. Liquid Glass uses
+Settings → Appearance → Style selects Liquid Glass (the default) or Classic. Liquid Glass uses
 the native regular glass material for panels and custom menus and follows the system's
 Liquid Glass look and accessibility preferences. Classic preserves the frosted HUD
 panel background and regular-material menus. Switching applies immediately to existing
 windows and sheets and persists across launches independently of accent and Dock icon colors.
 Neither choice overrides the system's light or dark appearance.
+
+Settings → Appearance → Motion defaults to **Follow System**. **Reduced** applies the
+macOS Reduce Motion behavior in Pasket even when it is off system-wide. Both choices persist
+across launches. The shared preference controls history and pin transitions, menu and
+button feedback, toasts, the collection light, and animated GIFs in previews and pins.
+Native controls and system dialogs retain their macOS behavior.
 
 The menu bar's Statistics entry opens a separate window with Copies and History opens pages by local date and 7-, 30-, and 90-day
 charts, daily counts, and previous/next period navigation. Both pages
@@ -179,7 +185,9 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   It opens on the current desktop, including over full-screen apps. Switching away from its Space
   dismisses history without activating the previous application or following onto the destination desktop.
 - **Return**, double-click, or **Paste** copies the complete item, closes the panel,
-  and sends Command-V to the original application. Automatic paste requires event-posting
+  and sends Command-V to the original application. With motion enabled, the selected rows
+  briefly highlight after the clipboard write. Dismissal and Command-V proceed independently
+  of this feedback. Automatic paste requires event-posting
   permission, shown in **System Settings → Privacy & Security → Accessibility**. If permission
   is missing, the item is still copied and a native permission dialog offers **Open System Settings…**;
   press **Escape**, then use the original app's Paste command or paste shortcut. After granting permission, reopen
@@ -498,6 +506,8 @@ Dock icon preference tests cover the defaults, unknown saved colors, persistence
 applying a selection only after its preference has been saved, and independent Dock visibility.
 Accent color preference tests cover the system default, unknown saved values, every color's
 persistence across relaunch, returning to System, and independence from the Dock icon preference.
+Motion tests cover the system setting in both modes, unknown saved values, persistence,
+and independence from the surface style.
 
 For the desktop smoke test:
 

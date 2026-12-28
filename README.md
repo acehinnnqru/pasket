@@ -100,6 +100,10 @@ frosted surfaces. Both follow your system's light or dark appearance.
 Choose the system accent color or your own, and pick from six Dock icon colors.
 Appearance changes apply immediately and stay saved across launches.
 
+Pasket follows the macOS **Reduce Motion** setting by default. Choose **Settings → Appearance
+→ Motion → Reduced** to skip transitions, keep the collection light steady, and show
+the first frame of animated GIFs in Pasket.
+
 ### See your daily usage
 
 Open **Statistics** from the menu bar to view **Copies** and **History opens**.

@@ -21,16 +21,43 @@ enum AppearanceOption: String, CaseIterable, Identifiable {
     }
 }
 
+enum MotionOption: String, CaseIterable {
+    case system, reduced
+
+    var title: String {
+        switch self {
+        case .system: "Follow System"
+        case .reduced: "Reduced"
+        }
+    }
+
+    func explanation(systemReduceMotion: Bool) -> String {
+        switch self {
+        case .system: systemReduceMotion
+            ? "Reduce Motion is on in macOS. Transitions and GIFs are paused."
+            : "Reduce Motion is off in macOS. Transitions and GIFs play normally."
+        case .reduced: "Skip transitions, keep the collection light steady, and pause animated GIFs."
+        }
+    }
+
+    func reducesMotion(system: Bool) -> Bool {
+        self == .reduced || system
+    }
+}
+
 @MainActor @Observable
 final class AppearancePreferences {
     private(set) var appearance: AppearanceOption
+    private(set) var motion: MotionOption
     @ObservationIgnored private let defaults: UserDefaults
 
     private static let storageKey = "appearance"
+    private static let motionKey = "motion"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         appearance = defaults.string(forKey: Self.storageKey).flatMap(AppearanceOption.init(rawValue:)) ?? .liquidGlass
+        motion = defaults.string(forKey: Self.motionKey).flatMap(MotionOption.init(rawValue:)) ?? .system
     }
 
     func select(_ appearance: AppearanceOption) {
@@ -38,16 +65,29 @@ final class AppearancePreferences {
         defaults.set(appearance.rawValue, forKey: Self.storageKey)
         self.appearance = appearance
     }
+
+    func selectMotion(_ motion: MotionOption) {
+        guard self.motion != motion else { return }
+        defaults.set(motion.rawValue, forKey: Self.motionKey)
+        self.motion = motion
+    }
 }
 
 extension EnvironmentValues {
     @Entry var pasketAppearance: AppearanceOption = .liquidGlass
+    @Entry var pasketMotion: MotionOption = .system
+
+    var pasketReduceMotion: Bool {
+        pasketMotion.reducesMotion(system: accessibilityReduceMotion)
+    }
 }
 
 struct PasketAppearance: ViewModifier {
     var preferences: AppearancePreferences
 
     func body(content: Content) -> some View {
-        content.environment(\.pasketAppearance, preferences.appearance)
+        content
+            .environment(\.pasketAppearance, preferences.appearance)
+            .environment(\.pasketMotion, preferences.motion)
     }
 }

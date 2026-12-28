@@ -199,8 +199,12 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   failed writes still require a choice before quitting without saving. The replacement waits
   for the previous process to exit before loading history or registering shortcuts. If macOS
   cannot launch the replacement, Pasket stays open and displays an error.
-  If you switch apps, reopen history, or change the clipboard before delivery, the pending paste is
-  cancelled. Holding Return or shortcut modifiers delays delivery for up to one second.
+  Pasket waits up to one second for Return and shortcut modifiers to be released before dismissing
+  history. On timeout, history stays open. After dismissal, two checks 20 ms apart must confirm
+  that the original app is active and Pasket no longer has a key window. Pasket then sends one
+  complete Command-V sequence, including Command press and release, directly to the original
+  process. Switching apps, reopening history, changing the clipboard, or pressing a modifier
+  again during focus restoration cancels the pending paste.
 - **Escape** dismisses the panel. With the filter, paste-options, or **…** menu open, Escape first
   closes that menu and restores search focus. All menus use the same custom appearance and support
   arrow keys and Return; clicking outside also closes them. Bottom menus open above their buttons.
@@ -501,9 +505,9 @@ windows. History limits use `SettingsTextField`, a native text field bridged int
 Settings window's shared TextKit 1 field editor handles editing. SwiftUI's `TextField` bypasses
 the window's editor delegate and uses TextKit 2, where mouse selection while switching numeric
 inputs has caused a main-thread hang. Other windows and secure text fields retain their normal editors.
-Paste tests inject permissions, target state, keyboard release, and event delivery; they never send
-real keystrokes. They cover dismissal order, held keys, permission denial and revocation, target exit,
-app switches, clipboard changes, reopening, task cancellation, and timeout.
+Paste tests inspect the generated keyboard events and their AppKit modifier flags without sending
+real keystrokes. They simulate delayed keyboard focus release, held keys, permission denial and
+revocation, target exit, app switches, clipboard changes, reopening, task cancellation, and timeout.
 Dock icon preference tests cover the defaults, unknown saved colors, persistence across relaunch,
 applying a selection only after its preference has been saved, and independent Dock visibility.
 Accent color preference tests cover the system default, unknown saved values, every color's

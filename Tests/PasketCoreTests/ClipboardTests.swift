@@ -348,18 +348,61 @@ struct ClipboardTests {
         let changeCount = fixture.pasteboard.changeCount
         fixture.store.select(items[1].id)
         #expect(items[1].content.count == 500)
-        let pin = try #require(await fixture.store.pinSelection())
+        let pins = try #require(await fixture.store.pinSelection())
+        #expect(pins.map(\.id) == [items[1].id])
         fixture.store.invalidatePresentation()
         fixture.store.select(items[0].id)
-        if case .text(let pinned) = pin {
+        if case .text(let pinned) = pins.first?.content {
             #expect(pinned == text)
         } else { Issue.record("Expected a text pin") }
         #expect(fixture.pasteboard.changeCount == changeCount)
         #expect(fixture.store.items.map(\.copiedAt) == items.map(\.copiedAt))
         #expect(fixture.store.copyStatistics.totalCount == 2)
-        fixture.store.select(items[1].id, command: true)
-        #expect(!fixture.store.canPinSelection)
-        #expect(await fixture.store.pinSelection() == nil)
+        await fixture.cleanUp()
+    }
+
+    @Test func pinSelectedNotesLoadsEachFullTextInHistoryOrder() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        let older = String(repeating: "First note\n", count: 80)
+        let newer = String(repeating: "Second note\n", count: 80)
+        for note in [older, "Skip this one", newer] { await fixture.copy(note) }
+        await fixture.restart()
+        let items = fixture.store.items
+        let changeCount = fixture.pasteboard.changeCount
+        fixture.store.select(items[2].id)
+        fixture.store.select(items[0].id, command: true)
+        #expect(fixture.store.canPinSelection)
+        let pins = try #require(await fixture.store.pinSelection())
+        #expect(pins.map(\.id) == [items[0].id, items[2].id])
+        let texts = pins.compactMap { pin -> String? in
+            if case .text(let text) = pin.content { return text }
+            return nil
+        }
+        #expect(texts == [newer, older])
+        #expect(fixture.store.selectedIDs == [items[0].id, items[2].id])
+        #expect(fixture.store.selectedID == items[0].id)
+        #expect(fixture.pasteboard.changeCount == changeCount)
+        #expect(fixture.store.items.map(\.copiedAt) == items.map(\.copiedAt))
+        #expect(fixture.store.copyStatistics.totalCount == 3)
+        await fixture.cleanUp()
+    }
+
+    @Test func changingTheSelectionOrClosingHistoryCancelsPendingPins() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        await fixture.copy("A")
+        await fixture.copy("B")
+        let ids = fixture.store.items.map(\.id)
+        fixture.store.select(ids[0])
+        fixture.store.select(ids[1], shift: true)
+        let changed = Task.immediate { await fixture.store.pinSelection() }
+        fixture.store.select(ids[1])
+        #expect(await changed.value == nil)
+        fixture.store.select(ids[0], command: true)
+        let dismissed = Task.immediate { await fixture.store.pinSelection() }
+        fixture.store.invalidatePresentation()
+        #expect(await dismissed.value == nil)
         await fixture.cleanUp()
     }
 
@@ -370,12 +413,50 @@ struct ClipboardTests {
         fixture.pasteboard.setData(try Self.smallPNG(width: 16), forType: .png)
         fixture.store.pollClipboard()
         await fixture.store.flush()
-        let pin = try #require(await fixture.store.pinSelection())
+        let pin = try #require(await fixture.store.pinSelection()?.first?.content)
         await fixture.store.loadPreview(for: nil)
         if case .image(let image, let animation) = pin {
             #expect(image.size.width == 16)
             #expect(animation == nil)
         } else { Issue.record("Expected an image pin") }
+        await fixture.cleanUp()
+    }
+
+    @Test func pinSelectedImagesKeepsEachBitmapAndAnimationWithoutReplacingThePreview() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        fixture.pasteboard.clearContents()
+        fixture.pasteboard.setData(try Self.animatedGIF(), forType: .gifImage)
+        fixture.store.pollClipboard()
+        await fixture.store.flush()
+        for width in [12, 16] {
+            fixture.pasteboard.clearContents()
+            fixture.pasteboard.setData(try Self.smallPNG(width: width), forType: .png)
+            fixture.store.pollClipboard()
+            await fixture.store.flush()
+        }
+        await fixture.restart()
+        let items = fixture.store.items
+        let changeCount = fixture.pasteboard.changeCount
+        fixture.store.select(items[2].id)
+        fixture.store.select(items[0].id, shift: true)
+        await fixture.store.loadPreview(for: items[0])
+        let preview = try #require(fixture.store.previewImage)
+        let pins = try #require(await fixture.store.pinSelection())
+        try #require(pins.map(\.id) == items.map(\.id))
+        if case .image(let first, nil) = pins[0].content,
+           case .image(let second, nil) = pins[1].content,
+           case .image(_, let animation) = pins[2].content {
+            #expect(first === preview)
+            #expect(first.size.width == 16)
+            #expect(second.size.width == 12)
+            #expect(animation != nil)
+        } else { Issue.record("Expected two static pins and one animated pin") }
+        #expect(fixture.store.previewID == items[0].id)
+        #expect(fixture.store.previewImage === preview)
+        #expect(fixture.store.selectedIDs == Set(items.map(\.id)))
+        #expect(fixture.pasteboard.changeCount == changeCount)
+        #expect(fixture.store.totalCount == 3)
         await fixture.cleanUp()
     }
 
@@ -470,7 +551,7 @@ struct ClipboardTests {
         let copied = fixture.pasteboard.changeCount
         let preview = try #require(fixture.store.previewImage)
         #expect(fixture.store.previewID == fixture.store.selectedID)
-        guard case .image(let pinned, nil) = await fixture.store.pinSelection() else {
+        guard case .image(let pinned, nil) = await fixture.store.pinSelection()?.first?.content else {
             Issue.record("Expected a static image pin for the merged PNG")
             await fixture.cleanUp()
             return
@@ -695,6 +776,9 @@ struct ClipboardTests {
         let changeCount = fixture.pasteboard.changeCount
         #expect(await fixture.store.copySelection() == false)
         #expect(await fixture.store.copySelection(mergeLayout: .grid) == false)
+        #expect(await fixture.store.pinSelection() == nil)
+        #expect(fixture.store.unavailableItems.contains(items[missingIndex].id))
+        #expect(!fixture.store.canPinSelection)
         #expect(fixture.pasteboard.changeCount == changeCount)
         #expect(fixture.pasteboard.string(forType: .string) == "Keep this clipboard")
         #expect(fixture.store.copyError != nil)
@@ -716,6 +800,11 @@ struct ClipboardTests {
         fixture.write("Keep this clipboard")
         #expect(!fixture.store.canCombineSelection)
         #expect(!fixture.store.canMergeSelection)
+        let pins = try #require(await fixture.store.pinSelection())
+        #expect(pins.map(\.id) == ids)
+        if case .image = pins.first?.content, case .text("Text") = pins.last?.content {
+            #expect(fixture.store.selectedIDs == Set(ids))
+        } else { Issue.record("Expected separate image and text pins") }
         #expect(await fixture.store.copySelection(mergeLayout: .horizontal) == false)
         #expect(await fixture.store.copySelection() == false)
         #expect(fixture.pasteboard.string(forType: .string) == "Keep this clipboard")
@@ -736,12 +825,19 @@ struct ClipboardTests {
         let ids = fixture.store.items.map(\.id)
         fixture.store.select(ids[0])
         fixture.store.select(ids[1], command: true)
+        let pins = try #require(await fixture.store.pinSelection())
+        #expect(pins.map(\.id) == ids)
+        if case .files(let first) = pins.first?.content, case .files(let second) = pins.last?.content {
+            #expect(first.map(\.name) == ["c.txt"])
+            #expect(second.map(\.name) == ["a.txt", "b.txt"])
+        } else { Issue.record("Expected a pin for each file group") }
         #expect(await fixture.store.copySelection())
         let copied = fixture.pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL]
         #expect(copied?.map(\.lastPathComponent) == ["c.txt", "a.txt", "b.txt"])
         await fixture.store.flush()
         try FileManager.default.removeItem(at: urls[1])
         fixture.write("Keep this clipboard")
+        #expect(await fixture.store.pinSelection() == nil)
         #expect(await fixture.store.copySelection() == false)
         #expect(fixture.pasteboard.string(forType: .string) == "Keep this clipboard")
         #expect(FileManager.default.fileExists(atPath: urls[0].path))
@@ -1876,7 +1972,7 @@ struct ClipboardTests {
         #expect(fixture.store.previewAnimatedImage == nil)
         await fixture.store.loadPreview(for: item)
         #expect(fixture.store.previewAnimatedImage != nil)
-        if case .image(_, let animation) = await fixture.store.pinSelection() {
+        if case .image(_, let animation) = await fixture.store.pinSelection()?.first?.content {
             #expect(animation === fixture.store.previewAnimatedImage)
         } else { Issue.record("Expected an animated image pin") }
         #expect(await fixture.store.copySelection())
@@ -2163,7 +2259,7 @@ struct ClipboardTests {
         #expect(item.kind == .file)
         #expect(item.files.count == 2)
         await fixture.restart()
-        if case .files(let files) = await fixture.store.pinSelection() {
+        if case .files(let files) = await fixture.store.pinSelection()?.first?.content {
             #expect(files.map(\.name) == urls.map(\.lastPathComponent))
         } else { Issue.record("Expected a file group pin") }
         #expect(await fixture.store.copySelection())
@@ -2326,7 +2422,7 @@ struct ClipboardTests {
         #expect(fixture.store.previewImage == nil)
         #expect(fixture.store.missingPreviews.contains(item.id))
         #expect(!fixture.store.unavailableItems.contains(item.id))
-        if case .files(let files) = await fixture.store.pinSelection() {
+        if case .files(let files) = await fixture.store.pinSelection()?.first?.content {
             #expect(files.map(\.name) == [url.lastPathComponent])
         } else { Issue.record("Expected a file pin when the image preview is unavailable") }
         #expect(fixture.store.canCopySelection)

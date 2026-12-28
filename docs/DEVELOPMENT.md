@@ -104,11 +104,13 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   Multiple selections show a numbered summary; inspect an entry without changing the selection.
   **Delete Selected** and the deletion shortcut affect the selection, with confirmation for multiple
   entries. A selected row's Delete context menu uses the full selection; an unselected row uses itself.
-- Select one entry and choose **Options → Pin** or press **Option-P**. Holding Option shows
+- Select one or more entries and choose **Options → Pin** or press **Option-P**. Holding Option shows
   the available actions. Change or clear **Pin** in Settings. Existing shortcuts take precedence
   if Option-P is already assigned. The shortcut only works in history.
-  Pinning dismisses history without writing to the clipboard. Each entry gets its own floating
-  window across Spaces. Pinning the same entry again refreshes its window in place.
+  Pinning prepares the whole selection before dismissing history and leaves the clipboard unchanged.
+  Each entry gets its own floating window across Spaces, including mixed selections. Windows
+  open in history order independently of **Reverse Order** and the merge and separator settings.
+  Pinning the same entry again refreshes its window in place.
   Text, links, and email show their full selectable contents. Images and previewable single
   image files fill their window. Drag the image to move it, scroll or pinch to zoom around
   the pointer, and hover to reveal the opacity and close buttons. Resizing keeps the image's aspect ratio.
@@ -586,6 +588,10 @@ For the desktop smoke test:
    links, and emails, and paste multiple file
    entries into Finder. Paste three images together into an app that supports multiple clipboard
    images and check normal and reversed order. Verify Paste Queue remains available.
+   Pin two long notes with **Options → Pin**, then select several images and press Option-P.
+   Check that each entry opens in its own window, the notes show their full text, and the
+   clipboard stays unchanged. Pin a mixed selection that includes an existing pin and
+   verify its position and opacity are preserved. Close each window independently.
    Choose **Options → Merge Images** for two images, then four. Check that history stays open
    with the new PNG selected and visible at the top, previewed side by side, then in a grid.
    Confirm no pin opens automatically. Press Option-P to pin the result and check that the

@@ -86,6 +86,8 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private(set) var isRelaunchRequested = false
 
     private var panel: ClipboardPanel?
+    private let historyPanel = HistoryPanelPresentation()
+    private var panelFrame: CGRect = .zero
     private var pins: [UUID: ClipboardPinPanel] = [:]
     private var settingsWindow: NSWindow?
     private var statisticsWindow: NSWindow?
@@ -128,7 +130,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         #if PASKET_DIRECT
         AppUpdates.shared.start()
         #endif
-        shortcuts.onInvoke = { [weak self] in self?.togglePanel() }
+        shortcuts.onInvoke = { [weak self] mode in self?.togglePanel(mode: mode) }
         shortcuts.onPasteNext = { [weak self] in self?.pasteNextQueuedItem() }
         shortcuts.start()
         if queueShortcutObserver == nil {
@@ -146,7 +148,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 }
             }
         }
-        setup.refresh(hasShortcut: shortcuts.shortcut != nil)
+        setup.refresh(hasShortcut: shortcuts.hasHistoryShortcut)
         if setup.step == .complete {
             finishSetup(showHistory: showHistoryOnLaunch)
         } else {
@@ -154,12 +156,12 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         }
     }
 
-    func togglePanel() {
-        guard imageSavePanel == nil else { return }
-        if panel?.isVisible == true {
+    func togglePanel(mode: HistoryPanelMode? = nil) {
+        guard imageSavePanel == nil, panel?.attachedSheet == nil, settingsWindow?.attachedSheet == nil else { return }
+        if panel?.isVisible == true, historyPanel.layout == appearance.historyLayout(for: mode) {
             hidePanel()
-        } else if settingsWindow?.attachedSheet == nil {
-            showPanel()
+        } else {
+            showPanel(mode: mode)
         }
     }
 
@@ -179,14 +181,23 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         }
     }
 
-    func showPanel() {
+    func showPanel(mode: HistoryPanelMode? = nil) {
         guard imageSavePanel == nil else { return }
         guard setupWindow == nil else { showSetup(); return }
-        pasteController.prepareForPresentation()
-        if panel?.isVisible == true {
-            panel?.makeKeyAndOrderFront(nil)
+        let layout = appearance.historyLayout(for: mode)
+        if let panel, panel.isVisible {
+            guard panel.attachedSheet == nil else { return }
+            if layout != historyPanel.layout {
+                // Switch in place so search, marks and the destination app survive the change.
+                if layout != .timeline { store.sourceFilter = nil }
+                historyPanel.layout = layout
+                positionPanel(panel)
+            }
+            panel.makeKeyAndOrderFront(nil)
             return
         }
+        pasteController.prepareForPresentation()
+        historyPanel.layout = layout
         let signposter = HistoryPerformance.signposter
         let newPanel = panel == nil
         let interval = signposter.beginInterval("History Panel Show", id: signposter.makeSignpostID(),
@@ -199,7 +210,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         }
         if panel == nil {
             let panel = ClipboardPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 800, height: 520),
+                contentRect: NSRect(origin: .zero, size: layout.size),
                 styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
@@ -215,7 +226,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             panel.isMovableByWindowBackground = false
             panel.hidesOnDeactivate = false
             panel.delegate = self
-            panel.contentView = NSHostingView(rootView: ContentView(
+            let host = NSHostingView(rootView: ContentView(
                 store: store,
                 shortcuts: shortcuts,
                 pasteController: pasteController,
@@ -226,22 +237,42 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 onSaveImage: { [weak self] image in Task { await self?.saveImage(image) } },
                 onStartPasteQueue: { [weak self] items in self?.startPasteQueue(items) },
                 onPasteNext: { [weak self] in self?.pasteNextQueuedItem() },
-                onRelaunch: { [weak self] in self?.requestRelaunch() }
+                onRelaunch: { [weak self] in self?.requestRelaunch() },
+                presentation: historyPanel,
+                onExpand: { [weak self] expanded in self?.resizeCompactPanel(expanded: expanded) }
             ).modifier(PasketAccentColor(preferences: accentColor))
                 .modifier(PasketAppearance(preferences: appearance)))
+            host.sizingOptions = []
+            panel.contentView = host
             self.panel = panel
         }
         store.prepareForPresentation()
         if let panel {
-            let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
-            if let visibleFrame = screen?.visibleFrame {
-                panel.setFrameOrigin(NSPoint(x: visibleFrame.midX - panel.frame.width / 2, y: visibleFrame.midY - panel.frame.height / 2))
-            }
+            positionPanel(panel)
             // Let the nonactivating panel borrow keyboard focus without deactivating the editor.
             panel.present(takingFocus: true, reduceMotion: reduceMotion)
         }
         signposter.endInterval("History Panel Show", interval)
         if panel?.isVisible == true { historyStatistics.recordEvent() }
+    }
+
+    private func positionPanel(_ panel: NSPanel) {
+        let layout = historyPanel.layout
+        let caret = layout == .compact && appearance.compactNearCaret
+            ? previousApplication.flatMap { HistoryPanelLayout.caretFrame(in: $0) } : nil
+        let caretScreen = caret.flatMap { rect in
+            NSScreen.screens.first { $0.visibleFrame.contains(CGPoint(x: rect.minX, y: rect.midY)) }
+        }
+        let screen = caretScreen ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        if let visibleFrame = screen?.visibleFrame {
+            panelFrame = layout.frame(in: visibleFrame, near: caretScreen == nil ? nil : caret)
+            panel.setFrame(panelFrame, display: panel.isVisible)
+        }
+    }
+
+    private func resizeCompactPanel(expanded: Bool) {
+        guard historyPanel.layout == .compact, let panel, let screen = panel.screen else { return }
+        panel.setFrame(expanded ? HistoryPanelLayout.standard.frame(in: screen.visibleFrame) : panelFrame, display: true)
     }
 
     func hidePanel(restorePreviousApplication: Bool = true) {

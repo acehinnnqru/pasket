@@ -82,15 +82,35 @@ reassign earlier counts. Missing dates display zero, and Today refreshes while t
 Repeatedly choosing Statistics brings the existing window forward. Drag its header to move it;
 use its close button, Escape, or Command-W to close it. Settings remains a separate window.
 
-- No global history shortcut is assigned by default. Use **Show Clipboard History** in the menu
-  bar or configure **Show Clipboard History** in Settings. Existing saved shortcuts are preserved.
+- No global history shortcut is assigned by default. The **Clipboard History** menu item and
+  **Show Clipboard History** shortcut follow **Settings → History panel → Default mode**.
+  Under **Keyboard shortcuts → Mode shortcuts**, **Show Compact** and **Show Full** each open a specific mode without
+  changing that preference. Any saved history shortcut satisfies the setup check.
+  Pressing a shortcut for the visible mode closes history. Switching modes keeps the search,
+  marks and paste destination in the same panel.
   Recorded combinations remain visible as drafts until **Save Shortcut** is clicked. Recording
   another combination replaces the draft; Cancel or Escape keeps the saved binding unchanged.
   Registration failures leave the dialog open without saving the candidate.
 - The search field receives focus whenever the panel opens. Search the complete saved content or
   source app and filter by type. Arrow keys and row clicks change the selected entry while keeping
   the search field focused, so you can continue typing immediately.
-- History is grouped by local calendar dates under **Today**, **Yesterday**, **7 Days** (2–7 days
+- **Default mode** starts at Full. **Full view** selects Timeline (the default) or List.
+  An explicit legacy Standard preference maps to Full with List. Legacy Compact or
+  Timeline keeps that presentation. These settings and cursor positioning use local
+  preferences and require no history database migration.
+  Compact checks the previous application's focused text range only
+  when Accessibility is already trusted. It tries below the range, then above,
+  and falls back to centering when placement is unavailable.
+- Compact and Timeline open without the split preview. The eye action opens it
+  while retaining search, filters and selection. **Escape** closes the preview
+  after leaving any active menu.
+- Timeline groups adjacent results within a local day, with at most one minute
+  between neighbors and five minutes from first to last. The source filter resets
+  on each presentation and when leaving Timeline. Sidebar counts cover all saved items. Filtering uses the
+  stored bundle identifier, falling back to name only for records without one.
+  Source attribution uses the existing capture metadata. Grouping follows the
+  latest saved time for each distinct item. Search preserves the ranked order.
+- List groups history by local calendar dates under **Today**, **Yesterday**, **7 Days** (2–7 days
   ago), and **30 Days** (8–30 days ago). Earlier entries appear under **Older**; empty groups are hidden.
   While searching, a single **Search Results** group preserves relevance order across dates.
 - Click to select one entry, Command-click to toggle individual entries, and Shift-click to select
@@ -225,7 +245,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
 - Move Settings by dragging its header title or empty header space. Dragging starts after
   8 points of movement; clicking entries, selecting text, and dragging other content do not
   move the window.
-- Open the **…** menu after **Paste** and choose **Settings…** to change the global shortcut.
+- Open the **…** menu after **Paste** and choose **Settings…** to change the global shortcuts.
   Preferences persist; registration failures are shown.
   Settings opens centered on the history panel's display each time, including when reusing an
   existing settings window. When history is hidden, it uses the display under the pointer.
@@ -238,7 +258,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   Option. It only works in the history panel, preserves search focus, and deletes the selected entries
   per key press, with confirmation for multiple entries. No deletion shortcut is assigned by default;
   use **Clear Shortcut** in the recording dialog and **Save Shortcut** to disable it. Clearing any shortcut requires confirmation;
-  the global history shortcut can also be cleared to use the menu bar instead.
+  each history shortcut can also be cleared independently. The menu bar remains available.
   The history, Settings, Pin, deletion, and Paste Next shortcuts must use different combinations.
 - Click the status light in the panel footer to pause or resume collection, or use the menu bar.
   While collecting, a small dot in the app's accent color gently brightens and dims every 2.8 seconds,
@@ -387,7 +407,10 @@ Pasket never changes your system privacy settings.
 History uses a versioned SQLite database (`history.sqlite`) and a separate `Images` directory under
 the app's Application Support/Pasket directory inside its sandbox. The system SQLite library is
 used without third-party dependencies or network services. The list initially reads an ordered
-identity/date index for all matches and 50 summaries, with at most 500 characters of text per row.
+index of IDs, dates and image-preview flags for all matches and 50 summaries, with at most
+500 characters of text per row. Timeline builds its groups in memory. A read-only aggregate
+of the existing kind, image and source columns supplies sidebar counts. Changing layouts
+requires no migration or new persisted item fields.
 `ClipboardHistoryLayout` reserves the complete document height, including date headers, before
 further summaries load. The view creates only rows near the viewport, with equal-sized placeholders
 for unloaded items. Dragging the native scrollbar to an unloaded position reads the corresponding
@@ -598,8 +621,8 @@ For the desktop smoke test:
   Without paste permission, verify attempting to paste displays a native permission dialog with
   **Cancel** and **Open System Settings…**, and the latter opens Accessibility settings.
   Cancel and reopen history: no permission dialog or toast should appear until another paste attempt.
-  Choose **Quit & Reopen Pasket** and verify the app returns with saved history intact and a single
-  working global shortcut. If history cannot be saved, Cancel must keep the app running without
+  Choose **Quit & Reopen Pasket** and verify the app returns with saved history intact and each
+  configured shortcut triggers once. If history cannot be saved, Cancel must keep the app running without
   launching a replacement. Granting access and relaunching must not replay the previous paste.
   With clipboard collection denied, verify opening history remains quiet and the collection control
   or **Allow Clipboard Access…** menu action opens the permission dialog. Background polling must
@@ -705,9 +728,14 @@ For the desktop smoke test:
 7. In Settings, record a Delete Selected Item shortcut. Verify it deletes one selected entry
    while preserving the search text and caret, does not repeatedly delete when held, and does
    nothing in Settings or while a filter menu or confirmation is open. Test recording cancellation,
-   rejecting the global history shortcut, and clearing the binding. Every recording, clearing, and
+   rejecting any assigned history shortcut, and clearing the binding. Every recording, clearing, and
    settings-default restoration must wait for Save Shortcut; Cancel must retain the previous binding.
-   Clear the history shortcut and verify menu bar access still works. Relaunch to verify persistence.
+   On a fresh profile, verify the menu bar opens Full with Timeline. Set all three history
+   shortcuts and test duplicate rejection. Switch between Compact and Full with a query and
+   marked entries. Verify the same mode closes the panel and the other mode preserves the
+   query and marks. Set Compact as the default and List as the Full view. Verify the menu
+   bar and Show Clipboard History use Compact, and Show Full uses List. Clear each binding
+   independently and verify menu bar access still works. Relaunch to verify persistence.
    Press Command + comma in the history search field to open Settings. Change Open Settings,
    verify the new binding works and the previous one stops working, then test clearing, restoring
    the default, conflict rejection, and persistence after relaunch. Recording and confirmation

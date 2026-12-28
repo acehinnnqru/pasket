@@ -11,7 +11,7 @@ struct PasketApp: App {
                 appDelegate.controller.showPanel()
             }
             .keyboardShortcut(appDelegate.controller.shortcuts.shortcut?.menuKeyboardShortcut)
-            if appDelegate.controller.shortcuts.shortcut == nil {
+            if !appDelegate.controller.shortcuts.hasHistoryShortcut {
                 Text("No shortcut set")
             }
             if let error = appDelegate.controller.shortcuts.errorMessage {

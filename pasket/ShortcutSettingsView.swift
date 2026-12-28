@@ -16,9 +16,10 @@ struct ShortcutSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var focusedHistoryField: HistoryLimitField?
     @State private var presentedPicker: SettingsPicker?
+    @State private var modeShortcutsExpanded: Bool?
 
     private enum SettingsPicker: Equatable {
-        case typeFilter, appearance, motion
+        case typeFilter, appearance, motion, defaultMode, fullHistoryView
     }
 
     var body: some View {
@@ -209,6 +210,28 @@ struct ShortcutSettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             SettingsSectionHeader(title: "History panel")
             VStack(alignment: .leading, spacing: 12) {
+                SettingsControlRow(title: "Default mode",
+                                   detail: "Used by the menu bar and Show Clipboard History shortcut.") {
+                    PasketPicker(title: "Default mode", selection: $appearance.defaultHistoryMode,
+                                 isPresented: pickerPresentation(.defaultMode),
+                                 options: HistoryPanelMode.allCases) { $0.title }
+                        .accessibilityIdentifier("historyLayout")
+                }
+                SettingsControlRow(title: "Full view") {
+                    PasketPicker(title: "Full view", selection: $appearance.fullHistoryView,
+                                 isPresented: pickerPresentation(.fullHistoryView),
+                                 options: FullHistoryView.allCases) { $0.title }
+                        .accessibilityIdentifier("fullHistoryView")
+                }
+                if appearance.defaultHistoryMode == .compact || shortcuts.compactShortcut != nil {
+                    SettingsToggleRow(
+                        title: "Show Compact near text cursor",
+                        detail: "Uses Accessibility when available. Otherwise the panel opens in the center of the screen.",
+                        isOn: $appearance.compactNearCaret,
+                        accessibilityIdentifier: "compactNearCaret"
+                    )
+                }
+                Divider().opacity(0.35)
                 SettingsControlRow(title: "Remember type filter", detail: store.filterPreferences.memory.explanation) {
                     PasketPicker(title: "Remember type filter", selection: Binding<ClipboardFilterMemory>(
                         get: { store.filterPreferences.memory },
@@ -415,11 +438,12 @@ struct ShortcutSettingsView: View {
             VStack(spacing: 0) {
                 shortcutRow(
                     title: "Show Clipboard History",
-                    description: "Global · Available in any app",
+                    description: "Global · Opens the default mode (\(appearance.defaultHistoryMode.title))",
                     icon: Image(nsImage: PasketMenuIcon.image),
                     shortcut: shortcuts.shortcut,
                     action: .showHistory
                 )
+                modeShortcuts
                 Divider().opacity(0.35).padding(.leading, 40)
                 shortcutRow(
                     title: "Open Settings",
@@ -460,6 +484,33 @@ struct ShortcutSettingsView: View {
                 .padding(.horizontal, 2)
             panelControls
         }
+    }
+
+    private var modeShortcuts: some View {
+        DisclosureGroup(isExpanded: Binding(
+            get: { modeShortcutsExpanded ?? (shortcuts.compactShortcut != nil || shortcuts.fullShortcut != nil) },
+            set: { modeShortcutsExpanded = $0 }
+        )) {
+            shortcutRow(
+                title: "Show Compact",
+                description: "Global · Opens the small panel",
+                icon: Image(systemName: "rectangle.compress.vertical"),
+                shortcut: shortcuts.compactShortcut,
+                action: .showCompact
+            )
+            shortcutRow(
+                title: "Show Full",
+                description: "Global · Opens the \(appearance.fullHistoryView.title) view",
+                icon: Image(systemName: "rectangle.expand.vertical"),
+                shortcut: shortcuts.fullShortcut,
+                action: .showFull
+            )
+        } label: {
+            Text("Mode shortcuts").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+        }
+        .padding(.leading, 12)
+        .padding(.bottom, 12)
+        .accessibilityIdentifier("historyModeShortcuts")
     }
 
     private func shortcutRow(
@@ -552,7 +603,7 @@ struct PasketSetupView: View {
     @State private var guideContentHeight: CGFloat = 460
 
     private var showsShortcutGuide: Bool {
-        !setup.neverAskForShortcut && (shortcuts.shortcut == nil || hasRecordedShortcut)
+        !setup.neverAskForShortcut && (!shortcuts.hasHistoryShortcut || hasRecordedShortcut)
     }
 
     var body: some View {
@@ -803,7 +854,7 @@ struct PasketSetupView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Continue") {
-                    if setup.finishShortcutSetup(hasShortcut: shortcuts.shortcut != nil, neverAskAgain: neverAskAgain) {
+                    if setup.finishShortcutSetup(hasShortcut: shortcuts.hasHistoryShortcut, neverAskAgain: neverAskAgain) {
                         onFinish()
                     }
                 }
@@ -816,7 +867,7 @@ struct PasketSetupView: View {
     }
 
     private func refresh() {
-        setup.refresh(hasShortcut: shortcuts.shortcut != nil)
+        setup.refresh(hasShortcut: shortcuts.hasHistoryShortcut)
     }
 
 }
@@ -831,6 +882,8 @@ struct ShortcutRecordingView: View {
     private var hasSavedShortcut: Bool {
         switch shortcuts.recordingAction {
         case .showHistory: shortcuts.shortcut != nil
+        case .showCompact: shortcuts.compactShortcut != nil
+        case .showFull: shortcuts.fullShortcut != nil
         case .openSettings: shortcuts.settingsShortcut != nil
         case .pin: shortcuts.pinShortcut != nil
         case .deleteSelectedItem: shortcuts.deletionShortcut != nil

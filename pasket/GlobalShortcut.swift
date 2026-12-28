@@ -85,7 +85,7 @@ nonisolated struct GlobalShortcut: Codable, Equatable, Sendable {
 @MainActor @Observable
 final class GlobalShortcutManager {
     enum RecordingAction {
-        case showHistory
+        case showHistory, showCompact, showFull
         case openSettings
         case pin
         case deleteSelectedItem
@@ -94,6 +94,8 @@ final class GlobalShortcutManager {
         var title: String {
             switch self {
             case .showHistory: "Show Clipboard History"
+            case .showCompact: "Show Compact"
+            case .showFull: "Show Full"
             case .openSettings: "Open Settings"
             case .pin: "Pin"
             case .deleteSelectedItem: "Delete Selected Item"
@@ -105,12 +107,34 @@ final class GlobalShortcutManager {
             switch self {
             case .openSettings: .defaultSettings
             case .pin: .defaultPin
-            case .showHistory, .deleteSelectedItem, .pasteNext: nil
+            case .showHistory, .showCompact, .showFull, .deleteSelectedItem, .pasteNext: nil
             }
         }
     }
 
-    private(set) var shortcut: GlobalShortcut?
+    // The first binding follows the preference. Direct bindings never change it.
+    private struct HistoryBinding {
+        let action: RecordingAction
+        let key: String
+        let mode: HistoryPanelMode?
+    }
+
+    private static let historyBindings = [
+        HistoryBinding(action: .showHistory, key: "globalInvocationShortcut", mode: nil),
+        HistoryBinding(action: .showCompact, key: "showCompactShortcut", mode: .compact),
+        HistoryBinding(action: .showFull, key: "showFullShortcut", mode: .full)
+    ]
+
+    private var historyShortcuts: [RecordingAction: GlobalShortcut] = [:]
+    var shortcut: GlobalShortcut? { historyShortcuts[.showHistory] }
+    var compactShortcut: GlobalShortcut? { historyShortcuts[.showCompact] }
+    var fullShortcut: GlobalShortcut? { historyShortcuts[.showFull] }
+    var hasHistoryShortcut: Bool { !historyShortcuts.isEmpty }
+
+    private func historyOwner(of candidate: GlobalShortcut) -> RecordingAction? {
+        historyShortcuts.first { $0.value.hasSameKeys(as: candidate) }?.key
+    }
+
     private(set) var deletionShortcut: GlobalShortcut?
     private(set) var settingsShortcut: GlobalShortcut?
     private(set) var pinShortcut: GlobalShortcut?
@@ -122,10 +146,16 @@ final class GlobalShortcutManager {
     private(set) var isClearingShortcut = false
     private(set) var isConfiguringPasteQueue = false
     var canSaveRecording: Bool { pendingShortcut != nil || isClearingShortcut }
-    var onInvoke: (() -> Void)?
+    var onInvoke: ((HistoryPanelMode?) -> Void)?
     var onPasteNext: (() -> Void)?
 
-    @ObservationIgnored private var hotKey: EventHotKeyRef?
+    private struct HistoryRegistration {
+        let id: UInt32
+        let hotKey: EventHotKeyRef?
+    }
+    @ObservationIgnored private var historyRegistrations: [RecordingAction: HistoryRegistration] = [:]
+    @ObservationIgnored private let historyRegistration: ((GlobalShortcut, UInt32) -> OSStatus)?
+    @ObservationIgnored private let historyUnregistration: ((UInt32) -> Void)?
     @ObservationIgnored private var pasteNextHotKey: EventHotKeyRef?
     @ObservationIgnored private var activePasteNextID: UInt32 = 0
     @ObservationIgnored private var registeredPasteNextShortcut: GlobalShortcut?
@@ -135,10 +165,8 @@ final class GlobalShortcutManager {
     @ObservationIgnored private var pasteQueueIsSuspended = false
     @ObservationIgnored private var pressedIDs: Set<UInt32> = []
     @ObservationIgnored private var handler: EventHandlerRef?
-    @ObservationIgnored private var activeID: UInt32 = 0
     @ObservationIgnored private var nextID: UInt32 = 1
     @ObservationIgnored private let defaults: UserDefaults
-    private static let storageKey = "globalInvocationShortcut"
     private static let deletionStorageKey = "deleteSelectedItemShortcut"
     private static let settingsStorageKey = "openSettingsShortcut"
     private static let pinStorageKey = "pinShortcut"
@@ -147,17 +175,24 @@ final class GlobalShortcutManager {
 
     init(defaults: UserDefaults = .standard,
          queueRegistration: ((GlobalShortcut, UInt32) -> OSStatus)? = nil,
-         queueUnregistration: (() -> Void)? = nil) {
+         queueUnregistration: (() -> Void)? = nil,
+         historyRegistration: ((GlobalShortcut, UInt32) -> OSStatus)? = nil,
+         historyUnregistration: ((UInt32) -> Void)? = nil) {
         self.defaults = defaults
+        self.historyRegistration = historyRegistration
+        self.historyUnregistration = historyUnregistration
         self.queueRegistration = queueRegistration
         self.queueUnregistration = queueUnregistration
-        if let data = defaults.data(forKey: Self.storageKey),
-           let saved = try? JSONDecoder().decode(GlobalShortcut.self, from: data) {
-            shortcut = saved
+        for binding in Self.historyBindings {
+            if let data = defaults.data(forKey: binding.key),
+               let saved = try? JSONDecoder().decode(GlobalShortcut.self, from: data),
+               historyOwner(of: saved) == nil {
+                historyShortcuts[binding.action] = saved
+            }
         }
         if let data = defaults.data(forKey: Self.deletionStorageKey),
            let saved = try? JSONDecoder().decode(GlobalShortcut.self, from: data),
-           shortcut?.hasSameKeys(as: saved) != true {
+           historyOwner(of: saved) == nil {
             deletionShortcut = saved
         }
         func savedShortcut(_ key: String, fallback: GlobalShortcut) -> GlobalShortcut? {
@@ -169,13 +204,13 @@ final class GlobalShortcutManager {
         }
         // Preserve existing history and deletion bindings when introducing the settings shortcut.
         if let candidate = savedShortcut(Self.settingsStorageKey, fallback: .defaultSettings),
-           shortcut?.hasSameKeys(as: candidate) != true,
+           historyOwner(of: candidate) == nil,
            deletionShortcut?.hasSameKeys(as: candidate) != true {
             settingsShortcut = candidate
         }
         if let data = defaults.data(forKey: Self.pasteNextStorageKey),
            let candidate = try? JSONDecoder().decode(GlobalShortcut.self, from: data),
-           shortcut?.hasSameKeys(as: candidate) != true,
+           historyOwner(of: candidate) == nil,
            deletionShortcut?.hasSameKeys(as: candidate) != true,
            settingsShortcut?.hasSameKeys(as: candidate) != true {
             pasteNextShortcut = candidate
@@ -220,7 +255,7 @@ final class GlobalShortcutManager {
     }
 
     func stop() {
-        unregisterHotKey()
+        unregisterHistoryShortcuts()
         unregisterPasteNext()
         if let handler { RemoveEventHandler(handler) }
         handler = nil
@@ -228,15 +263,17 @@ final class GlobalShortcutManager {
 
     @discardableResult
     func handleHotKey(id: UInt32, pressed: Bool) -> Bool {
-        guard !isRecording, id != 0, id == activeID || id == activePasteNextID else { return false }
+        guard !isRecording, id != 0 else { return false }
+        let binding = Self.historyBindings.first { historyRegistrations[$0.action]?.id == id }
+        guard binding != nil || id == activePasteNextID else { return false }
         if !pressed { pressedIDs.remove(id); return true }
         guard pressedIDs.insert(id).inserted else { return true }
-        if id == activeID { onInvoke?() } else { onPasteNext?() }
+        if let binding { onInvoke?(binding.mode) } else { onPasteNext?() }
         return true
     }
 
     func beginRecording(_ action: RecordingAction = .showHistory) {
-        unregisterHotKey()
+        unregisterHistoryShortcuts()
         unregisterPasteNext()
         errorMessage = nil
         pendingShortcut = nil
@@ -292,31 +329,28 @@ final class GlobalShortcutManager {
             guard setDeletionShortcut(pendingShortcut) else { return false }
         case .openSettings:
             guard setSettingsShortcut(pendingShortcut) else { return false }
-        case .showHistory:
-            guard let candidate = pendingShortcut else {
-                unregisterHotKey()
-                shortcut = nil
-                defaults.removeObject(forKey: Self.storageKey)
-                finishRecording()
-                return true
+        case .showHistory, .showCompact, .showFull:
+            guard let binding = Self.historyBindings.first(where: { $0.action == recordingAction }) else { return false }
+            if let candidate = pendingShortcut {
+                if let owner = historyOwner(of: candidate), owner != recordingAction {
+                    errorMessage = "This combination is assigned to \(owner.title). Choose another combination."
+                    return false
+                }
+                let otherActions: [(GlobalShortcut?, RecordingAction)] = [
+                    (settingsShortcut, .openSettings), (deletionShortcut, .deleteSelectedItem),
+                    (pasteNextShortcut, .pasteNext), (pinShortcut, .pin)
+                ]
+                if let owner = otherActions.first(where: { $0.0?.hasSameKeys(as: candidate) == true })?.1 {
+                    errorMessage = "This combination is assigned to \(owner.title). Choose another combination."
+                    return false
+                }
+                guard registerHistoryShortcut(candidate, for: recordingAction) else { return false }
+                historyShortcuts[recordingAction] = candidate
+                defaults.set(try? JSONEncoder().encode(candidate), forKey: binding.key)
+            } else {
+                historyShortcuts[recordingAction] = nil
+                defaults.removeObject(forKey: binding.key)
             }
-            guard settingsShortcut?.hasSameKeys(as: candidate) != true else {
-                errorMessage = "This combination is assigned to Open Settings. Choose another combination."
-                return false
-            }
-            guard deletionShortcut?.hasSameKeys(as: candidate) != true else {
-                errorMessage = "This combination is assigned to Delete Selected Item. Choose another combination."
-                return false
-            }
-            guard pasteNextShortcut?.hasSameKeys(as: candidate) != true else {
-                errorMessage = "This combination is assigned to Paste Next. Choose another combination."
-                return false
-            }
-            guard pinShortcut?.hasSameKeys(as: candidate) != true else {
-                errorMessage = "This combination is assigned to Pin. Choose another combination."
-                return false
-            }
-            guard register(candidate, persist: true) else { return false }
         }
         finishRecording()
         return true
@@ -337,7 +371,14 @@ final class GlobalShortcutManager {
     }
 
     private func restoreRegistration() {
-        if handler != nil, let shortcut { _ = register(shortcut, persist: false) }
+        guard !isRecording else { return }
+        if handler != nil || historyRegistration != nil {
+            for binding in Self.historyBindings {
+                if let shortcut = historyShortcuts[binding.action] {
+                    _ = registerHistoryShortcut(shortcut, for: binding.action)
+                }
+            }
+        }
         if handler != nil || queueRegistration != nil, pasteQueueIsActive, !pasteQueueIsSuspended,
            let pasteNextShortcut {
             _ = registerPasteNext(pasteNextShortcut)
@@ -358,7 +399,7 @@ final class GlobalShortcutManager {
             errorMessage = "This combination is assigned to Open Settings. Choose another combination."
             return false
         }
-        if let candidate, shortcut?.hasSameKeys(as: candidate) == true {
+        if let candidate, historyOwner(of: candidate) != nil {
             errorMessage = "This combination opens clipboard history. Choose another combination."
             return false
         }
@@ -383,7 +424,7 @@ final class GlobalShortcutManager {
             return false
         }
         if let candidate {
-            guard shortcut?.hasSameKeys(as: candidate) != true else {
+            guard historyOwner(of: candidate) == nil else {
                 errorMessage = "This combination opens clipboard history. Choose another combination."
                 return false
             }
@@ -403,7 +444,7 @@ final class GlobalShortcutManager {
     }
 
     private func canAssignPin(_ candidate: GlobalShortcut) -> Bool {
-        ![shortcut, settingsShortcut, deletionShortcut, pasteNextShortcut].contains {
+        historyOwner(of: candidate) == nil && ![settingsShortcut, deletionShortcut, pasteNextShortcut].contains {
             $0?.hasSameKeys(as: candidate) == true
         }
     }
@@ -427,7 +468,7 @@ final class GlobalShortcutManager {
     @discardableResult
     func setPasteNextShortcut(_ candidate: GlobalShortcut?) -> Bool {
         if let candidate {
-            guard shortcut?.hasSameKeys(as: candidate) != true,
+            guard historyOwner(of: candidate) == nil,
                   settingsShortcut?.hasSameKeys(as: candidate) != true,
                   pinShortcut?.hasSameKeys(as: candidate) != true,
                   deletionShortcut?.hasSameKeys(as: candidate) != true else {
@@ -469,7 +510,7 @@ final class GlobalShortcutManager {
     }
 
     private func registerPasteNext(_ candidate: GlobalShortcut) -> Bool {
-        guard shortcut?.hasSameKeys(as: candidate) != true,
+        guard historyOwner(of: candidate) == nil,
               settingsShortcut?.hasSameKeys(as: candidate) != true,
               pinShortcut?.hasSameKeys(as: candidate) != true,
               deletionShortcut?.hasSameKeys(as: candidate) != true else {
@@ -501,43 +542,39 @@ final class GlobalShortcutManager {
         return true
     }
 
-    @discardableResult
-    private func register(_ candidate: GlobalShortcut, persist: Bool) -> Bool {
-        guard handler != nil else {
+    private func registerHistoryShortcut(_ candidate: GlobalShortcut, for action: RecordingAction) -> Bool {
+        guard handler != nil || historyRegistration != nil else {
             errorMessage = "Global shortcuts are unavailable. Relaunch Pasket to try again."
             return false
         }
-        if hotKey != nil, candidate == shortcut {
-            errorMessage = nil
-            return true
-        }
-
-        var replacement: EventHotKeyRef?
+        // Recording unregisters all keys. The confirmed action may already have been
+        // registered successfully when the remaining shortcuts are restored.
+        if historyRegistrations[action] != nil { return true }
         let identifier = EventHotKeyID(signature: Self.signature, id: nextID)
         nextID &+= 1
-        let status = RegisterEventHotKey(candidate.keyCode, candidate.modifiers, identifier, GetApplicationEventTarget(), 0, &replacement)
-        guard status == noErr, let replacement else {
-            errorMessage = "This shortcut could not be registered. It may already be in use (status \(status)). Choose another combination."
+        var hotKey: EventHotKeyRef?
+        let status: OSStatus
+        if let historyRegistration {
+            status = historyRegistration(candidate, identifier.id)
+        } else {
+            status = RegisterEventHotKey(candidate.keyCode, candidate.modifiers, identifier,
+                                         GetApplicationEventTarget(), 0, &hotKey)
+        }
+        guard status == noErr, historyRegistration != nil || hotKey != nil else {
+            errorMessage = "\(action.title) could not be registered. It may already be in use (status \(status)). Choose another combination."
             return false
         }
-
-        // Keep an existing shortcut active until its replacement registers successfully.
-        unregisterHotKey()
-        hotKey = replacement
-        activeID = identifier.id
-        shortcut = candidate
-        errorMessage = nil
-        if persist, let data = try? JSONEncoder().encode(candidate) {
-            defaults.set(data, forKey: Self.storageKey)
-        }
+        historyRegistrations[action] = HistoryRegistration(id: identifier.id, hotKey: hotKey)
         return true
     }
 
-    private func unregisterHotKey() {
-        if let hotKey { UnregisterEventHotKey(hotKey) }
-        hotKey = nil
-        pressedIDs.remove(activeID)
-        activeID = 0
+    private func unregisterHistoryShortcuts() {
+        for registration in historyRegistrations.values {
+            if let hotKey = registration.hotKey { UnregisterEventHotKey(hotKey) }
+            historyUnregistration?(registration.id)
+            pressedIDs.remove(registration.id)
+        }
+        historyRegistrations.removeAll()
     }
 
     private func unregisterPasteNext() {

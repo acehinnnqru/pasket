@@ -96,6 +96,16 @@ Settings switches. It defines:
 - An explanation below the title row, separated by 4 points.
 - A full-width layout; the containing card or row supplies the 12-point inset.
 
+Use separate `PasketPicker` controls for **Default mode** (Full or Compact) and
+**Full view** (Timeline or List). Keep the Full view picker available even when
+Compact is the default, since a shortcut can open Full directly. Show the cursor
+position switch when Compact is the default or has a shortcut.
+
+Keep **Show Clipboard History** visible. Group the optional **Show Compact** and
+**Show Full** rows in a native **Mode shortcuts** disclosure below it. Initially
+collapse empty bindings to keep the common case short. Indent the labels and
+align the recording controls with the other shortcut rows.
+
 Do not mix a standalone labeled switch with a manually aligned switch row for equivalent
 settings. Keep native checkboxes for inline choices such as Unlimited; they serve a
 different layout role and do not need to become switches.
@@ -154,20 +164,39 @@ keycaps and numeric history-limit inputs where stable character widths help scan
 | History row title / metadata | 13 regular / 11 regular, secondary metadata |
 | Shortcut keycap | 12, medium, monospaced |
 
-History uses a reserved document height calculated from the complete matching identity/date
-index for the discovered search levels. A search starts with ordinary matches and expands to
+History reserves document height using the full list of matching
+identities, dates and image-preview flags for the discovered search levels. A search starts with ordinary matches and expands to
 initials and fuzzy results only when requested at the end; an empty level advances automatically.
 A **Find broader matches** footer uses `PasketButtonStyle` and reserves one existing 50-point row
 outside the identity index. It provides a keyboard and accessibility alternative to scrolling past
 the end, shows progress during expansion, and preserves earlier rows and selection when appended.
 The scrollbar grows when a broader level is discovered, while loading summaries within a level
-keeps its range fixed. `ClipboardHistoryLayout` defines 50-point item rows, a 3-point gap, and an 8-point
+keeps its range fixed. In List, `ClipboardHistoryLayout` defines 50-point item rows, a 3-point gap, and an 8-point
 outer inset. Date headers reserve 24 points for the first group and 38 for later groups,
 matching their existing top and bottom padding. These fixed roles let the native scrollbar
 represent all matches before summaries or thumbnails load. Loading and retry placeholders
-occupy the same 50-point row as their eventual content; thumbnail arrival must not resize it.
+occupy the same space as their eventual content. Thumbnail arrival must not resize it.
 Only rows near the viewport are instantiated. Keep the title and metadata on one line each,
 and preserve selection, hover, focus, keyboard navigation, and accessible labels in loaded rows.
+
+History defaults to Full mode with Timeline selected. All layouts share the panel
+surface, search behavior, row feedback and footer actions.
+
+- Full mode's List view pairs a 292-point list with the full preview in an 800-by-520 panel.
+- Compact uses a 440-by-384 panel to leave the editor visible. Six single-line 42-point
+  rows with 26-point icons fit without date headers. Use brief relative times and
+  icon actions in the footer. The multi-item options menu scrolls within 302 points
+  so its controls remain reachable above the footer. Preview opens the List
+  split view and returns to the original panel position when closed.
+- Timeline uses a 920-by-580 panel. A 184-point sidebar keeps type and app filters
+  visible alongside the timeline. Use 28 points for the first day heading and 40
+  for subsequent days, 32 for a time and its group action, and a 32-point leading
+  gutter for the time markers and line. One-line entries use 36 points and a 24-point
+  icon. A 144-point image strip holds up to three aspect-fit thumbnails with captions.
+  Search uses 42-point rows with dates in relevance order. Preview temporarily uses
+  the full panel for the list and details.
+- Compact and Timeline use the shared small button style for marking individual entries
+  and groups. Show paste positions on marked buttons.
 
 Standard buttons use 9-point horizontal and 6-point vertical padding through
 `PasketButtonStyle`. Settings scroll content uses `.controlSize(.small)`: the shared button
@@ -329,7 +358,7 @@ the displayed asterisks for the original. Preserve ordinary text selection elsew
 
 History image previews and loaded thumbnails have no added background fill, so image
 transparency and aspect-fit margins reveal the surrounding panel or row surface.
-Keep the preview's 12-point content inset and the thumbnail's 30-point frame for stable
+Keep the preview's 12-point content inset and the List thumbnail's 30-point frame for stable
 layout. Icon tiles retain their muted control-shaped fill when no thumbnail is available;
 row selection, hover, and focus treatments remain independent of image presentation.
 Animated GIFs play in the selected item's visible preview. Row thumbnails use the first

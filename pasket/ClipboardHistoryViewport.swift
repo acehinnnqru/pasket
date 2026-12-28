@@ -62,11 +62,15 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
             await load((pages.lowerBound * pageSize)..<(pages.upperBound * pageSize))
         }
         .focusable(false)
-        .onChange(of: selectedID) {
-            if let selectedID,
-               let offset = layout.scrollOffset(revealing: selectedID, in: viewport.minY..<viewport.maxY) {
-                position.scrollTo(y: offset)
-            }
+        .onChange(of: selectedID) { revealSelection() }
+        .onChange(of: layout.style) { revealSelection() }
+        .onChange(of: viewport.height) { revealSelection() }
+    }
+
+    private func revealSelection() {
+        if let selectedID,
+           let offset = layout.scrollOffset(revealing: selectedID, in: viewport.minY..<viewport.maxY) {
+            position.scrollTo(y: offset)
         }
     }
 

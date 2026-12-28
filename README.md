@@ -40,6 +40,27 @@ Open Pasket from the menu bar or your own shortcut. Start typing to search, use
 the arrow keys to choose an entry, and press **Return** to paste into the app you
 were using. **Escape** closes history and takes you back to your work.
 
+### Choose how history opens
+
+In **Settings → History panel**, choose a **Default mode** for the menu bar and
+your **Show Clipboard History** shortcut.
+
+- **Full** opens **Timeline** by default. It groups nearby copies by day and time.
+  Filter by app and type, browse image strips, or choose **Select Group** to mark
+  a batch. To keep the list and preview side by side, set **Full view** to **List**.
+- **Compact** shows a short list near the text cursor. It opens in the center when
+  cursor bounds are unavailable or **Show Compact near text cursor** is off.
+
+To open either mode directly, expand **Settings → Keyboard shortcuts → Mode shortcuts**
+and set **Show Compact**, **Show Full**, or both. Use the other mode's shortcut
+to switch while browsing. Press the current mode's shortcut again to close history.
+These shortcuts leave the default mode unchanged.
+
+In Compact and Timeline, use **+** to mark items. The numbers show paste order.
+Open **Preview** with the eye button to see details or review the whole selection.
+**Escape** closes the preview before closing history. Both modes share one history.
+Copying or reusing an item can move it to a newer group in Timeline.
+
 ### Keep a copy in view
 
 Select one or more entries and choose **Options → Pin** or press **Option-P**.

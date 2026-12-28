@@ -61,6 +61,27 @@ Open **Preview** with the eye button to see details or review the whole selectio
 **Escape** closes the preview before closing history. Both modes share one history.
 Copying or reusing an item can move it to a newer group in Timeline.
 
+### Navigate with Vim keys
+
+Turn on **Settings → History panel → Vim mode** to open history in Normal mode.
+It’s off by default. With the default keys, **j** moves down and **k** moves up. **Control-D**
+moves down four entries and **Control-U** moves up four. Press **1–9** to select
+a numbered entry and **Return** to paste.
+
+The list shows up to nine complete rows. Turn the wheel slowly to move one row
+at a time or spin faster to cover more ground. The numbers follow the visible
+entries while the current selection stays put.
+
+Press **i** or click the search field to type. **Escape** keeps your search and
+returns to Normal mode. Press **Escape** again to close history.
+Keycaps show the available actions. Try **f** to filter, **o** for Options,
+or **m** for more actions. Each menu shows its own shortcuts.
+
+To change the bindings, click **Keymaps…** beside the enabled Vim mode switch.
+Click a key and press its replacement. For example, assigning **f** to Search
+swaps it with Filter by type. Choose **1–9** or **Control-1–9** for row selection.
+Click **Save** to apply your changes. Turning Vim mode off keeps your keymap.
+
 ### Keep a copy in view
 
 Select one or more entries and choose **Options → Pin** or press **Option-P**.

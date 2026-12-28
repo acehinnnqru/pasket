@@ -805,7 +805,7 @@ final class ClipboardStore {
         copyError = nil
     }
 
-    private func moveSelection(to id: UUID, extending: Bool) {
+    func moveSelection(to id: UUID, extending: Bool = false) {
         selectsFirstResultOnReload = false
         selection.move(to: id, in: selectionOrder, extending: extending)
         hydrateSelection()

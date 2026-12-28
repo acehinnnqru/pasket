@@ -96,6 +96,10 @@ Settings switches. It defines:
 - An explanation below the title row, separated by 4 points.
 - A full-width layout; the containing card or row supplies the 12-point inset.
 
+An optional accessory belongs immediately before the switch in the title row.
+Use it for a secondary action that depends on the setting, such as **Keymaps…**
+when Vim mode is enabled. Keep the switch aligned with other switches.
+
 Use separate `PasketPicker` controls for **Default mode** (Full or Compact) and
 **Full view** (Timeline or List). Keep the Full view picker available even when
 Compact is the default, since a shortcut can open Full directly. Show the cursor
@@ -105,6 +109,13 @@ Keep **Show Clipboard History** visible. Group the optional **Show Compact** and
 **Show Full** rows in a native **Mode shortcuts** disclosure below it. Initially
 collapse empty bindings to keep the common case short. Indent the labels and
 align the recording controls with the other shortcut rows.
+
+The Keymaps sheet uses the Settings header, content and footer insets and a
+520-by-472 frame to fit the parent Settings window and show all navigation
+bindings together. Keep the action groups in a scroll view and the recording
+status, reset, cancel and save actions in the fixed footer. Use the standard
+small button style and keycaps. Keep per-action reset buttons aligned and
+disable them for unchanged defaults.
 
 Do not mix a standalone labeled switch with a manually aligned switch row for equivalent
 settings. Keep native checkboxes for inline choices such as Unlimited; they serve a
@@ -164,7 +175,7 @@ keycaps and numeric history-limit inputs where stable character widths help scan
 | History row title / metadata | 13 regular / 11 regular, secondary metadata |
 | Shortcut keycap | 12, medium, monospaced |
 
-History reserves document height using the full list of matching
+With Vim mode off, history reserves document height using the full list of matching
 identities, dates and image-preview flags for the discovered search levels. A search starts with ordinary matches and expands to
 initials and fuzzy results only when requested at the end; an empty level advances automatically.
 A **Find broader matches** footer uses `PasketButtonStyle` and reserves one existing 50-point row
@@ -196,7 +207,8 @@ surface, search behavior, row feedback and footer actions.
   Search uses 42-point rows with dates in relevance order. Preview temporarily uses
   the full panel for the list and details.
 - Compact and Timeline use the shared small button style for marking individual entries
-  and groups. Show paste positions on marked buttons.
+  and groups. Show paste positions on marked buttons. Keep Vim keycaps in the row
+  itself and show group controls inline with the timestamp in numbered Timeline rows.
 
 Standard buttons use 9-point horizontal and 6-point vertical padding through
 `PasketButtonStyle`. Settings scroll content uses `.controlSize(.small)`: the shared button
@@ -234,8 +246,10 @@ opening the menu applies the accent fill and outline and turns the chevron upwar
 The shared label uses 13-point medium text, an 8-point gap, a 10-point semibold chevron,
 5-point horizontal inset inside standard button padding, and an 18-point minimum label
 height. Optional content-type icons occupy 16 points. Reserve the longest option's width
-to prevent layout shifts. The history trigger retains its 130-point label width for the
-search bar layout; other selectors size to their option text.
+to prevent layout shifts. The history trigger uses a 130-point label width.
+With Vim mode enabled it reserves another 30 points for a single keycap and
+an 8-point gap, including while typing, to keep the trigger in place.
+Other selectors size to their option text.
 Use tabular digits in selector labels. The statistics date-range selector aligns values
 to the trailing edge of the text column in both the trigger and menu. Its shared `days`
 suffix stays in one position, with 7, 30, and 90 aligned by their units digit. Other
@@ -306,6 +320,31 @@ Use `ShortcutKeycap` for both shortcut groups and inline navigation hints. Each 
 height 22, the compact shape, a primary fill at 0.045 opacity, and a primary border at 0.08.
 `ShortcutKeycaps` groups these with a 4-point gap and a combined accessible shortcut name.
 
+In history, Vim mode uses the shared keycaps beside controls and at the trailing edge
+of numbered rows. Show the mode name in the footer so the distinction is readable
+without color. In Normal mode the search area shows the query as a plain, clickable
+label with the current Search binding (**i** by default). It keeps the search field's alignment without inviting text
+entry until activated. Insert mode restores the editable field and an **esc** hint.
+Group the four-row shortcuts with the single-row navigation hints. Hide shortcuts
+claimed by another action and hide the paging hints while a menu owns navigation.
+Reserve the number column while a menu is open to keep titles stable.
+
+Vim mode uses up to nine fixed positions for the nine digit keys. The list keeps
+the existing 8-point inset and 3-point gaps. Divide the available height evenly,
+allowing at least 30 points per row for the thumbnail, or 26 in Compact for its
+smaller icon and single line. Reduce the number of positions if space is tight.
+Show dates in the rows so date headers never displace numbered entries. Reserve
+the search expansion control below the list while broader matches are available.
+Where the footer shows an item count, display the visible range and matching total
+to indicate position without a scrollbar. On narrow footers, show the range alone
+and keep the total in the accessibility label. Keep preview scrolling independent.
+
+Use the existing 22-point keycap with regular button padding, giving these controls
+a 34-point height. The Options menu gains the same 30 points of width as the filter
+to keep labels and keycaps together. In Vim mode, center notifications over the
+preview column when available. Otherwise reserve their height above the footer to
+keep the numbered rows visible.
+
 Keep specialized emphasis intentional. A primary action may differ in fill or weight,
 but equivalent controls should not acquire unrelated sizing or alignment per screen.
 
@@ -368,8 +407,8 @@ the preview is removed or its window is hidden or fully covered.
 Supported static previews use system Live Text to select recognized text directly on the
 bitmap. The selection uses the same aspect-fit rectangle as the bitmap. Hovering over
 selectable text shows the system I-beam cursor. Command-C copies the selected text.
-Escape clears the selection and returns focus to search, and Return
-pastes the selected history item. Keep the selection scoped to the current preview.
+Escape clears the selection and restores the prior keyboard mode. Return pastes
+the selected history item. Keep the selection scoped to the current preview.
 
 Custom picker, paste, and more-action menus share `PasketMenuItemStyle`. Grouped menus
 use a primary hover fill at 0.04 opacity and a pressed fill at 0.08; picker

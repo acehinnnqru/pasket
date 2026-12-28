@@ -11,6 +11,7 @@ struct ShortcutSettingsView: View {
     @Bindable var loginItem: LoginItemPreferences
     @Bindable var imageSavePreferences: ClipboardImageSavePreferences
     var onChooseImageSaveFolder: () -> Void = {}
+    var onChooseExcludedApps: () -> Void = {}
     var onClose: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var focusedHistoryField: HistoryLimitField?
@@ -27,6 +28,7 @@ struct ShortcutSettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     generalSection
+                    filterSettingsSection
                     keyboardShortcutsSection
                     historyPanelSection
                     ImageTextSearchSettingsView(store: store)
@@ -148,6 +150,53 @@ struct ShortcutSettingsView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .modifier(SettingsCard())
+        }
+    }
+
+    private var filterSettingsSection: some View {
+        @Bindable var filters = store.captureFilters
+        return VStack(alignment: .leading, spacing: 10) {
+            SettingsSectionHeader(title: "Filter Settings")
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsToggleRow(
+                    title: "Mask Passwords",
+                    detail: "Show passwords as abc***xyz in history, pins, and the paste queue. Pasket stores the full text on this Mac and pastes it unchanged.",
+                    isOn: $filters.maskPasswords,
+                    accessibilityIdentifier: "maskPasswords"
+                )
+                Divider().opacity(0.35)
+                SettingsToggleRow(
+                    title: "Skip Passwords",
+                    detail: "Skip new text marked as confidential or detected as a possible password. Existing entries stay in history.",
+                    isOn: $filters.skipPasswords,
+                    accessibilityIdentifier: "skipLikelyPasswords"
+                )
+                Text("Pasket looks for 8–128 characters with no spaces, mixed case, a number, and a symbol. It can miss passwords or flag other text.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Divider().opacity(0.35)
+                SettingsControlRow(
+                    title: "Excluded Apps",
+                    warning: "Pasket may still save items copied by excluded apps in the background. If you switch apps quickly, it may skip items from other apps. Choose Pause Collection before copying sensitive content."
+                ) {
+                    Button("Add Apps…", action: onChooseExcludedApps)
+                        .buttonStyle(PasketButtonStyle())
+                        .accessibilityIdentifier("addExcludedApps")
+                }
+                ForEach(filters.excludedApps) { app in
+                    HStack(spacing: 12) {
+                        SettingsLabel(title: app.name, detail: app.bundleIdentifier)
+                        Spacer(minLength: 12)
+                        Button("Remove") { filters.remove(app) }
+                            .buttonStyle(PasketButtonStyle())
+                            .accessibilityLabel("Remove \(app.name) from excluded apps")
+                            .accessibilityIdentifier("removeExcludedApp.\(app.id)")
+                    }
+                }
+            }
             .padding(12)
             .modifier(SettingsCard())
         }
@@ -1362,6 +1411,7 @@ private struct SettingsToggleRow: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .fixedSize()
+                .accessibilityLabel(title)
                 .accessibilityIdentifier(accessibilityIdentifier)
                 .accessibilityHint(detail)
         }
@@ -1370,22 +1420,35 @@ private struct SettingsToggleRow: View {
 
 private struct SettingsControlRow<Control: View>: View {
     let title: String
-    let detail: String
+    var detail: String? = nil
+    var warning: String? = nil
     @ViewBuilder var control: () -> Control
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 12) {
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
+                HStack(spacing: 0) {
+                    Text(title)
+                    if let warning {
+                        Image(systemName: "exclamationmark.circle")
+                            .foregroundStyle(.secondary)
+                            .padding(4)
+                            .contentShape(Rectangle())
+                            .accessibilityLabel("\(title) limitations")
+                            .help(warning)
+                    }
+                }
+                .font(.system(size: 13, weight: .medium))
                 Spacer(minLength: 12)
                 control()
             }
             .frame(minHeight: 24)
-            Text(detail)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

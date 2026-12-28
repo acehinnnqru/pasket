@@ -4,6 +4,7 @@ import OSLog
 
 enum ClipboardPin {
     case text(String)
+    case password(String)
     case image(NSImage, animated: NSImage?)
     case files([ClipboardFile])
 }
@@ -11,10 +12,15 @@ enum ClipboardPin {
 @MainActor @Observable
 final class ClipboardStore {
     let filterPreferences: ClipboardFilterPreferences
+    let captureFilters: ClipboardCaptureFilters
     let copyStatistics: HistoryStatistics
     let toasts = PasketToastCenter()
     let systemAccess = SystemAccessController()
     let pasteQueue: ClipboardPasteQueue
+    var nextPasteTitle: String {
+        guard let next = pasteQueue.next else { return "" }
+        return captureFilters.maskPasswords ? next.passwordMask ?? next.title : next.title
+    }
     var query = "" { didSet { if query != oldValue { scheduleReload() } } }
     var filter: ClipboardFilter = .all { didSet { if filter != oldValue { scheduleReload() } } }
     private(set) var selection = ClipboardSelection() {
@@ -150,13 +156,20 @@ final class ClipboardStore {
     private let pageSize = ClipboardHistoryLayout.pageSize
 
     init(directory: URL = ClipboardPersistence.applicationDirectory(), pasteboard: NSPasteboard = .general,
-         filterPreferences: ClipboardFilterPreferences? = nil, statisticsDefaults: UserDefaults = .standard) {
+         filterPreferences: ClipboardFilterPreferences? = nil, statisticsDefaults: UserDefaults = .standard,
+         captureFilters: ClipboardCaptureFilters? = nil) {
         self.filterPreferences = filterPreferences ?? ClipboardFilterPreferences()
+        self.captureFilters = captureFilters ?? ClipboardCaptureFilters()
         copyStatistics = HistoryStatistics(defaults: statisticsDefaults, storageKey: "clipboardDailyCopyCounts")
         persistence = ClipboardPersistence(directory: directory)
         self.pasteboard = pasteboard
         pasteQueue = ClipboardPasteQueue(clipboardChangeCount: { pasteboard.changeCount })
-        monitor = ClipboardMonitor(pasteboard: pasteboard)
+        monitor = ClipboardMonitor(pasteboard: pasteboard, filters: self.captureFilters)
+        self.captureFilters.onChange = { [weak self] in
+            // Never replay a pending copy when a restriction is removed.
+            self?.captureGeneration += 1
+            self?.monitor.checkpoint()
+        }
         monitor.onCapture = { [weak self] capture in self?.enqueue(capture) }
         monitor.onNotice = { [weak self] message in self?.setNotice(message) }
         monitor.onAccessChange = { [weak self] denied in self?.clipboardAccessDenied = denied }
@@ -195,9 +208,11 @@ final class ClipboardStore {
 
     var selectedItem: ClipboardItem? {
         guard let item = filteredItems.first(where: { $0.id == selectedID }) else { return nil }
-        return !isDebugMode && selectedDetail?.id == item.id ? selectedDetail : item
+        return !isDebugMode && selectedDetail?.id == item.id && selectedDetail?.copiedAt == item.copiedAt
+            ? selectedDetail : item
     }
     var isStorageBlocked: Bool { storageBlocked }
+    var canToggleCollection: Bool { !isDebugMode && !isLoading && !isStorageBlocked }
     var canCopySelection: Bool {
         !isDebugMode && !selectedIDs.isEmpty && selectedItems.count == selectedIDs.count
             && selectedIDs.isDisjoint(with: unavailableItems) && !isLoading && !isCopying
@@ -261,11 +276,14 @@ final class ClipboardStore {
             return .files(item.files)
         }
         // History summaries only carry the first 500 characters.
+        let detail: ClipboardItem
         if let selectedDetail, selectedDetail.id == item.id, selectedDetail.copiedAt == item.copiedAt {
-            return .text(selectedDetail.content)
+            detail = selectedDetail
+        } else {
+            guard let loaded = try? await loadFullItem(item.id) else { return nil }
+            detail = loaded
         }
-        guard let detail = try? await loadFullItem(item.id) else { return nil }
-        return .text(detail.content)
+        return detail.passwordMask == nil ? .text(detail.content) : .password(detail.content)
     }
 
     func start() async {
@@ -538,7 +556,7 @@ final class ClipboardStore {
     }
 
     func setPaused(_ paused: Bool) {
-        guard !isDebugMode, !isLoading, !storageBlocked else { return }
+        guard canToggleCollection else { return }
         captureGeneration += 1
         isPaused = paused
         monitor.setPaused(shouldPauseMonitoring)
@@ -613,6 +631,7 @@ final class ClipboardStore {
         if !isDebugMode {
             updateRetentionToast()
             updateStorageToast()
+            presentPasswordHintIfNeeded()
         }
         presentationID = UUID()
         let status: String
@@ -654,6 +673,7 @@ final class ClipboardStore {
         }
         presentationID = UUID()
         toasts.dismissTransient()
+        toasts.dismiss(source: .password)
         systemAccess.dismiss()
     }
 
@@ -1010,9 +1030,14 @@ final class ClipboardStore {
                     }
                 }
             default:
-                pasteboard.clearContents()
                 let text = fullItems.map(\.content).joined(separator: separator.value)
-                guard pasteboard.setString(text, forType: .string) else { throw CocoaError(.fileWriteUnknown) }
+                let representation = NSPasteboardItem()
+                guard representation.setString(text, forType: .string) else { throw CocoaError(.fileWriteUnknown) }
+                if fullItems.contains(where: { $0.isConcealed == true }) {
+                    guard representation.setData(Data(), forType: .concealed) else { throw CocoaError(.fileWriteUnknown) }
+                }
+                pasteboard.clearContents()
+                guard pasteboard.writeObjects([representation]) else { throw CocoaError(.fileWriteUnknown) }
                 copiedChangeCount = pasteboard.changeCount
             }
             monitor.checkpoint()
@@ -1253,8 +1278,10 @@ final class ClipboardStore {
             do {
                 let item: ClipboardItem
                 switch capture {
-                case let .text(text, source, date):
-                    item = ClipboardItem.text(text, source: source, at: date)
+                case let .text(text, source, date, isConcealed):
+                    var entry = ClipboardItem.text(text, source: source, at: date)
+                    if isConcealed { entry.isConcealed = true }
+                    item = entry
                 case let .image(data, source, date):
                     item = try await persistence.importImage(data, source: source, at: date)
                 case let .files(files, source, date):
@@ -1283,7 +1310,9 @@ final class ClipboardStore {
         copyStatistics.recordEvent(at: item.copiedAt)
         var recent = item
         if let existing = items.firstIndex(where: { $0.fingerprint == item.fingerprint }) {
-            recent.id = items.remove(at: existing).id
+            let previous = items.remove(at: existing)
+            recent.id = previous.id
+            if previous.isConcealed == true { recent.isConcealed = true }
         }
         // Only external captures enter a batch; pasting old history also updates copiedAt.
         if isExternalCopy { recentCopies.record(recent.id, at: recent.copiedAt) }
@@ -1299,6 +1328,10 @@ final class ClipboardStore {
         }
         items.insert(recent, at: 0)
         setNotice(nil)
+        if isExternalCopy, recent.passwordMask != nil {
+            captureFilters.recordPasswordDetection()
+            presentPasswordHintIfNeeded()
+        }
         reconcileSelection()
         persist([.upsert(recent)] + (item.image == nil ? [] : [.completeImageImport(item.id)]))
     }
@@ -1310,6 +1343,12 @@ final class ClipboardStore {
         thumbnailOrder.removeAll { !ids.contains($0) }
         missingPreviews.formIntersection(ids)
         unavailableItems.formIntersection(ids)
+    }
+
+    private func presentPasswordHintIfNeeded() {
+        guard isPresented, !isDebugMode, captureFilters.takePasswordHint() else { return }
+        toasts.show("History stores the full text on this Mac. Masking only changes what you see. You can skip future passwords in Filter Settings.",
+                    source: .password, title: "Possible Password Detected", style: .warning, action: .reviewHistory)
     }
 
     private func setNotice(_ message: String?, style: PasketToast.Style = .warning) {

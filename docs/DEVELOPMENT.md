@@ -268,11 +268,35 @@ Pasket never changes your system privacy settings.
 - Clipboard changes are checked every 350 ms while Pasket is running. Copies made and replaced
   between checks can be missed. Starting or resuming collection does not import the existing
   clipboard or replay copies made while paused. The pause state survives relaunch.
+  Filtering individual copies leaves collection running.
+- **Settings → Filter Settings → Mask Passwords** is on by default. Pasket saves text with
+  the `org.nspasteboard.ConcealedType` or legacy `com.agilebits.onepassword` marker and
+  text that resembles a password. History shows a one-time notice on the first match,
+  deferred until the next presentation if the panel is hidden. Masking changes only the
+  displayed text. SQLite stores the searchable original in plain text. Pasting preserves
+  the original text and applies the standard concealed marker if any source was marked.
+  A duplicate keeps its confidential marker even if the next copy lacks one.
+- **Skip Passwords** is off by default. Enabling it skips future matches of both kinds.
+  For unmarked text, Pasket checks locally after trimming outer whitespace. A match requires 8–128
+  characters without whitespace, uppercase and lowercase letters, a number, and punctuation
+  or a symbol. HTTP(S) links and email addresses recognized by the history classifier
+  are exempt. Short codes and passphrases can be missed. Other strings may match.
+  The filter runs before enqueueing and does not change saved content or inspect images.
+- **Settings → Filter Settings → Excluded Apps** accepts one or more application bundles. The list
+  starts empty. UserDefaults stores app names and bundle IDs.
+  Matching uses the complete bundle ID, ignoring case. Exclusions apply to new copies only.
+  Leaving an excluded app or editing the list skips any unpolled change, so a quick app
+  switch or removal cannot replay that copy. A copy near a switch may also be skipped.
+- Before reading text, images, or files, the monitor checks the estimated foreground app,
+  [pasteboard markers](https://nspasteboard.org/), and any declared `org.nspasteboard.source`
+  identifiers. An excluded source on any item skips the whole copy. A declaration cannot
+  override a foreground exclusion. Skipped copies do not enter history, recent batches,
+  image recognition, or copy counts.
 - Text is saved verbatim, including whitespace and line breaks, up to **2,000 Unicode characters**
   (extended grapheme clusters) by default. Change **Maximum text length** in Settings → History
   and click **Apply**. The limit applies to new clipboard captures, including text, links, and email.
   Longer copies are skipped with a visible message. Existing entries keep their full contents.
-  List summaries show up to 120 characters. The detail view displays the complete saved text,
+  Unmasked list summaries show up to 120 characters. The unmasked detail view displays the complete saved text,
   with scrolling for longer entries. Search and copying also use the complete saved text.
 - An entire HTTP/HTTPS URL is classified as a link; an entire email address as an email.
   Surrounding whitespace is ignored only for classification. Mixed prose remains text.
@@ -281,8 +305,11 @@ Pasket never changes your system privacy settings.
   provide a reliable source identity. Identical text, normalized image data, or the same ordered
   group of file paths updates one record and moves it to the top. Copying from Pasket also moves
   the entry to the top while retaining its original source metadata.
-- Entries marked concealed, transient, or automatically generated are skipped. Other unmarked
-  clipboard text is collected normally.
+- Transient and automatically generated copies are always skipped, as are confidential
+  images and files. A browser's private window shares the app's
+  bundle ID. Chromium [handles off-the-record and confidential writes separately](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/ui/base/clipboard/scoped_clipboard_writer.cc#216).
+  Pasket does not inspect browser windows. Exclude the entire browser or pause collection
+  before copying sensitive material.
 - Images are saved as PNG with a thumbnail, with a **20 MiB** per-image limit (including the incoming
   representation) and a 40-million-pixel decode limit. Image processing happens outside the main
   actor; in-memory thumbnails are bounded to 32. History rows fall back to the default image icon
@@ -666,7 +693,16 @@ For the desktop smoke test:
    With multiple displays, open history on each display and invoke Settings with both its shortcut
    and the **…** menu. Settings must follow history even if it was previously opened on another
    display. With history hidden, open Settings from the menu bar and check the pointer's display.
-8. Quit and relaunch to verify history persistence; test pause/resume separately.
+8. Copy fictional mixed-case samples with numbers and symbols and a short confidential
+   sample. Check the one-time notice, masked rows, preview, pins, and queue, then paste
+   the originals. Toggle **Mask Passwords** and check that existing items update.
+   Enable **Skip Passwords** and confirm both kinds of new copies are skipped while an
+   ordinary sentence and a link still appear. Pause collection, copy sample text,
+   quit, and relaunch. Verify collection remains
+   paused and saved history is usable. Resume collection and confirm only the next copy
+   appears. Exclude a text editor, copy sample text, and switch apps immediately. Check
+   that the copy is absent from history and copy counts. Remove the editor and verify a
+   fresh copy is collected. Use fictional data for all privacy checks.
 9. Using a trackpad, click and slightly drag both selected and unselected rows, select preview text,
    and interact with search, filters, and footer controls; the window should stay in place.
    In Settings, drag the header title and empty header space less than 8 points and release;
@@ -723,6 +759,7 @@ the updated desktop checks above have not yet been reported.
 - `SystemAccessController.swift`: permission dialogs requested by blocked user operations.
 - `ClipboardModels.swift`: versioned records, classification, fingerprints, and limits.
 - `ClipboardMonitor.swift`: polling, sensitive-type exclusions, and source estimation.
+- `ClipboardCaptureFilters.swift` manages app exclusions, password matching, masking, and the first-match notice.
 - `ClipboardFileAccess.swift`: file bookmarks, availability checks, and scoped access lifecycle.
 - `ClipboardPersistence.swift`: SQLite history, migration, paged queries, image normalization, thumbnails, and cleanup.
 - `ClipboardDatabase.swift`: system SQLite connection, bound statements, transactions, and Unicode search.

@@ -122,10 +122,26 @@ history count each time, including repeats.
 
 ### Keep control of your history
 
-History is stored locally, with no account or cloud service required. Pause and
-resume collection whenever you need to. Pasket skips clipboard entries marked
-as concealed, transient, or automatically generated; unmarked content is
-collected normally.
+By default, Pasket saves both text marked as confidential and text that looks
+like a password. The first match triggers a one-time notice in history.
+**The full text stays searchable in the local SQLite database.** Pasket skips
+transient and automatically generated copies.
+
+In **Settings → Filter Settings**, you can change these options independently.
+
+- **Mask Passwords** is on by default. History, pins, and the paste queue show
+  a mask like `abc***xyz`. Pasting always uses the original text.
+- **Skip Passwords** is off by default. Turn it on to skip future matches of
+  both kinds. Detection can miss passwords or flag other text.
+- **Excluded Apps** starts empty. Pasket skips new copies when a listed app is
+  in front or identifies itself as the source. It may still save items copied
+  in the background by an excluded app that doesn’t identify itself. Switching
+  apps quickly can also cause Pasket to skip items from other apps.
+
+Pasket can’t reliably tell a private browser window from a regular one.
+For sensitive copies, choose **Pause Collection** in the menu bar or click the
+collection light in history. You can still paste from saved history. Resuming
+collection skips anything copied during the pause.
 
 Choose your own retention limits for entry count, age, and text or image storage.
 The defaults keep up to **2,026 entries** for **60 days**, within **50 MiB of text**

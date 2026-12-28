@@ -504,9 +504,14 @@ actor ClipboardPersistence {
 
     private func upsert(_ incoming: ClipboardItem, in database: ClipboardDatabase, isCapture: Bool = false) throws {
         var item = incoming
-        try database.query("SELECT id FROM items WHERE fingerprint = ?", [.text(item.fingerprint)]) {
+        try database.query("SELECT id, summary FROM items WHERE fingerprint = ?", [.text(item.fingerprint)]) {
             guard let id = UUID(uuidString: ClipboardDatabase.text($0, 0)) else { throw ClipboardStorageError.invalidHistory }
             item.id = id
+            // A duplicate outside the loaded history page must retain its confidential marker.
+            if isCapture, item.isConcealed != true, item.kind != .file, item.kind != .image,
+               try JSONDecoder().decode(ClipboardItem.self, from: ClipboardDatabase.data($0, 1)).isConcealed == true {
+                item.isConcealed = true
+            }
         }
         try validate(ClipboardHistory(items: [item]))
         if item.id != incoming.id {
@@ -516,6 +521,9 @@ actor ClipboardPersistence {
         let position = try database.integer("SELECT COALESCE(MAX(position), 0) + 1 FROM items")
         var summary = item
         summary.content = String(item.content.prefix(500))
+        if summary.content.utf8.count < item.content.utf8.count {
+            summary.summaryPasswordMask = item.passwordMask
+        }
         let encoder = JSONEncoder()
         let queuesOCR = isCapture && item.image?.isGIF == false
             ? try database.integer("SELECT is_enabled FROM image_ocr_settings WHERE id = 1") == 1

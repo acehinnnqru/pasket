@@ -41,6 +41,7 @@ struct ContentView: View {
     @State private var isConfirmingDeletion = false
     @State private var isInspectingSelection = false
     @State private var isPasteMenuPresented = false
+    @State private var pasteFeedback = 0
     @State private var isOptionHeld = false
     @State private var pasteControlFrame: CGRect = .zero
     @State private var textSeparator: ClipboardTextSeparator = .newline
@@ -570,7 +571,8 @@ struct ContentView: View {
                        isMarked: store.markedIDs.contains(item.id)
                            || (store.markedIDs.isEmpty && store.selectedIDs.count > 1
                                && store.selectedIDs.contains(item.id)),
-                       thumbnail: store.thumbnails[item.id], isUnavailable: store.unavailableItems.contains(item.id))
+                       pasteFeedback: pasteFeedback, thumbnail: store.thumbnails[item.id],
+                       isUnavailable: store.unavailableItems.contains(item.id))
         }
         .buttonStyle(HistoryRowButtonStyle())
         .focusable(false)
@@ -986,6 +988,8 @@ struct ContentView: View {
         let reversed = reversePasteOrder
         Task {
             if await store.copySelection(separator: separator, reversed: reversed), store.presentationID == presentation {
+                // Give the copied rows feedback during the existing key-release wait.
+                pasteFeedback += 1
                 onPasteCopiedItem()
             }
         }
@@ -1119,9 +1123,7 @@ private struct PasketPickerMenu<Selection: Hashable>: View {
     var onDismiss: () -> Void
 
     @State private var highlightedOption: Selection?
-    @State private var isExpanded = false
     @FocusState private var isFocused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: PasketPickerLayout.optionGap) {
@@ -1164,21 +1166,13 @@ private struct PasketPickerMenu<Selection: Hashable>: View {
         }
         .frame(width: width)
         .padding(PasketShape.menuInset)
-        .modifier(ClipboardMenuSurface())
-        .scaleEffect(x: 1, y: isExpanded || reduceMotion ? 1 : 0.94,
-                     anchor: opensUpward ? .bottom : .top)
-        .offset(y: isExpanded || reduceMotion ? 0 : opensUpward ? 6 : -6)
-        .opacity(isExpanded ? 1 : 0)
-        .allowsHitTesting(isExpanded)
+        .modifier(ClipboardMenuSurface(opensUpward: opensUpward))
         .focusable()
         .focusEffectDisabled()
         .focused($isFocused)
         .onAppear {
             highlightedOption = selection
             isFocused = true
-            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.88)) {
-                isExpanded = true
-            }
         }
         .onKeyPress(.downArrow) {
             moveHighlight(by: 1)
@@ -1236,8 +1230,11 @@ private struct PasketMenuItemStyle: ButtonStyle {
 }
 
 private struct ClipboardMenuSurface: ViewModifier {
+    let opensUpward: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.pasketAppearance) private var appearance
+    @Environment(\.pasketReduceMotion) private var reduceMotion
+    @State private var isExpanded = false
 
     func body(content: Content) -> some View {
         content
@@ -1256,6 +1253,16 @@ private struct ClipboardMenuSurface: ViewModifier {
             }
             .shadow(color: .black.opacity(appearance == .classic ? (colorScheme == .dark ? 0.2 : 0.12) : 0),
                     radius: 12, x: 0, y: 5)
+            .scaleEffect(x: 1, y: isExpanded || reduceMotion ? 1 : 0.94,
+                         anchor: opensUpward ? .bottom : .top)
+            .offset(y: isExpanded || reduceMotion ? 0 : opensUpward ? 6 : -6)
+            .opacity(isExpanded || reduceMotion ? 1 : 0)
+            .allowsHitTesting(isExpanded || reduceMotion)
+            .onAppear {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.88)) {
+                    isExpanded = true
+                }
+            }
     }
 }
 
@@ -1433,7 +1440,7 @@ private struct ClipboardPasteActionsMenu: View {
             }
         }
         .padding(PasketShape.menuInset).frame(width: 272)
-        .modifier(ClipboardMenuSurface())
+        .modifier(ClipboardMenuSurface(opensUpward: true))
         .focusable().focusEffectDisabled().focused($isFocused)
         .onAppear {
             lastHighlighted = enabledRows.first ?? .reverse
@@ -1617,7 +1624,7 @@ private struct ClipboardMoreActionsMenu: View {
         .padding(PasketShape.menuInset)
         .frame(minWidth: 208)
         .fixedSize(horizontal: true, vertical: false)
-        .modifier(ClipboardMenuSurface())
+        .modifier(ClipboardMenuSurface(opensUpward: true))
         .focusable()
         .focusEffectDisabled()
         .focused($isFocused)
@@ -1669,10 +1676,11 @@ private struct HistoryRow: View {
     let isSelected: Bool
     let isFocused: Bool
     let isMarked: Bool
+    let pasteFeedback: Int
     var thumbnail: NSImage?
     var isUnavailable = false
     @State private var isHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pasketReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 9) {
@@ -1714,8 +1722,18 @@ private struct HistoryRow: View {
                 .animation(nil, value: isSelected)
             PasketShape.control
                 .fill(Color.accentColor.opacity(isSelected ? 0.12 : 0))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: isSelected)
             PasketShape.control
                 .fill(Color.accentColor.opacity(isFocused && isMarked ? 0.12 : 0))
+            if isSelected && !reduceMotion {
+                PasketShape.control.fill(Color.accentColor)
+                    .keyframeAnimator(initialValue: 0.0, trigger: pasteFeedback) { fill, opacity in
+                        fill.opacity(opacity)
+                    } keyframes: { _ in
+                        MoveKeyframe(0.12)
+                        LinearKeyframe(0, duration: 0.12, timingCurve: .easeOut)
+                    }
+            }
         }
         .overlay {
             PasketShape.control
@@ -1746,7 +1764,7 @@ struct ClipboardImagePreview: View {
     var allowsTextSelection: Bool
     var resetsTextSelection: Bool
     var onSelectionChange: (String) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pasketReduceMotion) private var reduceMotion
     @State private var showsProgress = false
 
     private var isLoading: Bool { image == nil && unavailableMessage == nil }
@@ -1819,7 +1837,7 @@ struct PasketButtonStyle: ButtonStyle {
     var hasBackground = false
     @Environment(\.controlSize) private var controlSize
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pasketReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -1864,7 +1882,7 @@ private struct PasketPickerLabel: View {
     let isExpanded: Bool
     var width: CGFloat? = nil
     var valueAlignment: Alignment = .leading
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pasketReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {

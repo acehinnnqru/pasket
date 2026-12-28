@@ -99,6 +99,10 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private var imageSavePanel: NSSavePanel?
     private var queueShortcutObserver: NSObjectProtocol?
 
+    private var reduceMotion: Bool {
+        appearance.motion.reducesMotion(system: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
     override init() {
         let store = ClipboardStore()
         self.store = store
@@ -231,7 +235,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 panel.setFrameOrigin(NSPoint(x: visibleFrame.midX - panel.frame.width / 2, y: visibleFrame.midY - panel.frame.height / 2))
             }
             // Let the nonactivating panel borrow keyboard focus without deactivating the editor.
-            panel.makeKeyAndOrderFront(nil)
+            panel.present(takingFocus: true, reduceMotion: reduceMotion)
         }
         signposter.endInterval("History Panel Show", interval)
         if panel?.isVisible == true { historyStatistics.recordEvent() }
@@ -246,6 +250,9 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         let applicationToRestore = previousApplication
         previousApplication = nil
         store.invalidatePresentation()
+        // AppKit can animate ordering out without holding on to the editor's key focus.
+        // A lost focus or Space change must take the panel offscreen immediately.
+        panel?.animationBehavior = restorePreviousApplication && !reduceMotion ? .utilityWindow : .none
         panel?.orderOut(nil)
         if restorePreviousApplication, let applicationToRestore,
            !applicationToRestore.isTerminated, !applicationToRestore.isActive {
@@ -259,7 +266,8 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         hidePanel()
         let windows = selection.map { preparePin($0.content, id: $0.id) }
         positionNewPins(windows.filter { !$0.isVisible }, on: screen)
-        for window in windows { window.orderFrontRegardless() }
+        let reduceMotion = self.reduceMotion
+        for window in windows { window.present(takingFocus: false, reduceMotion: reduceMotion) }
     }
 
     private func preparePin(_ content: ClipboardPin, id: UUID) -> ClipboardPinPanel {
@@ -692,6 +700,26 @@ final class ApplicationController: NSObject, NSWindowDelegate {
 private class ClipboardPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    func present(takingFocus: Bool, reduceMotion: Bool) {
+        let wasVisible = isVisible
+        animationBehavior = .none
+        if takingFocus { makeKeyAndOrderFront(nil) }
+        else { orderFrontRegardless() }
+
+        // Animate only the rendering. The window stays interactive at its final size
+        // and a pin's user-controlled alpha never becomes part of the transition.
+        guard let layer = contentView?.layer else { return }
+        let key = "clipboardEntrance"
+        layer.removeAnimation(forKey: key)
+        guard !wasVisible, !reduceMotion else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = 0.12
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(fade, forKey: key)
+    }
 }
 
 private final class ClipboardPinPanel: ClipboardPanel {

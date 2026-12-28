@@ -3,7 +3,7 @@ import SwiftUI
 struct PasketToastOverlay: View {
     @Bindable var center: PasketToastCenter
     var onAction: (PasketToast.Action) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pasketReduceMotion) private var reduceMotion
     @State private var isHovered = false
     @AccessibilityFocusState private var isAccessibilityFocused: Bool
 

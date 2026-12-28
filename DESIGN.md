@@ -25,9 +25,9 @@ when the change belongs to every instance; avoid copying its implementation into
 | `PasketPickerLabel`, `PasketPickerMenu` | [ContentView.swift](pasket/ContentView.swift) | Shared trigger labels and option menus for history, Settings, and statistics |
 | `PasketCloseButton` | [ContentView.swift](pasket/ContentView.swift) | Window and notification close controls |
 | `PasketMenuItemStyle` | [ContentView.swift](pasket/ContentView.swift) | Custom menu item geometry, colors, feedback, and selected traits |
-| `PasketAppearance` | [AppearancePreferences.swift](pasket/AppearancePreferences.swift) | Shared, persisted surface appearance across windows and sheets |
+| `PasketAppearance` | [AppearancePreferences.swift](pasket/AppearancePreferences.swift) | Shared, persisted surface and motion preferences across windows and sheets |
 | `PasketSurface` | [ContentView.swift](pasket/ContentView.swift) | Main panel material, outline, and clipping |
-| `ClipboardMenuSurface` | [ContentView.swift](pasket/ContentView.swift) | Custom menu material, outline, and shadow |
+| `ClipboardMenuSurface` | [ContentView.swift](pasket/ContentView.swift) | Custom menu material, outline, shadow, and opening transition |
 | `SettingsToggleRow` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings switch size, alignment, title, and explanation |
 | `SettingsControlRow`, `SettingsLabel` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings title and explanation layout for switches, pickers, shortcuts, and limits |
 | `SettingsTextField` | [SettingsTextField.swift](pasket/SettingsTextField.swift) | Native numeric-input editing and focus, using the Settings window's compatible field editor |
@@ -232,12 +232,11 @@ below its trigger, or above when space below is insufficient. Restore focus to t
 after dismissal. History retains its existing overlay and search-focus handling while
 using the same label, menu, and interaction styles as the other screens.
 
-On opening, the menu and its backdrop fade in together from 94% vertical scale and a
+Picker, Options, and more-action menus fade in with their backdrops from 94% vertical scale and a
 6-point offset toward the trigger, with a spring response of 0.28 seconds and damping
-fraction 0.88. Anchor this motion to the nearest edge of the trigger. The chevron rotates
-over 0.18 seconds. With Reduce
-Motion enabled, both changes happen immediately without movement. The final geometry and
-keyboard selection behavior are independent of the animation.
+fraction 0.88. Anchor this motion to the menu edge closest to the trigger. The picker chevron
+rotates over 0.18 seconds. With Reduce Motion enabled, both changes happen immediately.
+The final geometry and keyboard selection behavior are independent of the animation.
 
 Use `PasketCloseButton` in Settings, statistics, pins, and notifications. It has a 12-point medium
 close icon in a 14-by-16 label frame; standard button padding makes the control 32 by 28.
@@ -283,9 +282,9 @@ content hierarchy, red for destructive actions even at rest, and explanatory tex
 Do not rely on color alone to communicate state.
 
 Reuse `PasketSurface` for main panels and `ClipboardMenuSurface` for custom menus.
-Settings exposes one Appearance picker, using `SettingsControlRow` and `PasketPicker`,
-with Liquid Glass (the default) and Classic options. The selection applies immediately,
-persists across launches, and is independent of accent and Dock icon colors.
+The Appearance card groups Style and Motion using `SettingsControlRow` and `PasketPicker`.
+Style offers Liquid Glass (the default) and Classic. Both preferences apply immediately,
+persist across launches, and are independent of each other, accent, and Dock icon colors.
 
 Liquid Glass uses the native `.glassEffect(.regular, in:)` on the complete panel or menu,
 so the system handles both its material and foreground legibility. Preserve the existing
@@ -352,6 +351,27 @@ review can be saved; loading, storage restrictions, and an in-progress apply als
 Ordinary buttons retain their existing subtle fill and outline treatments. All buttons
 share hover tracking, press handling, corner geometry, and Reduce Motion behavior.
 
+## Motion
+
+Motion defaults to **Follow System**, which tracks macOS Reduce Motion and shows its
+current state below the picker. **Reduced** keeps
+that behavior enabled in Pasket regardless of the system setting. Use `pasketReduceMotion`
+in SwiftUI and resolve the same `MotionOption` with the current workspace setting in AppKit.
+With either source of reduction, skip custom transitions and pulses, keep selection and
+focus feedback immediate, and show the first frame of GIFs in history and pins.
+
+History and new pins fade in over 0.12 seconds at their final size and position. Animate
+the content layer so the window accepts input immediately and pin opacity stays independent.
+Refreshing a visible pin skips the fade. Use AppKit's utility-window dismissal for explicit
+history actions. Order out immediately when losing focus or leaving a Space. Never wait for
+an animation before restoring focus or delivering a paste.
+
+Ease the selected row fill over 0.08 seconds. Keep the focus outline, scrolling, and
+preview changes immediate so fast keyboard navigation stays precise. After copying for
+Paste or Paste Together, briefly add a 0.12 accent fill to the selected rows and ease it
+out over 0.12 seconds. The panel may close earlier. This acknowledges the clipboard write
+without implying the destination accepted the paste.
+
 Use the existing short button transitions (0.12 seconds for interaction and 0.08 seconds
 for press feedback). Respect Reduce Motion. Visual changes must preserve keyboard focus,
 menu navigation and dismissal, and the ability to select text inside inputs.
@@ -373,6 +393,8 @@ Compilation is separate from visual and interaction validation. When UI inspecti
 available, review affected components in light and dark appearance, including hover,
 pressed, selected, focused, and disabled states as applicable. Check wrapping, keyboard
 operation, accessible labels, and Reduce Motion when the change affects them.
+Check Follow System with macOS Reduce Motion on and off, then Reduced with the system
+setting off. Try rapid history reopening, pasting with Return, and refreshing a translucent pin.
 For animated image previews, verify playback, transparency, and aspect-fit resizing.
 Check static thumbnails, selection changes, window dismissal, and the Reduce Motion fallback.
 For Live Text previews, verify the I-beam over recognized text, direct dragging and

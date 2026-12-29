@@ -1090,17 +1090,28 @@ struct ShortcutRecordingView: View {
     var onCancel: () -> Void = {}
     var onSkip: () -> Void = {}
     var isPasteQueueSetup = false
+    @State private var confirmation: OverrideConfirmation?
+    @FocusState private var cancelFocused: Bool
 
-    private var hasSavedShortcut: Bool {
-        switch shortcuts.recordingAction {
-        case .showHistory: shortcuts.shortcut != nil
-        case .showCompact: shortcuts.compactShortcut != nil
-        case .showFull: shortcuts.fullShortcut != nil
-        case .openSettings: shortcuts.settingsShortcut != nil
-        case .pin: shortcuts.pinShortcut != nil
-        case .deleteSelectedItem: shortcuts.deletionShortcut != nil
-        case .pasteNext: shortcuts.pasteNextShortcut != nil
+    private struct OverrideConfirmation: Identifiable {
+        let shortcut: GlobalShortcut
+        let owner: GlobalShortcutManager.RecordingAction
+        let target: GlobalShortcutManager.RecordingAction
+        var id: GlobalShortcutManager.RecordingAction { owner }
+    }
+
+    private func overrideMessage(for owner: GlobalShortcutManager.RecordingAction) -> String {
+        if isPasteQueueSetup {
+            return "Overriding moves this shortcut from \(owner.title) to Paste Next and starts the queue."
         }
+        return "Overriding moves this shortcut from \(owner.title) to \(shortcuts.recordingAction.title)."
+    }
+
+    private func warning(_ message: String) -> some View {
+        Label(message, systemImage: "exclamationmark.triangle")
+            .font(.system(size: 12))
+            .foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     var body: some View {
@@ -1108,6 +1119,53 @@ struct ShortcutRecordingView: View {
             .frame(width: 440)
             .modifier(PasketSurface())
             .interactiveDismissDisabled()
+            .sheet(item: $confirmation) { request in
+                overrideConfirmation(request)
+                    .presentationBackground(.clear)
+            }
+    }
+
+    private func overrideConfirmation(_ request: OverrideConfirmation) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Override Shortcut?", systemImage: "keyboard")
+                .font(.system(size: 16, weight: .medium))
+            Text("\(Text(request.shortcut.displayName).bold()) is currently assigned to \(Text(request.owner.title).bold()).")
+                .font(.system(size: 14))
+                .fixedSize(horizontal: false, vertical: true)
+            let queueNotice = isPasteQueueSetup ? " The queue will start and paste the first item." : ""
+            Text("This will remove it from that action and assign it to \(Text(request.target.title).bold()).\(queueNotice)")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel") { confirmation = nil }
+                    .buttonStyle(PasketButtonStyle(isProminent: true))
+                    .keyboardShortcut(.defaultAction)
+                    .focusable()
+                    .focused($cancelFocused)
+                    .accessibilityIdentifier("cancelShortcutOverride")
+                Button("Override", role: .destructive) {
+                    confirmation = nil
+                    guard shortcuts.pendingShortcut == request.shortcut,
+                          shortcuts.recordingAction == request.target else { return }
+                    if shortcuts.saveRecording(overriding: request.owner) { onSave() }
+                }
+                .buttonStyle(PasketButtonStyle())
+                .accessibilityIdentifier("confirmShortcutOverride")
+            }
+        }
+        .padding(18)
+        .frame(width: 420)
+        .modifier(PasketSurface())
+        .onAppear { cancelFocused = true }
+        .background {
+            ShortcutEventMonitor { event in
+                guard event.keyCode == UInt16(kVK_Escape) else { return false }
+                if !event.isARepeat { confirmation = nil }
+                return true
+            }
+        }
     }
 
     private var content: some View {
@@ -1156,26 +1214,28 @@ struct ShortcutRecordingView: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Use Command, Control, or Option with another key.")
-                    Text("Record again to change it. Nothing changes until you save.")
+                    Text("Record again to change it. Nothing changes until you confirm.")
                 }
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+                if let owner = shortcuts.recordingConflict {
+                    warning(overrideMessage(for: owner))
+                }
                 if let error = shortcuts.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+                    warning(error)
                 }
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
             ShortcutEventMonitor { event in
+                guard confirmation == nil else { return false }
                 let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
                 if modifiers.isEmpty, [UInt16(kVK_Tab), UInt16(kVK_Return), UInt16(kVK_Space)].contains(event.keyCode) {
                     return false
                 }
                 if event.keyCode == UInt16(kVK_Escape) {
+                    guard !event.isARepeat else { return true }
                     shortcuts.cancelRecording()
                     onCancel()
                     return true
@@ -1189,7 +1249,7 @@ struct ShortcutRecordingView: View {
             HStack {
                 if isPasteQueueSetup {
                     Button("Skip for Now", action: onSkip)
-                } else if hasSavedShortcut {
+                } else if shortcuts.shortcut(for: shortcuts.recordingAction) != nil {
                     Button("Clear Shortcut", role: .destructive) {
                         shortcuts.stageShortcut(nil)
                     }
@@ -1206,12 +1266,21 @@ struct ShortcutRecordingView: View {
                     }
                     .font(.system(size: 12, weight: .medium))
                 }
-                Button(isPasteQueueSetup ? "Save & Start Queue" : "Save Shortcut") {
-                    if shortcuts.saveRecording() { onSave() }
+                if let owner = shortcuts.recordingConflict, let shortcut = shortcuts.pendingShortcut {
+                    Button("Override Shortcuts", role: .destructive) {
+                        confirmation = OverrideConfirmation(shortcut: shortcut, owner: owner, target: shortcuts.recordingAction)
+                    }
+                    .buttonStyle(PasketButtonStyle(isProminent: true))
+                    .accessibilityHint("Opens a confirmation dialog. \(overrideMessage(for: owner))")
+                    .accessibilityIdentifier("overrideRecordedShortcut")
+                } else {
+                    Button(isPasteQueueSetup ? "Save & Start Queue" : "Save Shortcut") {
+                        if shortcuts.saveRecording() { onSave() }
+                    }
+                    .disabled(!shortcuts.canSaveRecording)
+                    .buttonStyle(PasketButtonStyle(isProminent: true))
+                    .accessibilityIdentifier("saveRecordedShortcut")
                 }
-                .disabled(!shortcuts.canSaveRecording)
-                .buttonStyle(PasketButtonStyle(isProminent: true))
-                .accessibilityIdentifier("saveRecordedShortcut")
             }
             .buttonStyle(PasketButtonStyle())
             .padding(.horizontal, 18)

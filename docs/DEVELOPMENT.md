@@ -88,9 +88,14 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   changing that preference. Any saved history shortcut satisfies the setup check.
   Pressing a shortcut for the visible mode closes history. Switching modes keeps the search,
   marks and paste destination in the same panel.
-  Recorded combinations remain visible as drafts until **Save Shortcut** is clicked. Recording
-  another combination replaces the draft; Cancel or Escape keeps the saved binding unchanged.
-  Registration failures leave the dialog open without saving the candidate.
+  Recorded combinations remain drafts until confirmed. If another Pasket action uses the
+  combination, the recorder names that action and offers **Override Shortcuts** in place
+  of **Save Shortcut**. The confirmation shows the keys and both actions. **Cancel**,
+  **Return**, or **Escape** returns to the recorder with the draft intact. Only **Override**
+  moves the shortcut to the action being edited and leaves the previous action unassigned.
+  Recording another combination replaces the draft. Cancelling the recorder preserves
+  both bindings. Registration failures leave the dialog open with the draft intact
+  and the saved bindings unchanged.
 - By default the search field receives focus whenever the panel opens. Search the complete saved content or
   source app and filter by type. Arrow keys and row clicks change the selected entry while keeping
   the search field focused, so you can continue typing immediately.
@@ -215,6 +220,9 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
 - **Start Paste Queue** freezes the selection in the displayed order and pastes the first item.
   If no Paste Next shortcut is configured, a dialog first prompts you to record one.
   **Save & Start Queue** checks and saves the shortcut, closes the dialog, and pastes the first item.
+  For a conflict with another Pasket action, **Override Shortcuts** opens a confirmation.
+  Choosing **Override** moves the shortcut to **Paste Next** and starts the queue after
+  the registration check succeeds.
   **Skip for Now** starts with no shortcut; **Cancel** keeps the selection without starting or pasting.
   Move the caret to the next destination, then use **Paste Next** to paste each remaining item.
   Settings → **Paste Next** provides an optional shortcut with no default binding. Existing custom
@@ -292,9 +300,10 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   existing settings window. When history is hidden, it uses the display under the pointer.
 - **Command + ,** opens Settings from the history panel. Change **Open Settings** in Settings,
   use the reset icon to preview Command + comma, or **Clear Shortcut** in the recording dialog
-  to preview disabling it, then confirm with **Save Shortcut**. The menu bar
-  uses the same binding. Settings, history, and deletion shortcuts must use different combinations.
-  Existing history or deletion bindings take priority if they already use Command + comma.
+  to preview disabling it. Confirm with **Save Shortcut** or, if another action uses the
+  combination, choose **Override Shortcuts** followed by **Override**. The menu bar uses
+  the same binding. On launch, existing history or deletion bindings take priority
+  if they already use Command + comma.
 - Configure **Delete Selected Item** in Settings to assign a shortcut with Command, Control, or
   Option. It only works in the history panel, preserves search focus, and deletes the selected entries
   per key press, with confirmation for multiple entries. No deletion shortcut is assigned by default;
@@ -754,8 +763,9 @@ For the desktop smoke test:
    Start a queue in a text editor without a Paste Next shortcut: verify a shortcut prompt appears
    without changing the clipboard or editor. Cancel must preserve the selection without starting.
    Record a shortcut and choose Save & Start Queue: history must close and the first item must paste
-   exactly once after the editor regains focus. Conflicts must keep the prompt open without saving
-   or pasting. Reopen or dismiss history during the prompt: no pending queue may start later.
+   exactly once after the editor regains focus. A conflict must wait for explicit override.
+   Failed registration must keep the prompt open without saving or pasting. Reopen or dismiss
+   history during the prompt and verify no pending queue starts later.
    Skip for Now must also paste the first item and leave the shortcut unset. With a saved shortcut,
    Start Paste Queue must paste the first item directly without a prompt. Move between fields,
    then use Paste Next from the shortcut, menu bar, or reopened panel to paste the second item.
@@ -779,18 +789,21 @@ For the desktop smoke test:
    dismissal, and Escape dismissal. Disabled Delete All Entries must be skipped by keyboard navigation.
 7. In Settings, record a Delete Selected Item shortcut. Verify it deletes one selected entry
    while preserving the search text and caret, does not repeatedly delete when held, and does
-   nothing in Settings or while a filter menu or confirmation is open. Test recording cancellation,
-   rejecting any assigned history shortcut, and clearing the binding. Every recording, clearing, and
-   settings-default restoration must wait for Save Shortcut; Cancel must retain the previous binding.
-   On a fresh profile, verify the menu bar opens Full with Timeline. Set all three history
-   shortcuts and test duplicate rejection. Switch between Compact and Full with a query and
+   nothing in Settings or while a filter menu or confirmation is open. Test cancellation,
+   clearing, and restoring defaults. Each change must wait for confirmation.
+   On a fresh profile, verify the menu bar opens Full with Timeline. Record the Show Clipboard
+   History combination for Show Compact. Choose Override Shortcuts and check that the
+   confirmation names both actions. Test Cancel, Return and Escape separately. Each must
+   keep both bindings and return to the same draft. Choose Override to move the combination
+   to Show Compact. Verify the change after relaunch.
+   Set all three history shortcuts. Switch between Compact and Full with a query and
    marked entries. Verify the same mode closes the panel and the other mode preserves the
    query and marks. Set Compact as the default and List as the Full view. Verify the menu
    bar and Show Clipboard History use Compact, and Show Full uses List. Clear each binding
    independently and verify menu bar access still works. Relaunch to verify persistence.
    Press Command + comma in the history search field to open Settings. Change Open Settings,
    verify the new binding works and the previous one stops working, then test clearing, restoring
-   the default, conflict rejection, and persistence after relaunch. Recording and confirmation
+   the default, overriding a conflict, and persistence after relaunch. Recording and confirmation
    dialogs must not invoke the settings shortcut.
    Press Escape in Settings with different controls focused and after reopening the window;
    it must close Settings. While recording a shortcut, Escape must cancel only recording and leave

@@ -197,6 +197,8 @@ backups. Removing an entry from Pasket never deletes the original file.
 
 - **Menu bar access**, with an optional Dock icon and **Start at Login**.
 - **Custom shortcuts** for history, Settings, Pin, deleting selections, and Paste Next.
+  If another Pasket action uses the same keys, choose **Override Shortcuts** to review
+  the change, then **Override** to move the shortcut to the action you're editing.
 - **Remembered type filters** for a duration you choose.
 - **History cleanup**, including an optional setting to recycle unavailable file references.
 

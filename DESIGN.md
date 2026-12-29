@@ -45,13 +45,17 @@ component instead of introducing another independent definition.
 | Control or selectable item | 8 | `PasketShape.control`: buttons, input outlines, menu items, history rows, and Dock icon options |
 | Grouped content | 10 | `PasketShape.card`: Settings cards and shortcut recording area |
 | Custom menu container | 14 | `PasketShape.menu`: control radius plus the 6-point `menuInset` |
-| Main panel | 20 | Default radius of `PasketSurface` |
+| Main panel | 20 | `PasketShape.panelRadius` for `PasketSurface` and sheet-presenting window frames |
 
 Shared shapes use `RoundedRectangle` with `.continuous` corners. Use the same shape
 for an element's background, border, and rounded hit region. Hover, focus, selection,
 and press states must not change the corner geometry. Dock icon options use the same
 control shape for the selected outline and hover background; their full label remains
 clickable, including the caption.
+
+History, Settings, and setup use the same continuous corners on their borderless
+window frames. AppKit places the sheet dimming overlay alongside the SwiftUI content,
+so clipping their common parent keeps all four corners transparent while a sheet is open.
 
 Custom menus use `PasketShape.menuInset` on all sides. Keep the outer radius derived
 from the item radius and inset so changes preserve the relationship between the curves.

@@ -241,6 +241,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 .modifier(PasketAppearance(preferences: appearance)))
             host.sizingOptions = []
             panel.contentView = host
+            panel.clipToPanelShape()
             self.panel = panel
         }
         store.prepareForPresentation()
@@ -490,6 +491,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 onClose: { [weak self] in self?.settingsWindow?.close() }
             ).modifier(PasketAccentColor(preferences: accentColor))
                 .modifier(PasketAppearance(preferences: appearance)))
+            window.clipToPanelShape()
             settingsWindow = window
         }
         if let window = settingsWindow, let visibleFrame = screen?.visibleFrame {
@@ -654,6 +656,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 }
             ).modifier(PasketAccentColor(preferences: accentColor))
                 .modifier(PasketAppearance(preferences: appearance)))
+            window.clipToPanelShape()
             window.center()
             setupWindow = window
         }
@@ -767,6 +770,17 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         // Recreate the window next time so transient interaction state cannot survive closing.
         settingsWindow = nil
         settingsFieldEditor = SettingsFieldEditor()
+    }
+}
+
+private extension NSWindow {
+    func clipToPanelShape() {
+        // AppKit adds the sheet dimmer beside the hosting view, outside PasketSurface's clip.
+        guard let frameView = contentView?.superview else { return }
+        frameView.wantsLayer = true
+        frameView.layer?.cornerCurve = .continuous
+        frameView.layer?.cornerRadius = PasketShape.panelRadius
+        frameView.layer?.masksToBounds = true
     }
 }
 

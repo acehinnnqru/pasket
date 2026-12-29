@@ -4,45 +4,14 @@ import Testing
 
 @MainActor
 struct HistoryPanelLayoutTests {
-    @Test func historyStartsInTimelineAndRemembersEitherView() throws {
-        let name = "HistoryLayoutTests.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        let preferences = AppearancePreferences(defaults: defaults)
-        #expect(HistoryPanelLayout.allCases == [.timeline, .list])
-        #expect(preferences.historyLayout == .timeline)
-        preferences.historyLayout = .list
-        #expect(AppearancePreferences(defaults: defaults).historyLayout == .list)
-        preferences.historyLayout = .timeline
-        #expect(AppearancePreferences(defaults: defaults).historyLayout == .timeline)
-    }
-
-    @Test(arguments: ["standard", "compact", "timeline", "unknown"])
-    func existingViewOutranksRemovedModePreferences(_ legacy: String) throws {
-        let name = "HistoryLayoutTests.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        defaults.set(legacy, forKey: "historyPanelLayout")
-        defaults.set("compact", forKey: "defaultHistoryMode")
-        defaults.set(true, forKey: "compactNearCaret")
-        #expect(AppearancePreferences(defaults: defaults).historyLayout == (legacy == "standard" ? .list : .timeline))
-        defaults.set("list", forKey: "fullHistoryView")
-        #expect(AppearancePreferences(defaults: defaults).historyLayout == .list)
-        defaults.set("timeline", forKey: "fullHistoryView")
-        #expect(AppearancePreferences(defaults: defaults).historyLayout == .timeline)
-    }
-
-    @Test func timelinePreviewDefaultsToAutomaticAndRemembersPreferenceAcrossLayouts() throws {
+    @Test func timelinePreviewDefaultsToAutomaticAndRemembersPreferenceAfterReopening() throws {
         let name = "TimelinePreviewTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let preferences = AppearancePreferences(defaults: defaults)
         #expect(!preferences.keepTimelinePreviewOpen)
         preferences.keepTimelinePreviewOpen = true
-        preferences.historyLayout = .list
         let reopened = AppearancePreferences(defaults: defaults)
-        #expect(reopened.keepTimelinePreviewOpen)
-        reopened.historyLayout = .timeline
         #expect(reopened.keepTimelinePreviewOpen)
         reopened.keepTimelinePreviewOpen = false
         #expect(!AppearancePreferences(defaults: defaults).keepTimelinePreviewOpen)
@@ -50,13 +19,14 @@ struct HistoryPanelLayoutTests {
 
     @Test func historyIsCenteredOnTheTargetScreen() {
         let screen = CGRect(x: -1440, y: 40, width: 1440, height: 860)
-        let frame = HistoryPanelLayout.frame(in: screen)
-        #expect(frame.size == CGSize(width: 800, height: 520))
+        let frame = TimelineFrames(in: screen, width: TimelineFrames.defaultWidth,
+                                   previewWidth: TimelineFrames.defaultPreviewWidth).history
+        #expect(frame.size == CGSize(width: 680, height: 520))
         #expect(frame.midX == screen.midX)
         #expect(frame.midY == screen.midY)
     }
 
-    @Test func remembersWidthsIndependentlyOfListAndScreenClamping() throws {
+    @Test func remembersBothWidthsIndependentlyOfScreenClamping() throws {
         let name = "TimelineWidths.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
@@ -70,7 +40,6 @@ struct HistoryPanelLayoutTests {
         #expect(laptop.contains(initial.preview))
         prefs.timelineWidth = 700
         prefs.timelinePreviewWidth = 480
-        prefs.historyLayout = .list
         let reopened = AppearancePreferences(defaults: defaults)
         #expect(reopened.timelineWidth == 700)
         #expect(reopened.timelinePreviewWidth == 480)
@@ -82,7 +51,6 @@ struct HistoryPanelLayoutTests {
         #expect(frames.history.maxY == frames.preview.maxY)
         #expect(frames.preview.minX - frames.history.maxX == 12)
         #expect(reopened.timelinePreviewWidth == 480)
-        #expect(HistoryPanelLayout.frame(in: screen).width == 800)
     }
 
     @Test func resizingKeepsAdjacentWindowsOnScreenAndAligned() {
@@ -131,10 +99,7 @@ struct HistoryPanelLayoutTests {
         let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 11, day: 8, minute: 8)))
         let ages = [0, 60, 120, 180, 240, 300, 301, 362, 422, 480, 481]
         let items = ages.map { ClipboardHistoryReference(id: UUID(), copiedAt: now.addingTimeInterval(-Double($0))) }
-        let revision = UUID()
-        var cache = ClipboardHistoryLayout.Cache()
-        let timeline = cache.layout(for: items, revision: revision, at: now, calendar: calendar,
-                                    isSearch: false, style: .timeline)
+        let timeline = ClipboardHistoryLayout(items, calendar: calendar)
         let batches = timeline.entries.compactMap { entry -> [UUID]? in
             guard case .batch(_, let ids) = entry.id else { return nil }
             return ids
@@ -147,15 +112,6 @@ struct HistoryPanelLayoutTests {
             return false
         }
         #expect(days.count == 2)
-        let normal = cache.layout(for: items, revision: revision, at: now, calendar: calendar, isSearch: false)
-        #expect(normal.entries.first?.id == .header(.today))
-        let search = ClipboardHistoryLayout(items, at: now, calendar: calendar, query: "a", style: .timeline)
-        #expect(search.entries.map(\.id) == timeline.entries.map(\.id))
-        #expect(search.entries.map(\.height) == timeline.entries.map(\.height))
-        #expect(search.height == timeline.height)
-        let list = ClipboardHistoryLayout(items.reversed(), at: now, calendar: calendar, query: "a")
-        #expect(list.entries.first?.id == .header(.searchResults))
-        #expect(list.entries.last?.id == .item(items[0].id))
     }
 
     @Test func imageStripLoadsBothPagesAndRevealsAnyTile() throws {
@@ -163,11 +119,8 @@ struct HistoryPanelLayoutTests {
         let items = (0..<54).map {
             ClipboardHistoryReference(id: UUID(), copiedAt: now, hasImagePreview: (49...52).contains($0))
         }
-        let layout = ClipboardHistoryLayout(items, style: .timeline)
+        let layout = ClipboardHistoryLayout(items)
         let strip = try #require(layout.entry(for: items[50].id))
-        let search = ClipboardHistoryLayout(items, query: "photo", style: .timeline)
-        #expect(search.entry(for: items[50].id)?.id == strip.id)
-        #expect(search.batch(containing: items[50].id) == items.map(\.id))
         #expect(strip.id == .images(items[49...51].map(\.id)))
         let visible = layout.visibleEntries(in: strip.y..<strip.maxY, overscan: 0)
         #expect(layout.itemRange(in: visible) == 49..<52)

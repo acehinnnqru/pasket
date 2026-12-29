@@ -43,24 +43,21 @@ were using. **Escape** closes history and its floating preview together.
 ### Browse history
 
 Open **Clipboard History** from the menu bar or use **Show Clipboard History**.
-Press the shortcut again to close the panel. Use the clock and list buttons
-beside **Filter** to switch views. Pasket remembers your last choice.
+Press the shortcut again to close the panel. **Timeline** groups nearby copies by
+day and time, newest first. Search keeps the time groups and image strips.
+Copying or reusing an entry can move it to a newer group.
 
-- **Timeline** opens by default. It groups nearby copies by day and time. Search
-  keeps the time groups and image strips in chronological order. Click a timestamp
-  to mark a group, or hover over one item and click its circle. Numbers show paste order.
-  Hover over an entry or pause on it after navigating for one second to preview it
-  beside the timeline. Hovering leaves your paste selection alone. Use the eye button
-  or **v** in Vim Normal mode to keep the preview open as you move through entries.
-  Use either control again to return to automatic previews. Both update
-  **Settings → History panel → Keep Timeline preview open**. Pasket remembers
-  your choice the next time you open Timeline.
-  Drag either side of Timeline or its preview to adjust each width independently.
-  Pasket remembers both widths. Double-click a side to reset that window's width.
-- **List** pairs entries with a preview and sorts search results by relevance.
+Click a timestamp to mark a group. To mark one entry, click its circle or press
+**Tab** while it's focused. Numbers beside marked entries show the paste order.
 
-Both views share your search, filters and selection. Press **Tab** to mark the
-focused item. Copying or reusing an item can move it to a newer group in Timeline.
+Hover over an entry or pause on it for one second after navigating to preview it
+beside the timeline. Hovering leaves your paste selection alone. Use the eye button
+or **v** in Vim Normal mode to keep the preview open as you move through entries.
+Use either control again to return to automatic previews. Both update
+**Settings → History panel → Keep Timeline preview open**.
+
+Drag either side of the timeline or its preview to resize that window. Pasket
+remembers both widths. Double-click a side to reset that window's width.
 
 ### Manage saved history
 
@@ -80,7 +77,7 @@ It’s off by default. With the default keys, **j** moves down and **k** moves u
 moves down four entries and **Control-U** moves up four. Press **1–9** to select
 a numbered entry and **Return** to paste.
 
-The list shows up to nine complete rows. Turn the wheel slowly to move one row
+Vim mode shows up to nine complete rows. Turn the wheel slowly to move one row
 at a time or spin faster to cover more ground. The numbers follow the visible
 entries while the current selection stays put.
 
@@ -130,7 +127,7 @@ with a gradient. Changing the selection
 resets both options.
 
 **Reverse Order** is on by default for Paste Together, Merge Images, and Paste Queue.
-The numbers in the preview show the order. Turn it off in **Options** to start at the top.
+The numbers beside marked entries show the order. Turn it off in **Options** to start at the top.
 
 ![Pasket showing a numbered selection ready to paste together](docs/images/paste-together.png)
 

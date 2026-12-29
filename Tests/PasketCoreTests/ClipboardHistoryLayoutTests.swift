@@ -11,27 +11,25 @@ struct ClipboardHistoryLayoutTests {
         let references = try ages.map { age in
             ClipboardHistoryReference(id: UUID(), copiedAt: try #require(calendar.date(byAdding: .day, value: -age, to: now)))
         }
-        let layout = ClipboardHistoryLayout(references, at: now, calendar: calendar)
-        let headers = layout.entries.compactMap { entry -> ClipboardHistoryPeriod? in
-            if case .header(let period) = entry.id { return period }
+        let layout = ClipboardHistoryLayout(references, calendar: calendar)
+        let headers = layout.entries.compactMap { entry -> Date? in
+            if case .day(let day) = entry.id { return day }
             return nil
         }
-        #expect(headers == [.today, .yesterday, .sevenDays, .thirtyDays, .older])
-        // Two insets, five headers, six rows, and ten inter-entry gaps.
-        #expect(layout.height == 522)
+        let days = Set(references.map { calendar.startOfDay(for: $0.copiedAt) })
+        #expect(headers == days.sorted(by: >))
+        // Two insets, five day headers, five groups, six rows and fifteen gaps.
+        #expect(layout.height == 442)
         #expect(layout.entries.compactMap(\.itemIndex) == Array(references.indices))
         #expect(Set(layout.entries.map(\.id)).count == layout.entries.count)
         for (first, second) in zip(layout.entries, layout.entries.dropFirst()) {
             #expect(second.y - first.maxY == ClipboardHistoryLayout.spacing)
         }
-        let search = ClipboardHistoryLayout(references.reversed(), at: now, query: "match")
-        #expect(search.entries.first?.id == .header(.searchResults))
-        #expect(search.entries.filter { $0.itemIndex == nil }.count == 1)
     }
 
     @Test func draggingNearTheEndCreatesOnlyNearbyRows() throws {
         let references = (0..<10_000).map { _ in ClipboardHistoryReference(id: UUID(), copiedAt: .now) }
-        let layout = ClipboardHistoryLayout(references, query: "match")
+        let layout = ClipboardHistoryLayout(references)
         let target = try #require(layout.entry(for: references[9_950].id))
         let visible = layout.visibleEntries(in: target.y..<(target.y + 500))
         let range = layout.itemRange(in: visible)
@@ -55,18 +53,16 @@ struct ClipboardHistoryLayoutTests {
             == layout.entry(for: references[0].id)?.y)
     }
 
-    @Test func cachedLayoutFollowsIndexRevisionAndGrouping() {
+    @Test func cachedLayoutFollowsIndexRevision() {
         let now = Date.now
         let first = ClipboardHistoryReference(id: UUID(), copiedAt: now)
         let second = ClipboardHistoryReference(id: UUID(), copiedAt: now)
         let revision = UUID()
         var cache = ClipboardHistoryLayout.Cache()
 
-        let dated = cache.layout(for: [first], revision: revision, at: now, isSearch: false)
-        #expect(dated.entries.first?.id == .header(.today))
-        let searched = cache.layout(for: [first], revision: revision, at: now, isSearch: true)
-        #expect(searched.entries.first?.id == .header(.searchResults))
-        let replaced = cache.layout(for: [second], revision: UUID(), at: now, isSearch: true)
+        let original = cache.layout(for: [first], revision: revision)
+        #expect(original.entry(for: first.id)?.itemIndex == 0)
+        let replaced = cache.layout(for: [second], revision: UUID())
         #expect(replaced.entry(for: first.id) == nil)
         #expect(replaced.entry(for: second.id)?.itemIndex == 0)
     }
@@ -74,18 +70,18 @@ struct ClipboardHistoryLayoutTests {
     @Test func cachedDateGroupsFollowLocalDayAndTimeZone() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
-        let beforeMidnight = try #require(calendar.date(from: DateComponents(year: 2026, month: 11, day: 5, hour: 23)))
-        let afterMidnight = beforeMidnight.addingTimeInterval(3_600)
-        let references = [ClipboardHistoryReference(id: UUID(), copiedAt: beforeMidnight)]
+        let midnight = try #require(calendar.date(from: DateComponents(year: 2026, month: 11, day: 5)))
+        let first = ClipboardHistoryReference(id: UUID(), copiedAt: midnight)
+        let second = ClipboardHistoryReference(id: UUID(), copiedAt: midnight.addingTimeInterval(-1))
         let revision = UUID()
         var cache = ClipboardHistoryLayout.Cache()
 
-        let before = cache.layout(for: references, revision: revision, at: beforeMidnight, calendar: calendar, isSearch: false)
-        #expect(before.entries.first?.id == .header(.today))
-        let after = cache.layout(for: references, revision: revision, at: afterMidnight, calendar: calendar, isSearch: false)
-        #expect(after.entries.first?.id == .header(.yesterday))
+        let utc = cache.layout(for: [first, second], revision: revision, calendar: calendar)
+        #expect(utc.entries.first?.id == .day(midnight))
+        #expect(utc.batch(containing: first.id) == [first.id])
         calendar.timeZone = try #require(TimeZone(secondsFromGMT: -7 * 3_600))
-        let shifted = cache.layout(for: references, revision: revision, at: afterMidnight, calendar: calendar, isSearch: false)
-        #expect(shifted.entries.first?.id == .header(.today))
+        let shifted = cache.layout(for: [first, second], revision: revision, calendar: calendar)
+        #expect(shifted.entries.first?.id == .day(calendar.startOfDay(for: midnight)))
+        #expect(shifted.batch(containing: first.id) == [first.id, second.id])
     }
 }

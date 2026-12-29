@@ -104,9 +104,9 @@ An optional accessory belongs immediately before the switch in the title row.
 Use it for a secondary action that depends on the setting, such as **Keymaps…**
 when Vim mode is enabled. Keep the switch aligned with other switches.
 
-Use one **Show Clipboard History** shortcut. Keep the Timeline and List buttons
-beside the search field, where people can see the result of switching views.
-Remember the last choice so Settings needs no separate view picker.
+Use one **Show Clipboard History** shortcut to open Timeline. Keep the search field
+and filter controls together. With a single history view, the space previously
+used by the view switcher is available for search and navigation hints.
 Management opens as a separate window from the menu bar or More actions.
 
 The Keymaps sheet uses the Settings header, content and footer insets and a
@@ -179,25 +179,20 @@ keycaps and numeric history-limit inputs where stable character widths help scan
 With Vim mode off, history reserves document height using the full list of matching
 identities, dates and image-preview flags for the discovered search levels. A search starts with ordinary matches and expands to
 initials and fuzzy results only when requested at the end; an empty level advances automatically.
-A **Find broader matches** footer uses `PasketButtonStyle` and reserves one existing 50-point row
+A **Find broader matches** footer uses `PasketButtonStyle` and reserves 50 points
 outside the identity index. It provides a keyboard and accessibility alternative to scrolling past
-the end, shows progress during expansion and preserves selection. Timeline inserts the
-additional results by time. List appends lower-ranked matches.
-The scrollbar grows when a broader level is discovered, while loading summaries within a level
-keeps its range fixed. In List, `ClipboardHistoryLayout` defines 50-point item rows, a 3-point gap, and an 8-point
-outer inset. Date headers reserve 24 points for the first group and 38 for later groups,
-matching their existing top and bottom padding. These fixed roles let the native scrollbar
-represent all matches before summaries or thumbnails load. Loading and retry placeholders
-occupy the same space as their eventual content. Thumbnail arrival must not resize it.
-Only rows near the viewport are instantiated. Keep the title and metadata on one line each,
-and preserve selection, hover, focus, keyboard navigation, and accessible labels in loaded rows.
+the end, shows progress during expansion and preserves selection. Timeline inserts new
+matches by copy time. The scrollbar grows when a broader level is discovered, while
+loading summaries within a level keeps its range fixed.
 
-History defaults to Timeline. Both views share the panel
-surface, search field, row feedback and footer actions.
+`ClipboardHistoryLayout` reserves space for every day, group, row and image strip
+with a 3-point gap and an 8-point outer inset. Only rows near the viewport are
+instantiated. Loading and retry placeholders occupy the same space as the loaded
+content. Thumbnail arrival must not resize it. Keep the title and source on one
+line and preserve selection, hover, focus, keyboard navigation and accessible labels.
 
 - Timeline starts at 680 by 520 so the default preview fits alongside a centered
-  timeline on a 1440-point display. List stays at 800 by 520.
-  List pairs a 292-point list with a full preview. The shared filter menu uses a
+  timeline on a 1440-point display. The filter menu uses a
   380-by-222 content area, 12-point padding and a 160-point type column to fit
   all six options with keycaps alongside a scrollable source list. Cap the trigger
   label at 168 points so a long app name leaves space for search.
@@ -223,7 +218,7 @@ surface, search field, row feedback and footer actions.
   Normal mode show the selection count in place of the history count when multiple
   items are selected. Keep the full accessible action names. The active eye means
   the preview stays open and follows focus. The eye, the Vim preview command
-  in Timeline and the History panel switch share one saved preference.
+  and the History panel switch share one saved preference.
   A temporary preview leaves the eye inactive and keeps the selected row and paste
   order unchanged. Escape dismisses history and its preview together.
 - Timeline reserves a small button at the row end or over an image.
@@ -353,9 +348,9 @@ Group the four-row shortcuts with the single-row navigation hints. Hide shortcut
 claimed by another action and hide the paging hints while a menu owns navigation.
 Reserve the number column while a menu is open to keep titles stable.
 
-Vim mode uses up to nine fixed positions for the nine digit keys. The list keeps
-the existing 8-point inset and 3-point gaps. Divide the available height evenly,
-allowing at least 30 points per row for the thumbnail. Reduce the number of
+Vim mode uses up to nine fixed positions for the nine digit keys. Numbered rows keep
+the same 8-point inset and 3-point gaps. Divide the available height evenly,
+allowing at least 30 points per row for the date and time. Reduce the number of
 positions if space is tight.
 Show dates in the rows so date headers never displace numbered entries. Reserve
 the search expansion control below the list while broader matches are available.
@@ -364,9 +359,9 @@ to indicate position without a scrollbar. On narrow footers, show the range alon
 and keep the total in the accessibility label. Keep preview scrolling independent.
 
 Use the existing 22-point keycap with regular button padding, giving these controls
-a 34-point height. The Options menu gains 30 points of width to keep labels and keycaps together. In Vim mode, center notifications over the
-preview column when available. Otherwise reserve their height above the footer to
-keep the numbered rows visible.
+a 34-point height. The Options menu gains 30 points of width to keep labels and
+keycaps together. In Vim mode, reserve space for notifications above the footer
+to keep the numbered rows visible.
 
 Keep specialized emphasis intentional. A primary action may differ in fill or weight,
 but equivalent controls should not acquire unrelated sizing or alignment per screen.
@@ -414,15 +409,15 @@ Preserve menu checkmarks, selected accessibility traits, and disabled interactio
 When changing state appearance, review all states of the component together.
 
 When **Mask Passwords** is enabled, use the same masked text in history rows,
-previews, selection summaries, pins, the paste queue, and accessibility labels.
+previews, pins, the paste queue, and accessibility labels.
 Render the mask as nonselectable text so copying a selection cannot substitute
 the displayed asterisks for the original. Preserve ordinary text selection elsewhere.
 
 History image previews and loaded thumbnails have no added background fill, so image
 transparency and aspect-fit margins reveal the surrounding panel or row surface.
-Keep the preview's 12-point content inset and the List thumbnail's 30-point frame for stable
-layout. Icon tiles retain their muted control-shaped fill when no thumbnail is available;
-row selection, hover, and focus treatments remain independent of image presentation.
+Keep the preview's 12-point content inset. Use the same 24-point icon area for
+numbered row thumbnails and fallback symbols. Row selection, hover and focus
+treatments remain independent of image presentation.
 Animated GIFs play in the selected item's visible preview. Row thumbnails use the first
 frame, and Reduce Motion shows that frame in the preview as well. Playback stops when
 the preview is removed or its window is hidden or fully covered.
@@ -469,7 +464,7 @@ history actions. Order out immediately when losing focus or leaving a Space. Nev
 an animation before restoring focus or delivering a paste.
 
 Ease the selected row fill over 0.08 seconds. Keep the focus outline and scrolling
-immediate. Update List and pinned previews immediately during keyboard navigation.
+immediate. Update pinned previews immediately during keyboard navigation.
 A temporary Timeline preview waits for a one-second pause, then uses 180 ms for
 subsequent changes and for crossing the gap between windows. After copying for
 Paste or Paste Together, briefly add a 0.12 accent fill to the selected rows and ease it
@@ -502,7 +497,7 @@ setting off. Try rapid history reopening, pasting with Return, and refreshing a 
 For animated image previews, verify playback, transparency, and aspect-fit resizing.
 Check static thumbnails, selection changes, window dismissal, and the Reduce Motion fallback.
 Check the Timeline footer at 600 points with multiple marks in both keyboard modes.
-Verify both window widths at their minimum and after switching to List and back.
+Verify both window widths at their minimum and after closing and reopening history.
 For Live Text previews, verify the I-beam over recognized text, direct dragging and
 Command-C, aspect-fit alignment after resizing, and that clicking search or changing
 items clears the preview selection.

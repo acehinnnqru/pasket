@@ -98,25 +98,22 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
 - By default the search field receives focus whenever the panel opens. Search the complete saved content or
   source app and filter by type. Arrow keys and row clicks change the selected entry while keeping
   the search field focused, so you can continue typing immediately.
-- History opens on the screen containing the pointer. The buttons beside
-  **Filter** switch between Timeline (the default) and List in place. Both views share
-  filters, query, marks and paste destination. The choice is saved immediately under
-  the existing `fullHistoryView` key. The older Standard layout maps to List.
-  Obsolete mode and cursor preferences are ignored. No database migration is required.
-- Timeline opens as close to centered as the available preview space allows. List
-  stays centered at 800 by 520. Drag either vertical edge of Timeline or its preview
-  to resize that window. Double-click the edge to reset its width. The saved
+- History opens in Timeline on the screen containing the pointer. Older view and
+  cursor preferences are ignored. No database migration is required.
+- Timeline opens as close to centered as the available preview space allows.
+  Drag either vertical edge of Timeline or its preview to resize that window.
+  Double-click the edge to reset its width. The saved
   `timelineWidth` and `timelinePreviewWidth` preferences default to 680 and 360.
 - Hovering a Timeline row or image, clicking a row or navigating to one starts a
-  one-second dwell. The nonactivating child panel uses the same detail and metadata
-  as List. Changes to an open temporary preview wait 180 ms. Hovering leaves the
+  one-second dwell. A nonactivating child panel shows content and metadata.
+  Changes to an open temporary preview wait 180 ms. Hovering leaves the
   focused item, marks and paste destination alone. Entering search, changing filters
   or opening a menu cancels automatic preview.
 - The eye or **v** in Normal mode immediately pins the preview to the focused row
   and follows subsequent selection changes, including within a marked group.
   Repeat to unpin and return to automatic previews. Both controls update
   **Settings → History panel → Keep Timeline preview open** immediately. The setting
-  defaults to off and persists across view changes, reopening and app restarts.
+  defaults to off and persists across panel openings and app restarts.
   **Escape** dismisses history and its preview
   together after leaving any active menu, text selection or Insert mode. In numbered
   Timeline rows, the group control appears next to the first item's timestamp.
@@ -148,7 +145,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   **Escape** cancels recording first. **Cancel** discards the draft. **Save**
   persists overrides, including individual resets and **Restore Defaults**.
   Turning Vim mode off preserves the saved map.
-- List and menu actions can reuse keys. Move up and Move down apply to both.
+- History and menu actions can reuse keys. Move up and Move down apply to both.
   Reassigning a key within the same context swaps the actions when unambiguous.
   Active application shortcuts take priority and suppress conflicting hints.
   The following shortcuts describe the defaults.
@@ -156,8 +153,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   and **Return** keep their usual functions. **1–9** select a single row for preview, replacing
   any previous selection. The list shows up to nine complete rows in both Normal and Insert
   modes. Only Normal mode numbers the rows. A failed row's number retries loading.
-  **b** requests broader matches when available. In List, **v** switches between a
-  multi-selection and its focused preview.
+  **b** requests broader matches when available. **v** pins or unpins the preview.
 - In Normal mode **Control-D** moves down four entries and **Control-U** moves up
   four. Both repeat when held. Paging keeps marks and preserves the selected
   row's on-screen number when possible, even across dates or with a paste queue.
@@ -174,16 +170,13 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   **Shift-D** deletes the selection, with confirmation for multiple entries. Holding it
   does not repeat deletion. **c** toggles collection, **n** pastes the next queued item,
   **x** cancels the queue, **t** dismisses a notification and **a** uses its action.
-- With Vim mode off, List groups history by local calendar dates under **Today**, **Yesterday**, **7 Days** (2–7 days
-  ago), and **30 Days** (8–30 days ago). Earlier entries appear under **Older**; empty groups are hidden.
-  While searching, a single **Search Results** group preserves relevance order across dates.
 - Click to select one entry, Command-click to toggle individual entries, and Shift-click to select
   a range across date groups. Command-Shift-click adds a range to existing selections. Shift-Up/Down
   extends or shrinks a range; plain arrows end the keyboard range while preserving mouse selections
   and Tab marks. Tab toggles a mark on the focused entry; a plain click replaces the selection.
   While editing, search keeps keyboard focus, including its normal Command-A behavior. Search and type filters
   remove hidden entries from selection.
-  **Select Recent ⇧Tab** after the footer's navigation hint, or Shift-Tab with search focused, selects the latest batch
+  **Select Recent ⇧Tab** in the footer, or Shift-Tab with search focused, selects the latest batch
   of external copies captured since launch. A batch spans at most five minutes and ends at a gap
   greater than 60 seconds. Duplicate entries are selected once; Pasket's own clipboard writes do
   not enter a batch. Search must be empty and the type filter must be All Types. The first use
@@ -191,7 +184,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   additional history pages before selecting. Tab and arrow keys can adjust the resulting marks.
   The button appears only while a recent batch contains at least two distinct entries and hides
   when that batch expires. The collection indicator and total history count stay at the footer's left.
-  Multiple selections show a numbered summary; inspect an entry without changing the selection.
+  With automatic previews enabled, hover over an entry to inspect it without changing the selection.
   **Delete Selected** and the deletion shortcut affect the selection, with confirmation for multiple
   entries. A selected row's Delete context menu uses the full selection; an unselected row uses itself.
 - Select one or more entries and choose **Options → Pin** or press **Option-P**. Holding Option shows
@@ -215,7 +208,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   line by default, writes images as separate PNG or GIF pasteboard items in one operation, or writes
   file entries as one group of file references. Multiple-image paste requires destination app
   support. **Options** lets you choose New Line, Space, Blank Line, or None as the text separator
-  and toggle **Reverse Order**. The numbered summary reflects that order. All selected content
+  and toggle **Reverse Order**. Numbers beside marked entries reflect that order. All selected content
   is loaded and all files are resolved before writing. An unavailable item stops the action.
 - For two or more images, **Options → Merge Images** (Option-3) copies one PNG in the numbered
   order and selects it at the top of history. The panel stays open with the merged image in
@@ -295,7 +288,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   or **…** menu open, Escape first closes that menu and restores the previous keyboard mode.
   All menus use the same custom appearance and support
   arrow keys and Return; clicking outside also closes them. Bottom menus open above their buttons.
-- Notices appear as floating toast cards above the footer without moving the history list.
+- Notices float above the footer. In Vim mode they take up space above the footer to keep numbered rows visible.
   Cleanup confirmations disappear after four seconds; other transient messages after eight seconds.
   Hovering or focusing a toast with accessibility tools pauses its timer. Each card has a dismiss button.
   Storage and history-limit problems retain their recovery action until dismissed or
@@ -339,10 +332,10 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   they never delete history entries, even when the search field is empty.
   Deleting the selected entry selects the next entry in the current list, or the previous entry
   if there is no next entry. Deleting the only entry clears the selection.
-- Debug builds include a **Debug mode** toggle in the panel footer. Turn it on to show fictional
-  text, links, email, an illustration, and a file reference for screenshots. Each date group has two
-  samples, with dates refreshed whenever Debug mode is enabled. Search, filters, and
-  previews use only these samples. Collection pauses and history actions are disabled while it is
+- Debug builds include a **Debug Mode** toggle in the menu bar. Turn it on to show fictional
+  text, links, email, an illustration, and a file reference for screenshots. Dates refresh
+  whenever Debug Mode is enabled. Search, filters, and previews use only these
+  samples. Collection pauses and history actions are disabled while it is
   on. Turning it off restores your saved history and previous collection state. Samples and the
   toggle state are never saved; Release builds do not include this control or sample data.
 
@@ -384,7 +377,7 @@ Pasket never changes your system privacy settings.
   (extended grapheme clusters) by default. Change **Maximum text length** in Settings → History
   and click **Apply**. The limit applies to new clipboard captures, including text, links, and email.
   Longer copies are skipped with a visible message. Existing entries keep their full contents.
-  Unmasked list summaries show up to 120 characters. The unmasked detail view displays the complete saved text,
+  Unmasked row titles show up to 120 characters. The unmasked detail view displays the complete saved text,
   with scrolling for longer entries. Search and copying also use the complete saved text.
 - An entire HTTP/HTTPS URL is classified as a link; an entire email address as an email.
   Surrounding whitespace is ignored only for classification. Mixed prose remains text.
@@ -474,11 +467,10 @@ Pasket never changes your system privacy settings.
 
 History uses a versioned SQLite database (`history.sqlite`) and a separate `Images` directory under
 the app's Application Support/Pasket directory inside its sandbox. The system SQLite library is
-used without third-party dependencies or network services. The list initially reads an ordered
+used without third-party dependencies or network services. Timeline initially reads an ordered
 index of IDs, dates and image-preview flags for all matches and 50 summaries, with at most
 500 characters of text per row. Timeline builds its groups in memory. A read-only aggregate
-of the existing kind, image and source columns supplies filter counts. Changing layouts
-requires no migration or new persisted item fields.
+of the existing kind, image and source columns supplies filter counts.
 `ClipboardHistoryLayout` reserves the complete document height, including date headers, before
 further summaries load. The view creates only rows near the viewport, with equal-sized placeholders
 for unloaded items. Dragging the native scrollbar to an unloaded position reads the corresponding
@@ -491,7 +483,7 @@ all selected identities against full saved records. Reloads refresh retained sum
 A new search or filter starts with 50 summaries. Reopening resets the viewport and starts with the
 first page, reusing the current result and its first-page summaries when they already match the
 opening query and filter and are up to date. The layout is reused across view updates while the
-ordered references, grouping mode, and local date boundaries stay the same.
+ordered references and local calendar stay the same. Day labels update separately.
 Search runs against all saved records and their complete bodies, including records outside the
 loaded pages. Whitespace separates keywords; every keyword must match, in any order, across the
 title, body, source app name, or bundle identifier. Literal matching remains Unicode-aware and
@@ -532,12 +524,9 @@ step skipping more than three characters. Counts use Unicode grapheme clusters a
 ordinary subsequences; initials retain their positions in the original line. These limits apply
 to every field and every query, including punctuation, without file-specific matching rules.
 
-In List, whole-query literal matches rank first, then literal keyword matches, initials, and ordinary
-subsequences ordered by their smallest total skipped-character count. Each keyword uses its best
-match across fields and lines; the weakest keyword determines the record's level. Equal scores
-keep newest copies first. Timeline and Management use the same matching predicate with newest
-copies first across all included levels. Ordering happens before pagination. Search adds no persistent index or
-schema changes; matching runs on existing text with a matcher held for the connection's lifetime.
+Timeline and Management sort matching records by copy time, newest first, before
+pagination. Expanding a search can insert newer matches above the current selection.
+The matcher runs on existing text and stays active for the connection's lifetime.
 
 Collection, deletion, copy-time updates, and settings changes update individual database records
 in serialized transactions. Retention limits apply to the complete database. File bookmarks are
@@ -757,7 +746,7 @@ For the desktop smoke test:
    Command-click separated rows, Shift-click across date groups, and Command-Shift-click to append
    a range. Extend and shrink with Shift-Up/Down, including across the first 50 loaded rows. Confirm
    plain arrows preserve mouse selections and Tab marks while moving focus, filtering drops hidden
-   selections, and the numbered summary follows Reverse Order. Check every separator with text,
+   selections, and the numbers on marked rows follow Reverse Order. Check every separator with text,
    links, and emails, and paste multiple file
    entries into Finder. Paste three images together into an app that supports multiple clipboard
    images and check normal and reversed order. Verify Paste Queue remains available.
@@ -827,9 +816,9 @@ For the desktop smoke test:
    preview open** and reopen history. Verify the preview appears immediately. Press
    **v** in Normal mode to unpin, check the switch turned off and reopen to verify
    automatic previews. Click the eye and check the switch turned back on.
-   Switch to List beside the search field and verify the same
-   query, filters and marks. Reopen with the shortcut and menu bar, then relaunch to
-   verify the choice persists. Clear the shortcut and check that menu bar access still works.
+   On a profile that previously used the two-column view, check that the shortcut
+   and menu bar both open Timeline with the saved preview preference and widths.
+   Clear the shortcut and check that menu bar access still works.
    Open Management from both entry points. Check independent search, group selection,
    date and source filters, preview and resizing. With disposable sample data, export
    several entries, confirm deletion and verify the paste panel reflects the change.

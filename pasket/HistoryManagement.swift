@@ -28,7 +28,7 @@ final class HistoryManagement {
     var period: Period = .all
     private(set) var references: [ClipboardHistoryReference] = []
     private(set) var summaries: [UUID: ClipboardItem] = [:]
-    private(set) var layout = ClipboardHistoryLayout([], style: .timeline)
+    private(set) var layout = ClipboardHistoryLayout([])
     private(set) var revision = UUID()
     private(set) var checked = Set<UUID>()
     private(set) var focus: UUID?
@@ -54,8 +54,7 @@ final class HistoryManagement {
             guard request == self.request(at: .now) else { return }
             references = snapshot.references
             summaries = Dictionary(uniqueKeysWithValues: snapshot.page.items.map { ($0.id, $0) })
-            layout = ClipboardHistoryLayout(references, at: .now, isSearch: !query.isEmpty,
-                                            style: .timeline, management: true)
+            layout = ClipboardHistoryLayout(references, management: true)
             checked.formIntersection(references.map(\.id))
             if let anchor, layout.entry(for: anchor) == nil { self.anchor = nil }
             if focus.flatMap({ layout.entry(for: $0) }) == nil { focus = references.first?.id }
@@ -65,7 +64,7 @@ final class HistoryManagement {
             self.error = error.localizedDescription
             references = []
             summaries = [:]
-            layout = ClipboardHistoryLayout([], style: .timeline)
+            layout = ClipboardHistoryLayout([])
             checked = []
             anchor = nil
             focus = nil

@@ -23,7 +23,7 @@ nonisolated struct ClipboardSearch {
         }
     }
 
-    // Zero excludes a record; higher ranks precede lower ranks before pagination.
+    // A positive rank includes the record at this search level. Timeline orders matches by copy time.
     func rank(fields: [String], imageText: @autoclosure () -> String = "") -> Double {
         guard !isEmpty else { return 3 }
         // Every field uses the same boundaries, including bodies containing several file paths.
@@ -51,7 +51,6 @@ nonisolated struct ClipboardSearch {
             totalGap += gap
         }
         // Keep every accepted ordinary subsequence below initials.
-        // Smaller total gaps yield higher scores; equal scores retain recency order.
         if usesSubsequence { return 1 / (Double(totalGap) + 2) }
         return usesInitials ? 1 : 2
     }

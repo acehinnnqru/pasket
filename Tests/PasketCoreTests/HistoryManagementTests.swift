@@ -28,7 +28,7 @@ struct HistoryManagementTests {
     @Test func timelinePreservesOrderThroughSearchExpansionAndPaging() async throws {
         let now = Date.now
         let entries = (0..<121).map { index in
-            // The literal phrase ranks above the split token match, even when older.
+            // Alternate split tokens and literal phrases across page boundaries.
             let text = index.isMultiple(of: 2) ? "blue \(index) moon" : "blue moon \(index)"
             return ClipboardItem.text(text, source: .unknown, at: now.addingTimeInterval(-Double(index * 1000)))
         }
@@ -37,21 +37,14 @@ struct HistoryManagementTests {
         try await withStore([initials] + entries) { store, _ in
             store.query = "blue moon"
             await store.flush()
-            #expect(store.historyReferences.first?.id == entries[1].id)
-            store.toggleMarks([entries[1].id, entries[3].id])
-            store.usesTimelineOrder = true
-            await store.flush()
             #expect(store.historyReferences.map(\.id) == entries.map(\.id))
+            store.toggleMarks([entries[1].id, entries[3].id])
             #expect(store.markedIDs == [entries[1].id, entries[3].id])
             await store.loadHistory(in: 107..<112)
             #expect(store.items.suffix(21).map(\.id) == entries.suffix(21).map(\.id))
             await store.loadBroaderMatches()
             #expect(store.historyReferences.map(\.id) == ([initials] + entries).map(\.id))
             #expect(store.selectedID == entries[1].id)
-            store.usesTimelineOrder = false
-            await store.flush()
-            #expect(store.historyReferences.first?.id == entries[1].id)
-            #expect(store.historyReferences.last?.id == initials.id)
             #expect(store.markedIDs == [entries[1].id, entries[3].id])
             #expect(store.query == "blue moon")
         }

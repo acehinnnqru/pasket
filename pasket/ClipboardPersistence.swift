@@ -332,10 +332,9 @@ actor ClipboardPersistence {
 
     func page(query: String = "", filter: ClipboardFilter = .all, source: HistorySourceKey? = nil,
               limit: Int = 50, offset: Int = 0,
-              level: ClipboardSearch.Level = .fuzzy, chronological: Bool = false) throws -> ClipboardPage {
+              level: ClipboardSearch.Level = .fuzzy) throws -> ClipboardPage {
         let database = try openDatabase()
-        let (clause, values, ordering) = try resultQuery(query, filter: filter, source: source, level: level,
-                                                         chronological: chronological, in: database)
+        let (clause, values, ordering) = try resultQuery(query, filter: filter, source: source, level: level, in: database)
         var items: [ClipboardItem] = []
         try database.query("SELECT summary FROM items" + clause + " ORDER BY " + ordering + " LIMIT ? OFFSET ?",
                            values + [.integer(max(0, limit)), .integer(max(0, offset))]) {
@@ -347,10 +346,10 @@ actor ClipboardPersistence {
                              textBytes: try database.integer("SELECT COALESCE(SUM(text_bytes), 0) FROM items"))
     }
 
-    // Index and summaries are read in one actor turn, using exactly the same ranking as pages.
+    // Index and summaries are read in one actor turn, using exactly the same ordering as pages.
     func resultSnapshot(query: String, filter: ClipboardFilter, source: HistorySourceKey? = nil, limit: Int,
                         retainingIDs: Set<UUID> = [], level: ClipboardSearch.Level = .fuzzy,
-                        chronological: Bool = false, since: Date? = nil) throws -> ClipboardResultSnapshot {
+                        since: Date? = nil) throws -> ClipboardResultSnapshot {
         let signposter = HistoryPerformance.signposter
         let interval = signposter.beginInterval("History Result Snapshot", id: signposter.makeSignpostID())
         var references: [ClipboardHistoryReference] = []
@@ -363,7 +362,7 @@ actor ClipboardPersistence {
         }
         let database = try openDatabase()
         let (clause, values, ordering) = try resultQuery(query, filter: filter, source: source, level: level,
-                                                         chronological: chronological, since: since, in: database)
+                                                         since: since, in: database)
         try database.query("SELECT id, copied_at, has_image_preview FROM items" + clause + " ORDER BY " + ordering, values) { row in
             try Task.checkCancellation()
             guard let id = UUID(uuidString: ClipboardDatabase.text(row, 0)) else {
@@ -405,7 +404,7 @@ actor ClipboardPersistence {
     }
 
     private func resultQuery(_ query: String, filter: ClipboardFilter, source: HistorySourceKey?, level: ClipboardSearch.Level,
-                             chronological: Bool, since: Date? = nil, in database: ClipboardDatabase)
+                             since: Date? = nil, in database: ClipboardDatabase)
         throws -> (String, [ClipboardDatabase.Value], String) {
         let search = ClipboardSearch(query, level: level)
         var predicates: [String] = []
@@ -432,8 +431,7 @@ actor ClipboardPersistence {
             predicates.append(rank + " > 0")
         }
         let clause = predicates.isEmpty ? "" : " WHERE " + predicates.joined(separator: " AND ")
-        let ranking = search.isEmpty || chronological ? "" : rank + " DESC, "
-        return (clause, values, ranking + "copied_at DESC, position DESC, id")
+        return (clause, values, "copied_at DESC, position DESC, id")
     }
 
     private func validate(_ history: ClipboardHistory) throws {

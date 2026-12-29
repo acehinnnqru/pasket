@@ -9,7 +9,7 @@ struct ClipboardHistoryViewportTests {
     @Test func nativeScrollbarKeepsItsRangeWhenDistantPlaceholdersLoad() async throws {
         _ = NSApplication.shared
         let model = ViewportFixture()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 292, height: 480),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: TimelineFrames.minimumWidth, height: 480),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -51,7 +51,7 @@ struct ClipboardHistoryViewportTests {
         _ = NSApplication.shared
         let model = ViewportFixture()
         model.canExpand = true
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 292, height: 480),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: TimelineFrames.minimumWidth, height: 480),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -81,7 +81,7 @@ struct ClipboardHistoryViewportTests {
 
 @MainActor @Observable private final class ViewportFixture {
     let references = (0..<1000).map { _ in ClipboardHistoryReference(id: UUID(), copiedAt: .now) }
-    var layout: ClipboardHistoryLayout { ClipboardHistoryLayout(references, query: "match") }
+    var layout: ClipboardHistoryLayout { ClipboardHistoryLayout(references) }
     let revision = UUID()
     var selectedID: UUID?
     var loaded = false

@@ -49,9 +49,6 @@ enum MotionOption: String, CaseIterable {
 final class AppearancePreferences {
     private(set) var appearance: AppearanceOption
     private(set) var motion: MotionOption
-    var historyLayout: HistoryPanelLayout {
-        didSet { defaults.set(historyLayout.rawValue, forKey: Self.layoutKey) }
-    }
     var keepTimelinePreviewOpen: Bool {
         didSet { defaults.set(keepTimelinePreviewOpen, forKey: Self.timelinePreviewKey) }
     }
@@ -74,16 +71,11 @@ final class AppearancePreferences {
     @ObservationIgnored private let defaults: UserDefaults
 
     private static let storageKey = "appearance"
-    // Keep the saved List or Timeline choice from versions with separate panel modes.
-    private static let layoutKey = "fullHistoryView"
     private static let timelinePreviewKey = "keepTimelinePreviewOpen"
     private static let motionKey = "motion"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        let legacy = defaults.string(forKey: "historyPanelLayout")
-        historyLayout = defaults.string(forKey: Self.layoutKey).flatMap(HistoryPanelLayout.init(rawValue:))
-            ?? (legacy == "standard" ? .list : .timeline)
         keepTimelinePreviewOpen = defaults.bool(forKey: Self.timelinePreviewKey)
         appearance = defaults.string(forKey: Self.storageKey).flatMap(AppearanceOption.init(rawValue:)) ?? .liquidGlass
         motion = defaults.string(forKey: Self.motionKey).flatMap(MotionOption.init(rawValue:)) ?? .system

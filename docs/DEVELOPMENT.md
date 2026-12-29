@@ -91,7 +91,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   Recorded combinations remain visible as drafts until **Save Shortcut** is clicked. Recording
   another combination replaces the draft; Cancel or Escape keeps the saved binding unchanged.
   Registration failures leave the dialog open without saving the candidate.
-- The search field receives focus whenever the panel opens. Search the complete saved content or
+- By default the search field receives focus whenever the panel opens. Search the complete saved content or
   source app and filter by type. Arrow keys and row clicks change the selected entry while keeping
   the search field focused, so you can continue typing immediately.
 - **Default mode** starts at Full. **Full view** selects Timeline (the default) or List.
@@ -101,23 +101,63 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   Compact checks the previous application's focused text range only
   when Accessibility is already trusted. It tries below the range, then above,
   and falls back to centering when placement is unavailable.
-- Compact and Timeline open without the split preview. The eye action opens it
-  while retaining search, filters and selection. **Escape** closes the preview
-  after leaving any active menu.
+- Compact and Timeline open without the split preview. The eye action or **v** in
+  Normal mode opens it while retaining search, filters and selection. **Escape**
+  closes the preview after leaving any active menu or Insert mode. In numbered
+  Timeline rows, the group control appears next to the first item's timestamp.
 - Timeline groups adjacent results within a local day, with at most one minute
   between neighbors and five minutes from first to last. The source filter resets
   on each presentation and when leaving Timeline. Sidebar counts cover all saved items. Filtering uses the
   stored bundle identifier, falling back to name only for records without one.
   Source attribution uses the existing capture metadata. Grouping follows the
   latest saved time for each distinct item. Search preserves the ranked order.
-- List groups history by local calendar dates under **Today**, **Yesterday**, **7 Days** (2–7 days
+- **Settings → History panel → Vim mode** is off by default. The switch saves immediately.
+  When enabled, each new presentation opens in Normal mode. Press **i** or click the search
+  area to enter Insert mode. Letters and digits now edit the query. **Escape** keeps the query
+  and returns to Normal mode. Another **Escape** dismisses history. Closing a menu restores
+  the mode it opened from. Keyboard commands are local to history and leave the configured
+  shortcuts, active dialogs and Live Text selection controls in place.
+- **Keymaps…** appears beside the enabled Vim mode switch. Click a binding to
+  record a letter, a letter with Shift or Control, or an unmodified punctuation
+  key such as **/**. The row selector accepts **1–9** or **Control-1–9**.
+  Return, Escape, Tab, Shift-Tab, arrows and numbered menu choices stay fixed.
+  **Escape** cancels recording first. **Cancel** discards the draft. **Save**
+  persists overrides, including individual resets and **Restore Defaults**.
+  Turning Vim mode off preserves the saved map.
+- List and menu actions can reuse keys. Move up and Move down apply to both.
+  Reassigning a key within the same context swaps the actions when unambiguous.
+  Active application shortcuts take priority and suppress conflicting hints.
+  The following shortcuts describe the defaults.
+- In Normal mode **j** moves down and **k** moves up. The arrow keys, **Tab**, **Shift-Tab**
+  and **Return** keep their usual functions. **1–9** select a single row for preview, replacing
+  any previous selection. The list shows up to nine complete rows in both Normal and Insert
+  modes. Only Normal mode numbers the rows. A failed row's number retries loading.
+  **b** requests broader matches when
+  available and **v** switches between a multi-selection and its focused preview.
+- In Normal mode **Control-D** moves down four entries and **Control-U** moves up
+  four. Both repeat when held. Paging keeps marks and preserves the selected
+  row's on-screen number when possible, even across dates or with a paste queue.
+  At either end, focus can continue moving to the first or last entry. Active custom
+  shortcuts take priority. Insert mode leaves these keys to the text editor.
+- Moving the wheel over the list changes the visible rows without changing the selection.
+  One tick moves one row. A burst accelerates to four rows per tick. Pausing or reversing
+  resets the speed. Precise scrolling accumulates trackpad movement into whole rows and
+  stops on finger lift. If the selection is offscreen, **j** resumes on the first visible
+  row and **k** on the last. Scrolling past the end can request broader search results.
+- **f** opens the type filter, **r** resets it, **o** opens Options and **m** opens More.
+  In a menu, use **j/k** and **Return** or the key shown beside an enabled action.
+  Menu shortcuts temporarily take the place of the row numbers. **Escape** backs out one level.
+  **Shift-D** deletes the selection, with confirmation for multiple entries. Holding it
+  does not repeat deletion. **c** toggles collection, **n** pastes the next queued item,
+  **x** cancels the queue, **t** dismisses a notification and **a** uses its action.
+- With Vim mode off, List groups history by local calendar dates under **Today**, **Yesterday**, **7 Days** (2–7 days
   ago), and **30 Days** (8–30 days ago). Earlier entries appear under **Older**; empty groups are hidden.
   While searching, a single **Search Results** group preserves relevance order across dates.
 - Click to select one entry, Command-click to toggle individual entries, and Shift-click to select
   a range across date groups. Command-Shift-click adds a range to existing selections. Shift-Up/Down
   extends or shrinks a range; plain arrows end the keyboard range while preserving mouse selections
   and Tab marks. Tab toggles a mark on the focused entry; a plain click replaces the selection.
-  Search keeps keyboard focus, including its normal Command-A behavior. Search and type filters
+  While editing, search keeps keyboard focus, including its normal Command-A behavior. Search and type filters
   remove hidden entries from selection.
   **Select Recent ⇧Tab** after the footer's navigation hint, or Shift-Tab with search focused, selects the latest batch
   of external copies captured since launch. A batch spans at most five minutes and ends at a gap
@@ -225,8 +265,9 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   complete Command-V sequence, including Command press and release, directly to the original
   process. Switching apps, reopening history, changing the clipboard, or pressing a modifier
   again during focus restoration cancels the pending paste.
-- **Escape** dismisses the panel. With the filter, paste-options, or **…** menu open, Escape first
-  closes that menu and restores search focus. All menus use the same custom appearance and support
+- **Escape** dismisses the panel from the default or Normal mode. With the filter, paste-options,
+  or **…** menu open, Escape first closes that menu and restores the previous keyboard mode.
+  All menus use the same custom appearance and support
   arrow keys and Return; clicking outside also closes them. Bottom menus open above their buttons.
 - Notices appear as floating toast cards above the footer without moving the history list.
   Cleanup confirmations disappear after four seconds; other transient messages after eight seconds.
@@ -663,7 +704,18 @@ For the desktop smoke test:
    reminders stop after relaunch, while revoked permissions still show their sections.
    Existing saved shortcuts must be preserved and skip unnecessary shortcut guidance.
    Dismiss history and copy `Pasket interaction check 2000` from a text editor.
-2. Use your configured history shortcut or the menu bar; the search field should accept typing immediately.
+2. With Vim mode off, open history using your shortcut or the menu bar. Search should accept typing immediately.
+   Enable Vim mode temporarily. In **Keymaps…**, assign **f** to Search and check Filter by type
+   changes to **i**. Choose **Control-1–9**, save, reopen and verify the keycaps and actions.
+   Cancel an edit, reopen, restore defaults and save. Verify **j/k** move the selection without typing and
+   **i** followed by `jk1` enters all three characters. Check Escape retains the query, then closes.
+   Reopen from Insert mode and confirm it starts in Normal mode. Turn the wheel one tick
+   and verify the preview stays put. Press **1** to select the former second row. Try a
+   fast burst, reverse direction and check the new numbers. Verify **Control-D** and
+   **Control-U** move four items with and without a paste queue. Check focus, marks
+   and numbering at both ends. Open **f** and use a numbered option,
+   then reset with **r**. Test **j/k**, Return and Escape in the menus. Disable Vim mode and
+   reopen to confirm search focus returns.
 3. Search `interaction check`, select the entry, and press Return.
 4. With event-posting permission granted, confirm the panel closes, the item is pasted exactly once
    at the original caret or selection, and continued typing stays in that input without clicking.
@@ -812,6 +864,7 @@ the updated desktop checks above have not yet been reported.
 - `ApplicationController.swift`: panel, settings, focus restoration, and termination handling.
 - `AppRelaunch.swift`: launches the current app again and waits for the previous process to exit.
 - `ContentView.swift`: search, filters, previews, and history controls.
+- `HistoryKeyboard.swift` defines the history keyboard modes and Normal-mode bindings.
 - `PasketToast.swift` and `PasketToastView.swift`: shared notifications, recovery actions, and floating toast presentation.
 - `SystemAccessController.swift`: permission dialogs requested by blocked user operations.
 - `ClipboardModels.swift`: versioned records, classification, fingerprints, and limits.

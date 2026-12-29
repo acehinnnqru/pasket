@@ -139,6 +139,11 @@ final class GlobalShortcutManager {
     private(set) var settingsShortcut: GlobalShortcut?
     private(set) var pinShortcut: GlobalShortcut?
     private(set) var pasteNextShortcut: GlobalShortcut?
+    var vimModeEnabled: Bool {
+        didSet { defaults.set(vimModeEnabled, forKey: Self.vimModeKey) }
+    }
+    private(set) var historyKeymap: HistoryKeymap
+    private var recordingHistoryKey = false
     private(set) var errorMessage: String?
     private(set) var isRecording = false
     private(set) var recordingAction: RecordingAction = .showHistory
@@ -171,6 +176,8 @@ final class GlobalShortcutManager {
     private static let settingsStorageKey = "openSettingsShortcut"
     private static let pinStorageKey = "pinShortcut"
     private static let pasteNextStorageKey = "pasteNextShortcut"
+    private static let vimModeKey = "historyVimModeEnabled"
+    private static let historyKeymapKey = "historyVimKeymap"
     private static let signature: OSType = 0x50534B54
 
     init(defaults: UserDefaults = .standard,
@@ -181,6 +188,8 @@ final class GlobalShortcutManager {
         self.defaults = defaults
         self.historyRegistration = historyRegistration
         self.historyUnregistration = historyUnregistration
+        vimModeEnabled = defaults.bool(forKey: Self.vimModeKey)
+        historyKeymap = HistoryKeymap(saved: defaults.dictionary(forKey: Self.historyKeymapKey) as? [String: String] ?? [:])
         self.queueRegistration = queueRegistration
         self.queueUnregistration = queueUnregistration
         for binding in Self.historyBindings {
@@ -263,13 +272,31 @@ final class GlobalShortcutManager {
 
     @discardableResult
     func handleHotKey(id: UInt32, pressed: Bool) -> Bool {
-        guard !isRecording, id != 0 else { return false }
+        guard !isRecording, !recordingHistoryKey, id != 0 else { return false }
         let binding = Self.historyBindings.first { historyRegistrations[$0.action]?.id == id }
         guard binding != nil || id == activePasteNextID else { return false }
         if !pressed { pressedIDs.remove(id); return true }
         guard pressedIDs.insert(id).inserted else { return true }
         if let binding { onInvoke?(binding.mode) } else { onPasteNext?() }
         return true
+    }
+
+    func saveHistoryKeymap(_ draft: HistoryKeymap) {
+        historyKeymap = draft
+        if draft.overrides.isEmpty { defaults.removeObject(forKey: Self.historyKeymapKey) }
+        else { defaults.set(draft.overrides, forKey: Self.historyKeymapKey) }
+    }
+
+    // Let the editor see a registered shortcut and report its owner without invoking it.
+    func setRecordingHistoryKey(_ recording: Bool) {
+        guard recordingHistoryKey != recording else { return }
+        recordingHistoryKey = recording
+        if recording {
+            unregisterHistoryShortcuts()
+            unregisterPasteNext()
+        } else if !isRecording {
+            restoreRegistration()
+        }
     }
 
     func beginRecording(_ action: RecordingAction = .showHistory) {
@@ -371,7 +398,7 @@ final class GlobalShortcutManager {
     }
 
     private func restoreRegistration() {
-        guard !isRecording else { return }
+        guard !isRecording, !recordingHistoryKey else { return }
         if handler != nil || historyRegistration != nil {
             for binding in Self.historyBindings {
                 if let shortcut = historyShortcuts[binding.action] {
@@ -493,7 +520,7 @@ final class GlobalShortcutManager {
     func setPasteQueueActive(_ active: Bool) -> Bool {
         pasteQueueIsActive = active
         if !active { unregisterPasteNext(); return true }
-        guard !isRecording, !pasteQueueIsSuspended, let pasteNextShortcut else { return true }
+        guard !isRecording, !recordingHistoryKey, !pasteQueueIsSuspended, let pasteNextShortcut else { return true }
         return registerPasteNext(pasteNextShortcut)
     }
 
@@ -505,7 +532,7 @@ final class GlobalShortcutManager {
     @discardableResult
     func resumePasteQueueShortcut() -> Bool {
         pasteQueueIsSuspended = false
-        guard pasteQueueIsActive, !isRecording, let pasteNextShortcut else { return true }
+        guard pasteQueueIsActive, !isRecording, !recordingHistoryKey, let pasteNextShortcut else { return true }
         return registerPasteNext(pasteNextShortcut)
     }
 

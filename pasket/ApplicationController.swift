@@ -231,12 +231,12 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 shortcuts: shortcuts,
                 pasteController: pasteController,
                 onDismiss: { [weak self] in self?.hidePanel() },
-                onPasteCopiedItem: { [weak self] in self?.pasteCopiedItem() },
+                onPasteCopiedItem: { [weak self] key in self?.pasteCopiedItem(invocationKeyCode: key) },
                 onOpenSettings: { [weak self] in self?.showSettings() },
                 onPin: { [weak self] in Task { await self?.pinSelection() } },
                 onSaveImage: { [weak self] image in Task { await self?.saveImage(image) } },
-                onStartPasteQueue: { [weak self] items in self?.startPasteQueue(items) },
-                onPasteNext: { [weak self] in self?.pasteNextQueuedItem() },
+                onStartPasteQueue: { [weak self] items, key in self?.startPasteQueue(items, invocationKeyCode: key) },
+                onPasteNext: { [weak self] key in self?.pasteNextQueuedItem(invocationKeyCode: key) },
                 onRelaunch: { [weak self] in self?.requestRelaunch() },
                 presentation: historyPanel,
                 onExpand: { [weak self] expanded in self?.resizeCompactPanel(expanded: expanded) }
@@ -393,23 +393,24 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func pasteCopiedItem() {
+    private func pasteCopiedItem(invocationKeyCode: UInt32?) {
         let target = previousApplication.map { pasteTarget($0) }
         let presentation = store.presentationID
         guard let changeCount = store.copiedChangeCount else { return }
         Task {
             guard store.presentationID == presentation, panel?.isVisible == true else { return }
-            await pasteController.paste(to: target, expectedChangeCount: changeCount) { [weak self] in self?.hidePanel() }
+            await pasteController.paste(to: target, invocationKeyCode: invocationKeyCode,
+                                        expectedChangeCount: changeCount) { [weak self] in self?.hidePanel() }
         }
     }
 
-    private func startPasteQueue(_ items: [ClipboardItem]) {
+    private func startPasteQueue(_ items: [ClipboardItem], invocationKeyCode: UInt32?) {
         guard !store.isDebugMode, !store.isCopying, !store.isSearching,
               store.pasteQueue.start(items) else { return }
-        pasteNextQueuedItem()
+        pasteNextQueuedItem(invocationKeyCode: invocationKeyCode)
     }
 
-    func pasteNextQueuedItem() {
+    func pasteNextQueuedItem(invocationKeyCode panelKey: UInt32? = nil) {
         guard imageSavePanel == nil, !shortcuts.isRecording, !store.pasteQueue.isPasting,
               store.pasteQueue.checkClipboard(), store.systemAccess.request == nil else { return }
         let application = panel?.isVisible == true ? previousApplication : NSWorkspace.shared.frontmostApplication
@@ -422,7 +423,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         }
         let target = pasteTarget(application)
         guard resumePasteQueueShortcut() else { return }
-        let invocationKeyCode = shortcuts.pasteNextShortcut?.keyCode
+        let invocationKeyCode = panelKey ?? shortcuts.pasteNextShortcut?.keyCode
         let presentation = store.presentationID
         Task {
             let delivered = await store.pasteQueue.advance(copy: { [self] id, isCurrent in

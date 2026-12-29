@@ -2,6 +2,8 @@ import SwiftUI
 
 struct PasketToastOverlay: View {
     @Bindable var center: PasketToastCenter
+    var showsShortcuts = false
+    @Environment(\.historyKeymap) private var keymap
     var onAction: (PasketToast.Action) -> Void
     @Environment(\.pasketReduceMotion) private var reduceMotion
     @State private var isHovered = false
@@ -56,15 +58,23 @@ struct PasketToastOverlay: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let action = toast.action {
-                    Button(action.title) { onAction(action) }
-                        .buttonStyle(PasketButtonStyle(hasBackground: true))
-                        .font(.system(size: 12, weight: .medium))
-                        .padding(.top, 5)
+                    Button { onAction(action) } label: {
+                        HStack(spacing: 6) {
+                            Text(action.title)
+                            if showsShortcuts, let key = keymap.hint(.noticeAction) { ShortcutKeycap(key: key) }
+                        }
+                    }
+                    .buttonStyle(PasketButtonStyle(hasBackground: true))
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.top, 5)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            PasketCloseButton(title: "Dismiss notification", help: "Dismiss notification") {
-                center.dismiss(id: toast.id)
+            HStack(spacing: 4) {
+                if showsShortcuts, let key = keymap.hint(.dismissNotice) { ShortcutKeycap(key: key) }
+                PasketCloseButton(title: "Dismiss notification", help: "Dismiss notification") {
+                    center.dismiss(id: toast.id)
+                }
             }
         }
         .padding(14)

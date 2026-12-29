@@ -159,3 +159,42 @@ struct TimelineRail: ViewModifier {
             }
     }
 }
+
+// Inline group controls leave every numbered position available to the keyboard.
+struct HistoryBatchTime: View {
+    let reference: ClipboardHistoryReference
+    let ids: [UUID]
+    let isMarked: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(reference.copiedAt, format: .dateTime.month().day()).foregroundStyle(.secondary)
+                Text(reference.copiedAt, format: .dateTime.hour().minute())
+            }
+            .font(.system(size: 11)).monospacedDigit()
+            .frame(width: 66, alignment: .trailing)
+            Group {
+                if ids.first == reference.id {
+                    if ids.count > 1 {
+                        Button(action: toggle) {
+                            Image(systemName: isMarked ? "checkmark.circle.fill" : "circle.dotted")
+                                .frame(width: 14, height: 16)
+                        }
+                        .buttonStyle(PasketButtonStyle(isActive: isMarked))
+                        .controlSize(.small).focusable(false)
+                        .help(isMarked ? "Deselect group" : "Select group of \(ids.count) items")
+                        .accessibilityLabel(isMarked ? "Deselect group" : "Select group of \(ids.count) items")
+                    } else {
+                        Circle().fill(Color.accentColor).frame(width: 8, height: 8)
+                    }
+                } else {
+                    Rectangle().fill(Color.secondary.opacity(0.22)).frame(width: 1)
+                        .padding(.vertical, -ClipboardHistoryLayout.spacing / 2)
+                }
+            }
+            .frame(width: 32)
+        }
+    }
+}

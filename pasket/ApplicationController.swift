@@ -455,6 +455,44 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         return true
     }
 
+    func showAbout() {
+        guard imageSavePanel == nil, panel?.attachedSheet == nil else { return }
+        shortcuts.suspendPasteQueueShortcut()
+        if panel?.isVisible == true { hidePanel(restorePreviousApplication: false) }
+        // Wait for menu tracking to finish before activating the app.
+        DispatchQueue.main.async {
+            let application = NSApplication.shared
+            application.unhide(nil)
+            let version = AppVersion.current
+            application.orderFrontStandardAboutPanel(options: [
+                .applicationName: "Pasket",
+                .applicationVersion: version.release,
+                .version: version.displayedBuild,
+                .credits: Self.aboutCredits(publishedAt: version.publishedAt)
+            ])
+            application.activate()
+        }
+    }
+
+    private static func aboutCredits(publishedAt: Date?) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.paragraphSpacing = 6
+        let credits = NSMutableAttributedString()
+        if let publishedAt {
+            let date = publishedAt.formatted(date: .abbreviated, time: .omitted)
+            credits.append(NSAttributedString(string: "Released \(date)\n", attributes: [
+                .foregroundColor: NSColor.secondaryLabelColor
+            ]))
+        }
+        credits.append(NSAttributedString(string: "View on GitHub", attributes: [
+            .link: URL(string: "https://github.com/acehinnnqru/pasket")!
+        ]))
+        credits.addAttributes([.paragraphStyle: paragraph, .font: NSFont.systemFont(ofSize: 12)],
+                              range: NSRange(location: 0, length: credits.length))
+        return credits
+    }
+
     func showSettings() {
         guard imageSavePanel == nil else { return }
         guard setupWindow == nil else { showSetup(); return }

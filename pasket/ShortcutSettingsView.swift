@@ -59,7 +59,9 @@ struct ShortcutSettingsView: View {
                 Image(systemName: "checkmark.circle")
                 Text("Shortcuts save only after confirmation.")
                 Spacer()
-                Text("Pasket")
+                Text("Pasket \(AppVersion.current.displayString)")
+                    .accessibilityLabel("Pasket version \(AppVersion.current.displayString)")
+                    .accessibilityIdentifier("settingsAppVersion")
             }
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
@@ -1715,7 +1717,7 @@ struct UpdateSettingsView: View {
                 )
                 .disabled(updates.sessionInProgress)
                 Divider().opacity(0.35)
-                SettingsControlRow(title: "Version \(updates.currentVersion)",
+                SettingsControlRow(title: "Version \(AppVersion.current.displayString)",
                                    detail: updates.availableVersion.map { "Version \($0) is available." }
                                        ?? (updates.channel.includesBeta ? "Stable and beta updates" : "Stable updates only")) {
                     Button("Check for Updates…", action: updates.checkForUpdates)

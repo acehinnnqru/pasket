@@ -45,14 +45,9 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     @Published private(set) var canCheck = false
     @Published private(set) var sessionInProgress = false
     @Published private(set) var availableVersion: String?
-    let currentVersion: String
 
     private override init() {
-        let info = Bundle.main.infoDictionary ?? [:]
-        let release = info["PasketRelease"] as? String ?? "Unknown"
-        let build = info["CFBundleVersion"] as? String ?? "?"
-        currentVersion = "\(release) (\(build))"
-        channel = UpdateChannel(release: release)
+        channel = UpdateChannel(release: AppVersion.current.release)
         super.init()
     }
 
@@ -83,6 +78,14 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
 
     func allowedChannels(for updater: SPUUpdater) -> Set<String> {
         channel.allowedChannels
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishLoading appcast: SUAppcast) {
+        guard appcast.signingValidationStatus == .succeeded else { return }
+        AppVersion.current.recordPublicationDates(appcast.items.compactMap { item in
+            guard let date = item.date else { return nil }
+            return (item.displayVersionString, item.versionString, date)
+        })
     }
 
     func checkForUpdates() {

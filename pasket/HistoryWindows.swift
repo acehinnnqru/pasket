@@ -17,19 +17,8 @@ final class HistoryWindows {
 
     func position(_ panel: NSPanel, in screen: CGRect) {
         self.panel = panel
-        if appearance.historyLayout == .timeline {
-            apply(TimelineFrames(in: screen, width: appearance.timelineWidth,
-                                 previewWidth: appearance.timelinePreviewWidth))
-        } else {
-            hidePreview()
-            frames = nil
-            panel.setFrame(HistoryPanelLayout.frame(in: screen), display: true)
-        }
-    }
-
-    func layoutChanged() {
-        guard let panel, let screen = panel.screen else { return }
-        position(panel, in: screen.visibleFrame)
+        apply(TimelineFrames(in: screen, width: appearance.timelineWidth,
+                             previewWidth: appearance.timelinePreviewWidth))
     }
 
     private func apply(_ frames: TimelineFrames) {
@@ -47,7 +36,7 @@ final class HistoryWindows {
     }
 
     func present<Detail: View>(_ detail: Detail) {
-        guard let panel, panel.isVisible, let frames, appearance.historyLayout == .timeline else { return }
+        guard let panel, panel.isVisible, let frames else { return }
         if let host = child?.contentView as? NSHostingView<Detail> {
             host.rootView = detail
             return
@@ -77,7 +66,7 @@ final class HistoryWindows {
     func resetWidth(preview: Bool) {
         if preview { appearance.timelinePreviewWidth = TimelineFrames.defaultPreviewWidth }
         else { appearance.timelineWidth = TimelineFrames.defaultWidth }
-        layoutChanged()
+        if let panel, let screen = panel.screen { position(panel, in: screen.visibleFrame) }
     }
 
     func resize(preview: Bool, left: Bool, to x: CGFloat, finished: Bool) {

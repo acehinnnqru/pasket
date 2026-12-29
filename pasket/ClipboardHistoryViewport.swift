@@ -11,7 +11,7 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
     var loadBroaderMatches: () async -> Void = {}
     @ViewBuilder var footer: () -> Footer
     @ViewBuilder var row: (ClipboardHistoryLayout.Entry) -> Row
-    @State private var viewport = CGRect(x: 0, y: 0, width: 292, height: 600)
+    @State private var viewport = CGRect(x: 0, y: 0, width: TimelineFrames.defaultWidth, height: TimelineFrames.height)
     @State private var position = ScrollPosition(edge: .top)
     @State private var isUserScrolling = false
     @State private var expansionRequested = false
@@ -43,7 +43,7 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
                 .frame(height: layout.height, alignment: .topLeading)
                 if canLoadBroaderMatches {
                     footer()
-                        .frame(height: ClipboardHistoryLayout.rowHeight)
+                        .frame(height: ClipboardHistoryLayout.footerHeight)
                 }
             }
         }
@@ -64,8 +64,7 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
         }
         .focusable(false)
         .onChange(of: selectedID) { revealSelection() }
-        .onChange(of: layout.style) { revealSelection() }
-        // A new sort order or a wider search can move the same selected item to another page.
+        // A wider search can move the same selected item to another page.
         .onChange(of: selectedID.flatMap { layout.entry(for: $0)?.y }) {
             if isSearchingHistory && !isUserScrolling { revealSelection() }
         }

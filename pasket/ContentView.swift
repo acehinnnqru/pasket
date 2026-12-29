@@ -17,11 +17,9 @@ struct ContentView: View {
     var onRelaunch: () -> Void = {}
     let appearance: AppearancePreferences
     var historyWindows: HistoryWindows?
-    private var layout: HistoryPanelLayout { appearance.historyLayout }
     @State private var isCompactTimeline = false
     @State private var timelinePreview = TimelinePreview()
     @State private var hoverDetail: ClipboardItem?
-    private var isTimeline: Bool { layout == .timeline }
 
     private struct PreviewIdentity: Hashable {
         let id: UUID
@@ -44,7 +42,6 @@ struct ContentView: View {
 
     private var previewItem: ClipboardItem? {
         guard store.isPresented else { return nil }
-        if !isTimeline { return store.selectedItem }
         guard !isDialogPresented,
               let id = timelinePreview.displayedID(focus: store.selectedID, pinned: appearance.keepTimelinePreviewOpen)
         else { return nil }
@@ -59,7 +56,6 @@ struct ContentView: View {
     }
 
     private enum HistoryMenu { case filter, options, more }
-    private static let listWidth: CGFloat = 292
 
     @FocusState private var searchFocused: Bool
     @State private var editingPresentation: UUID?
@@ -72,7 +68,6 @@ struct ContentView: View {
     @State private var showsSearchProgress = false
     @State private var pendingDeletion: Set<UUID> = []
     @State private var isConfirmingDeletion = false
-    @State private var isInspectingSelection = false
     @State private var pasteFeedback = 0
     @State private var isOptionHeld = false
     @State private var pasteControlFrame: CGRect = .zero
@@ -197,8 +192,6 @@ struct ContentView: View {
         }
     }
 
-    private var inlineNotice: Bool { isTimeline && shortcuts.vimModeEnabled }
-
     private var notices: some View {
         PasketToastOverlay(center: store.toasts, showsShortcuts: isNormalMode && !isMenuPresented,
                            onAction: handleToastAction)
@@ -212,7 +205,7 @@ struct ContentView: View {
                 Divider().opacity(0.5)
             }
             contentArea
-            if inlineNotice { notices.fixedSize(horizontal: false, vertical: true) }
+            if shortcuts.vimModeEnabled { notices.fixedSize(horizontal: false, vertical: true) }
             footer
         }
         .buttonStyle(PasketButtonStyle())
@@ -304,16 +297,14 @@ struct ContentView: View {
             }
         }
         .modifier(PasketSurface())
-        .frame(minWidth: isTimeline ? TimelineFrames.minimumWidth : HistoryPanelLayout.size.width, minHeight: 480)
+        .frame(minWidth: TimelineFrames.minimumWidth, minHeight: 480)
         .onGeometryChange(for: Bool.self) { $0.size.width < 760 } action: { isCompactTimeline = $0 }
         .background { floatingPreview }
-        .modifier(HistoryResizeEdges(windows: isTimeline ? historyWindows : nil))
+        .modifier(HistoryResizeEdges(windows: historyWindows))
         .coordinateSpace(name: "clipboardPanel")
         .overlay(alignment: .bottom) {
-            if !inlineNotice {
-                notices
-                    .padding(.leading, shortcuts.vimModeEnabled ? Self.listWidth : 0)
-                    .padding(.bottom, 56)
+            if !shortcuts.vimModeEnabled {
+                notices.padding(.bottom, 56)
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -429,9 +420,7 @@ struct ContentView: View {
             if store.canLoadBroaderMatches, !store.isLoadingBroaderMatches, !store.isSearching {
                 Task { await store.loadBroaderMatches() }
             }
-        case .inspect:
-            if isTimeline { togglePreview() }
-            else if store.selectedIDs.count > 1 { isInspectingSelection.toggle() }
+        case .inspect: togglePreview()
         case .pasteNext:
             if store.pasteQueue.isActive, !store.pasteQueue.isPasting, !store.isCopying {
                 onPasteNext(UInt32(event.keyCode))
@@ -449,7 +438,7 @@ struct ContentView: View {
     }
 
     private var canPreviewAutomatically: Bool {
-        isTimeline && store.isPresented && !appearance.keepTimelinePreviewOpen
+        store.isPresented && !appearance.keepTimelinePreviewOpen
             && !isMenuPresented && !isDialogPresented && !store.isSearching
     }
 
@@ -459,7 +448,7 @@ struct ContentView: View {
     }
 
     private func togglePreview() {
-        guard isTimeline, appearance.keepTimelinePreviewOpen || store.selectedID != nil else { return }
+        guard appearance.keepTimelinePreviewOpen || store.selectedID != nil else { return }
         timelinePreview.cancelAutomatic()
         appearance.keepTimelinePreviewOpen.toggle()
         previewTextSelection = nil
@@ -469,7 +458,7 @@ struct ContentView: View {
     @ViewBuilder
     private var floatingPreview: some View {
         if let historyWindows {
-            TimelinePreviewHost(windows: historyWindows, detail: (isTimeline ? previewItem : nil).map { item in
+            TimelinePreviewHost(windows: historyWindows, detail: previewItem.map { item in
                 itemPreview(for: item)
                     .id(item.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -506,13 +495,6 @@ struct ContentView: View {
         .onChange(of: canPreviewAutomatically) {
             if !canPreviewAutomatically { timelinePreview.cancelAutomatic() }
         }
-        .onChange(of: layout) {
-            timelinePreview.cancelAutomatic()
-            historyWindows?.layoutChanged()
-            previewTextSelection = nil
-            isInspectingSelection = false
-            dismissMenus()
-        }
         .task(id: store.isSearching) {
             showsSearchProgress = false
             guard store.isSearching else { return }
@@ -532,7 +514,6 @@ struct ContentView: View {
             textSeparator = .newline
             mergeLayout = nil
             mergeStyle = ClipboardImageMergeStyle()
-            isInspectingSelection = false
             isConfirmingDeletion = false
             pendingDeletion = []
             if isShowingQueueSetup {
@@ -553,7 +534,6 @@ struct ContentView: View {
     private var historySurface: some View {
         historyContent
         .onChange(of: store.selectedIDs) {
-            isInspectingSelection = false
             mergeLayout = nil
             mergeStyle = ClipboardImageMergeStyle()
             if presentedMenu == .options { dismissMenus() }
@@ -784,30 +764,6 @@ struct ContentView: View {
             .accessibilityValue(filtered ? title : store.filter.title)
             .accessibilityHint("Show content types and source apps")
             .help(filtered ? title : "Filter by content type and source app")
-            Divider().frame(height: 16).padding(.horizontal, 4)
-            HStack(spacing: 2) {
-                ForEach(HistoryPanelLayout.allCases, id: \.self) { view in
-                    let active = layout == view
-                    Button {
-                        if !active {
-                            store.usesTimelineOrder = view == .timeline
-                            appearance.historyLayout = view
-                        }
-                        restoreSearchFocus()
-                    } label: {
-                        Image(systemName: view == .timeline ? "clock" : "list.bullet")
-                            .font(.system(size: 14)).frame(width: 16, height: 18)
-                    }
-                    .buttonStyle(PasketButtonStyle(isActive: active))
-                    .focusable(false)
-                    .accessibilityLabel(view.title)
-                    .accessibilityAddTraits(active ? .isSelected : [])
-                    .help(view.title)
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("History view")
-            .accessibilityIdentifier("fullHistoryView")
         }
         .fixedSize()
     }
@@ -819,13 +775,7 @@ struct ContentView: View {
             } else if store.filteredItems.isEmpty {
                 emptyState
             } else {
-                HStack(spacing: 0) {
-                    historyList.frame(width: isTimeline ? nil : Self.listWidth)
-                    if !isTimeline {
-                        Divider().opacity(0.45)
-                        preview.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
+                historyList
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -865,7 +815,7 @@ struct ContentView: View {
         }
         Group {
             if shortcuts.vimModeEnabled {
-                let timeline = isTimeline ? store.historyLayout(at: .now, style: .timeline) : nil
+                let timeline = store.historyLayout()
                 HistoryRowList(items: store.historyReferences, selectedID: store.selectedID, revision: revision,
                                window: $rowWindow, acceptsScroll: !isMenuPresented && !isDialogPresented
                                    && !store.isSearching && selectedPreviewText == nil,
@@ -873,7 +823,7 @@ struct ContentView: View {
                                expand: { await store.loadBroaderMatches() },
                                footer: { broaderMatchesButton }) { reference, number in
                     HStack(spacing: 8) {
-                        if let ids = timeline?.batch(containing: reference.id) {
+                        if let ids = timeline.batch(containing: reference.id) {
                             HistoryBatchTime(reference: reference, ids: ids, isMarked: marked.isSuperset(of: ids)) {
                                 toggleMarks(ids)
                             }
@@ -884,7 +834,7 @@ struct ContentView: View {
                 }
             } else {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    let rows = store.historyLayout(at: context.date, style: layout)
+                    let rows = store.historyLayout()
                     ClipboardHistoryViewport(layout: rows,
                                              selectedID: store.selectedID, revision: revision, load: load,
                                              isSearchingHistory: !store.query.isEmpty,
@@ -893,14 +843,6 @@ struct ContentView: View {
                                              loadBroaderMatches: { await store.loadBroaderMatches() },
                                              footer: { broaderMatchesButton }) { entry in
                         switch entry.id {
-                        case .header(let period):
-                            Text(period.rawValue)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 9)
-                                .padding(.top, entry.y == ClipboardHistoryLayout.inset ? 4 : 18)
-                                .padding(.bottom, 5)
-                                .accessibilityAddTraits(.isHeader)
                         case .day(let date):
                             TimelineDateHeading(date: date, now: context.date)
                         case .batch:
@@ -930,7 +872,7 @@ struct ContentView: View {
     }
 
     private func pastePositions(for marks: Set<UUID>) -> [UUID: Int] {
-        guard isTimeline, !marks.isEmpty else { return [:] }
+        guard !marks.isEmpty else { return [:] }
         let selected = store.selectedIDs
         let ids = store.historyReferences.compactMap { selected.contains($0.id) ? $0.id : nil }
         var result: [UUID: Int] = [:]
@@ -945,22 +887,17 @@ struct ContentView: View {
         restoreSearchFocus()
     }
 
-    @ViewBuilder
     private func historyCell(id: UUID, item: ClipboardItem?, number: String?, order: Int?, tile: Bool = false) -> some View {
-        if !isTimeline {
-            historyRow(id: id, item: item, number: number)
-        } else {
-            MarkableHistoryCell(order: order, tile: tile, hasMarks: !store.markedIDs.isEmpty,
-                                isSearching: store.isSearching, toggle: { toggleMarks([id]) }) {
-                historyRow(id: id, item: item, number: number, tile: tile)
-            }
-            .onHover { hovering in
-                guard canPreviewAutomatically, item != nil else { return }
-                if hovering { timelinePreview.move(to: .hover(id)) }
-                else { timelinePreview.leave(id) }
-            }
-            .onDisappear { timelinePreview.leave(id) }
+        MarkableHistoryCell(order: order, tile: tile, hasMarks: !store.markedIDs.isEmpty,
+                            isSearching: store.isSearching, toggle: { toggleMarks([id]) }) {
+            historyRow(id: id, item: item, number: number, tile: tile)
         }
+        .onHover { hovering in
+            guard canPreviewAutomatically, item != nil else { return }
+            if hovering { timelinePreview.move(to: .hover(id)) }
+            else { timelinePreview.leave(id) }
+        }
+        .onDisappear { timelinePreview.leave(id) }
     }
 
     private var broaderMatchesButton: some View {
@@ -1032,7 +969,7 @@ struct ContentView: View {
                                && store.selectedIDs.contains(item.id)),
                        pasteFeedback: pasteFeedback, number: number, thumbnail: store.thumbnails[item.id],
                        isUnavailable: store.unavailableItems.contains(item.id),
-                       layout: layout, tile: tile, query: store.query)
+                       tile: tile, query: store.query)
         }
         .buttonStyle(HistoryRowButtonStyle())
         .focusable(false)
@@ -1060,95 +997,41 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder
-    private var preview: some View {
-        if store.selectedIDs.count > 1 {
-            VStack(alignment: .leading, spacing: 12) {
-                if isInspectingSelection {
-                    Button { isInspectingSelection = false } label: {
-                        HStack(spacing: 6) {
-                            Text("Back to \(store.selectedIDs.count) Selected")
-                            commandHint(.inspect)
-                        }
-                    }
-                    .buttonStyle(PasketButtonStyle())
-                    itemPreview(for: store.selectedItem)
-                } else {
-                    Text("\(store.selectedIDs.count) Items Selected")
-                        .font(.system(size: 17, weight: .semibold))
-                    Text(reversePasteOrder ? "Items will paste from bottom to top. Select an item below to inspect it."
-                         : "Items will paste from top to bottom. Select an item below to inspect it.")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(orderedSelectedItems.enumerated()), id: \.element.id) { index, item in
-                                Button {
-                                    store.focusSelection(item.id)
-                                    isInspectingSelection = true
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
-                                        Image(systemName: item.kind.symbol)
-                                        Text(store.captureFilters.displayTitle(for: item))
-                                            .lineLimit(2).multilineTextAlignment(.leading)
-                                        Spacer(minLength: 0)
-                                        if store.selectedID == item.id { commandHint(.inspect) }
-                                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                                }
-                                .buttonStyle(PasketButtonStyle())
-                            }
-                        }
-                    }
-                }
-            }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        } else {
-            itemPreview(for: store.selectedItem)
-        }
-    }
-
-    @ViewBuilder
-    private func itemPreview(for item: ClipboardItem?) -> some View {
-        if let item {
-            VStack(alignment: .leading, spacing: 16) {
-                Group {
-                    switch item.kind {
-                    case .image:
+    private func itemPreview(for item: ClipboardItem) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Group {
+                switch item.kind {
+                case .image:
+                    imagePreview(for: item)
+                case .file:
+                    if item.hasImagePreview {
                         imagePreview(for: item)
-                    case .file:
-                        if item.hasImagePreview {
-                            imagePreview(for: item)
-                        } else {
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 12) {
-                                    ForEach(Array(item.files.enumerated()), id: \.offset) { _, file in
-                                        Label(file.name, systemImage: "doc")
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                            .help(file.name)
-                                    }
-                                }
-                                .font(.system(size: 14))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    default:
+                    } else {
                         ScrollView {
-                            ClipboardTextPreview(text: item.content,
-                                                 mask: store.captureFilters.maskPasswords ? item.passwordMask : nil)
+                            VStack(alignment: .leading, spacing: 12) {
+                                ForEach(Array(item.files.enumerated()), id: \.offset) { _, file in
+                                    Label(file.name, systemImage: "doc")
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .help(file.name)
+                                }
+                            }
+                            .font(.system(size: 14))
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
+                default:
+                    ScrollView {
+                        ClipboardTextPreview(text: item.content,
+                                             mask: store.captureFilters.maskPasswords ? item.passwordMask : nil)
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .layoutPriority(1)
-                information(for: item)
             }
-            .padding(20)
-        } else {
-            ContentUnavailableView("Select an item", systemImage: "clipboard",
-                description: Text("Choose a history item to preview its contents."))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .layoutPriority(1)
+            information(for: item)
         }
+        .padding(20)
     }
 
     private func imagePreview(for item: ClipboardItem) -> some View {
@@ -1343,33 +1226,21 @@ struct ContentView: View {
                     .help("Change history limits in Settings → History. New text entries are limited to \(store.retentionSettings.maximumTextCharacters.formatted()) characters.")
             }
             Spacer()
-            if keyboardMode == .standard && layout == .list {
-                ViewThatFits(in: .horizontal) {
-                    Text("↑ ↓ Navigate · Tab Select / Deselect").fixedSize()
-                    Text("↑ ↓ · Tab").fixedSize()
-                }
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .help("Use arrow keys to move focus. Press Tab to select or deselect the focused item.")
-                .accessibilityLabel("Use arrow keys to navigate and Tab to select or deselect")
-            }
             selectRecentControl
-            if layout == .timeline {
-                let pinned = appearance.keepTimelinePreviewOpen
-                Button(action: togglePreview) {
-                    HStack(spacing: 6) {
-                        Image(systemName: pinned ? "eye.fill" : "eye")
-                        commandHint(.inspect)
-                    }
+            let pinned = appearance.keepTimelinePreviewOpen
+            Button(action: togglePreview) {
+                HStack(spacing: 6) {
+                    Image(systemName: pinned ? "eye.fill" : "eye")
+                    commandHint(.inspect)
                 }
-                .buttonStyle(PasketButtonStyle(isActive: pinned))
-                .focusable(false).fixedSize()
-                .disabled(!pinned && store.selectedID == nil)
-                .help(pinned ? "Return to automatic previews" : "Keep the preview open whenever you open Timeline")
-                .accessibilityLabel(pinned ? "Unpin Preview" : "Keep Preview Open")
-                .accessibilityAddTraits(pinned ? .isSelected : [])
-                .accessibilityIdentifier("toggleHistoryPreview")
             }
+            .buttonStyle(PasketButtonStyle(isActive: pinned))
+            .focusable(false).fixedSize()
+            .disabled(!pinned && store.selectedID == nil)
+            .help(pinned ? "Return to automatic previews" : "Keep the preview open whenever you open Timeline")
+            .accessibilityLabel(pinned ? "Unpin Preview" : "Keep Preview Open")
+            .accessibilityAddTraits(pinned ? .isSelected : [])
+            .accessibilityIdentifier("toggleHistoryPreview")
             if store.selectedIDs.count > 1 {
                 Text("\(store.selectedIDs.count) Selected")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -1379,11 +1250,7 @@ struct ContentView: View {
                 restoreSearchFocus()
             } label: {
                 HStack(spacing: 6) {
-                    if layout == .timeline || store.selectedIDs.count > 1 || isNormalMode {
-                        Image(systemName: "trash").frame(width: 16)
-                    } else {
-                        Label("Delete Selected", systemImage: "trash")
-                    }
+                    Image(systemName: "trash").frame(width: 16)
                     commandHint(.delete)
                 }
             }
@@ -1417,13 +1284,13 @@ struct ContentView: View {
                     toggleMenu(.options)
                 } label: {
                     HStack(spacing: 6) {
-                        if !isTimeline || (!isNormalMode && !isCompactTimeline) { Text("Options") }
+                        if !isNormalMode && !isCompactTimeline { Text("Options") }
                         if isNormalMode && keymap.hint(.options) != nil { commandHint(.options) }
                         else { Text("⌥").foregroundStyle(.secondary) }
                     }
                     .font(.system(size: 12, weight: .medium))
                 }
-                .buttonStyle(PasketButtonStyle(isProminent: !isTimeline, isActive: presentedMenu == .options))
+                .buttonStyle(PasketButtonStyle(isActive: presentedMenu == .options))
                 .focusable(false)
                 .fixedSize()
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("clipboardPanel")) } action: { pasteControlFrame = $0 }
@@ -2303,13 +2170,10 @@ struct HistoryRow: View {
     @Environment(\.historyNormalMode) private var normalMode
     var thumbnail: NSImage?
     var isUnavailable = false
-    var layout: HistoryPanelLayout = .list
     var tile = false
     var query = ""
     @State private var isHovered = false
     @Environment(\.pasketReduceMotion) private var reduceMotion
-
-    private var iconSize: CGFloat { layout == .list ? 30 : 24 }
 
     private var imageTile: some View {
         ZStack {
@@ -2344,44 +2208,23 @@ struct HistoryRow: View {
         HStack(spacing: 9) {
             ZStack {
                 if let thumbnail {
-                    if layout == .list {
-                        ClipboardImageCanvas(image: thumbnail)
-                    } else {
-                        Image(nsImage: thumbnail).resizable().scaledToFit()
-                    }
+                    Image(nsImage: thumbnail).resizable().scaledToFit()
                 } else {
                     Image(systemName: item.hasImagePreview ? "photo" : isUnavailable ? "exclamationmark.triangle" : item.kind.symbol)
                 }
             }
-                .font(.system(size: layout == .timeline ? 13 : 15))
-                .foregroundStyle(.secondary)
-                .frame(width: iconSize, height: iconSize)
-                .background {
-                    if thumbnail == nil && layout != .timeline {
-                        PasketShape.control.fill(.quaternary.opacity(0.5))
-                    }
-                }
-                .transaction { transaction in
-                    transaction.animation = nil
-                    transaction.disablesAnimations = true
-                }
-            if layout == .list {
-                VStack(alignment: .leading, spacing: 3) {
-                    highlighted(title).font(.system(size: 13)).lineLimit(1)
-                    Text("\(item.source.name) · \(item.copiedAt.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            } else {
-                highlighted(title).font(.system(size: 13)).lineLimit(1)
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .frame(width: 24, height: 24)
+            .transaction { transaction in
+                transaction.animation = nil
+                transaction.disablesAnimations = true
             }
+            highlighted(title).font(.system(size: 13)).lineLimit(1)
             Spacer(minLength: 0)
-            if layout == .timeline {
-                highlighted(item.source.name).lineLimit(1).frame(maxWidth: 120, alignment: .trailing)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
+            highlighted(item.source.name).lineLimit(1).frame(maxWidth: 120, alignment: .trailing)
+                .fixedSize(horizontal: true, vertical: false)
+                .font(.system(size: 11)).foregroundStyle(.secondary)
             if normalMode {
                 // Keep text aligned while a menu temporarily owns the number keys.
                 ShortcutKeycap(key: number ?? "")
@@ -2762,6 +2605,5 @@ private struct VisualEffectBackground: NSViewRepresentable {
     ContentView(store: ClipboardStore(), shortcuts: GlobalShortcutManager(),
                 pasteController: ClipboardPasteController(), onDismiss: {},
                 onPasteCopiedItem: { _ in }, onOpenSettings: {}, appearance: appearance)
-        .frame(width: appearance.historyLayout == .timeline ? appearance.timelineWidth : HistoryPanelLayout.size.width,
-               height: HistoryPanelLayout.size.height)
+        .frame(width: appearance.timelineWidth, height: TimelineFrames.height)
 }

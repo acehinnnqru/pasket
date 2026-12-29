@@ -152,48 +152,6 @@ nonisolated struct ClipboardHistory: Codable, Sendable {
     }
 }
 
-nonisolated enum ClipboardHistoryPeriod: String, CaseIterable, Identifiable, Sendable {
-    case today = "Today"
-    case yesterday = "Yesterday"
-    case sevenDays = "7 Days"
-    case thirtyDays = "30 Days"
-    case older = "Older"
-    case searchResults = "Search Results"
-
-    var id: Self { self }
-
-    static func period(for copiedAt: Date, at date: Date, calendar: Calendar) -> Self {
-        let age = calendar.dateComponents([.day], from: calendar.startOfDay(for: copiedAt),
-                                          to: calendar.startOfDay(for: date)).day ?? 0
-        switch age {
-        case ...0: return .today
-        case 1: return .yesterday
-        case 2...7: return .sevenDays
-        case 8...30: return .thirtyDays
-        default: return .older
-        }
-    }
-}
-
-nonisolated struct ClipboardHistorySection: Identifiable, Sendable {
-    var period: ClipboardHistoryPeriod
-    var items: [ClipboardItem]
-    var id: ClipboardHistoryPeriod { period }
-
-    static func grouping(_ items: [ClipboardItem], at date: Date = .now,
-                         calendar: Calendar = .current, query: String = "") -> [Self] {
-        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return items.isEmpty ? [] : [Self(period: .searchResults, items: items)]
-        }
-        let grouped = Dictionary(grouping: items) { item -> ClipboardHistoryPeriod in
-            .period(for: item.copiedAt, at: date, calendar: calendar)
-        }
-        return ClipboardHistoryPeriod.allCases.compactMap { period in
-            grouped[period].map { Self(period: period, items: $0) }
-        }
-    }
-}
-
 nonisolated enum ClipboardLimits {
     static let imageBytes = 20 * 1_024 * 1_024
     static let imagePixels = 40_000_000

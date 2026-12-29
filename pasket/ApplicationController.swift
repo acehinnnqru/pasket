@@ -195,7 +195,6 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             return
         }
         pasteController.prepareForPresentation()
-        store.usesTimelineOrder = appearance.historyLayout == .timeline
         let signposter = HistoryPerformance.signposter
         let newPanel = panel == nil
         let interval = signposter.beginInterval("History Panel Show", id: signposter.makeSignpostID(),
@@ -208,7 +207,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         }
         if panel == nil {
             let panel = ClipboardPanel(
-                contentRect: NSRect(origin: .zero, size: HistoryPanelLayout.size),
+                contentRect: NSRect(x: 0, y: 0, width: TimelineFrames.defaultWidth, height: TimelineFrames.height),
                 styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
                 backing: .buffered,
                 defer: false

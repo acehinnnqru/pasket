@@ -92,7 +92,7 @@ struct HistoryRowListTests {
     @Test func wheelScrollsOnlyRowsAndReloadsTheVisiblePages() async throws {
         _ = NSApplication.shared
         let model = RowListFixture()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 292, height: 355),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: TimelineFrames.minimumWidth, height: 355),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }

@@ -1,22 +1,11 @@
 import CoreGraphics
 import Foundation
 
-nonisolated enum HistoryPanelLayout: String, CaseIterable, Sendable {
-    case timeline, list
-
-    var title: String { rawValue.capitalized }
-
-    static let size = CGSize(width: 800, height: 520)
-
-    static func frame(in screen: CGRect) -> CGRect {
-        CGRect(origin: CGPoint(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2), size: size)
-    }
-}
-
 // Keep the pointer over the same row when the companion appears. Reserve its
 // space before the dwell starts, only shifting the centered frame if needed.
 nonisolated struct TimelineFrames: Equatable {
     static let defaultWidth: CGFloat = 680
+    static let height: CGFloat = 520
     static let minimumWidth: CGFloat = 600
     static let minimumPreviewWidth: CGFloat = 280
     static let defaultPreviewWidth: CGFloat = 360
@@ -36,14 +25,13 @@ nonisolated struct TimelineFrames: Equatable {
         let width = min(max(width, Self.minimumWidth), maxWidth)
         let detail = min(max(previewWidth, Self.minimumPreviewWidth),
                          max(Self.minimumPreviewWidth, available - width))
-        let centered = HistoryPanelLayout.frame(in: screen)
-        let ideal = originX ?? (centered.midX - width / 2)
+        let ideal = originX ?? (screen.midX - width / 2)
         let leftFits = ideal - screen.minX >= detail + Self.gap
         let rightFits = screen.maxX - (ideal + width) >= detail + Self.gap
         let onLeft = !rightFits && leftFits
         let maxX = screen.maxX - width - (onLeft ? 0 : detail + Self.gap)
         let x = max(screen.minX, min(ideal, maxX))
-        history = CGRect(x: x, y: centered.minY, width: width, height: centered.height)
+        history = CGRect(x: x, y: screen.midY - Self.height / 2, width: width, height: Self.height)
         let previewX = onLeft ? x - Self.gap - detail : history.maxX + Self.gap
         // On exceptionally narrow displays only, overlap the far edge rather than go offscreen.
         preview = CGRect(x: max(screen.minX, min(previewX, screen.maxX - detail)),

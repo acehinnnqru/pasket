@@ -17,12 +17,12 @@ struct ClipboardTests {
         await fixture.start()
         #expect(fixture.store.resultReferences.map(\.id) == entries.map(\.id))
         #expect(fixture.store.items.count == 50)
-        let initialLayout = fixture.store.historyLayout(at: now)
+        let initialLayout = fixture.store.historyLayout()
         await fixture.store.loadHistory(in: 550..<600)
         #expect(fixture.store.items.count == 100)
         #expect(fixture.store.items.map(\.id) == (Array(entries.prefix(50)) + Array(entries.suffix(50))).map(\.id))
         #expect(fixture.store.selectedID == entries[0].id)
-        let loadedLayout = fixture.store.historyLayout(at: now)
+        let loadedLayout = fixture.store.historyLayout()
         #expect(loadedLayout.height == initialLayout.height)
         #expect(loadedLayout.entries.map(\.y) == initialLayout.entries.map(\.y))
 
@@ -43,7 +43,7 @@ struct ClipboardTests {
         #expect(fixture.store.items.count == 50)
         #expect(fixture.store.selectedID == entries[0].id)
         #expect(fixture.store.historyRevision == revision)
-        #expect(fixture.store.historyLayout(at: now).height == initialLayout.height)
+        #expect(fixture.store.historyLayout().height == initialLayout.height)
         await fixture.store.loadHistory(in: 550..<600)
         #expect(fixture.store.items.map(\.id) == (Array(entries.prefix(50)) + Array(entries.suffix(50))).map(\.id))
         await fixture.cleanUp()
@@ -103,7 +103,7 @@ struct ClipboardTests {
         await fixture.cleanUp()
     }
 
-    @Test func resultIndexAndSparsePagesFollowSearchRankingAndFilters() async throws {
+    @Test func resultIndexAndSparsePagesFollowCopyTimeAndFilters() async throws {
         let fixture = try Fixture()
         let now = Date()
         let links = (0..<130).map {
@@ -906,18 +906,19 @@ struct ClipboardTests {
         fixture.store.filter = .links
         fixture.store.query = "older"
         await fixture.store.flush()
-        let oldSelection = fixture.store.selectedID
-        let date = Date()
-        #expect(fixture.store.historyLayout(at: date).entries.first?.id == .header(.searchResults))
+        let oldSelection = try #require(fixture.store.selectedID)
+        let searchLayout = fixture.store.historyLayout()
+        #expect(searchLayout.entry(for: oldSelection)?.itemIndex == 0)
+        #expect(searchLayout.entry(for: newestLink) == nil)
         fixture.store.invalidatePresentation()
 
         fixture.store.prepareForPresentation()
-        #expect(fixture.store.historyLayout(at: date).entries.first?.id == .header(.searchResults))
+        #expect(fixture.store.historyLayout().entries.map(\.id) == searchLayout.entries.map(\.id))
         // SwiftUI reconciles selection when the query and filter change, before the reload finishes.
         fixture.store.reconcileSelection()
         await fixture.store.flush()
 
-        #expect(fixture.store.historyLayout(at: date).entries.first?.id == .header(.today))
+        #expect(fixture.store.historyLayout().entry(for: newestLink)?.itemIndex == (retainsFilter ? 0 : 1))
         #expect(fixture.store.selectedID == (retainsFilter ? newestLink : newestID))
         #expect(fixture.store.selectedID != oldSelection)
         #expect(fixture.store.selectedID == fixture.store.filteredItems.first?.id)
@@ -1056,12 +1057,15 @@ struct ClipboardTests {
         fixture.store.setPaused(true)
         fixture.store.setDebugMode(true)
         #expect(Set(fixture.store.displayedItems.map(\.kind)) == Set(ClipboardKind.allCases))
-        let sections = ClipboardHistorySection.grouping(fixture.store.displayedItems)
-        #expect(sections.map(\.period) == [.today, .yesterday, .sevenDays, .thirtyDays, .older])
-        #expect(sections.allSatisfy { $0.items.count == 2 })
         fixture.store.query = "example.com"
         #expect(!fixture.store.filteredItems.isEmpty)
         #expect(fixture.store.filteredItems.allSatisfy { [.email, .link].contains($0.kind) })
+        let days = fixture.store.historyLayout().entries.compactMap { entry -> Date? in
+            if case .day(let day) = entry.id { return day }
+            return nil
+        }
+        let matchingDays = Set(fixture.store.filteredItems.map { Calendar.current.startOfDay(for: $0.copiedAt) })
+        #expect(days == matchingDays.sorted(by: >))
         fixture.store.query = "safari exmple"
         #expect(fixture.store.filteredItems.count == 3)
         #expect(fixture.store.filteredItems.allSatisfy { $0.kind == .link && $0.source.name == "Safari" })
@@ -1122,7 +1126,7 @@ struct ClipboardTests {
         await fixture.cleanUp()
     }
 
-    @Test func fuzzySearchRanksAllPagesBeforeLoadingAndKeepsRecencyWithinEachRank() async throws {
+    @Test func fuzzySearchKeepsCopyTimeOrderAcrossPagesAndAfterReuse() async throws {
         let fixture = try Fixture()
         let persistence = ClipboardPersistence(directory: fixture.directory)
         let now = Date()
@@ -1138,8 +1142,8 @@ struct ClipboardTests {
         #expect(!fixture.store.items.contains { $0.id == phrase.id })
         fixture.store.query = "hlo world"
         await fixture.store.flush()
-        let expected = [phrase, words] + fuzzy
-        #expect(fixture.store.items.map(\.id) == [phrase.id, words.id])
+        let expected = fuzzy + [words, phrase]
+        #expect(fixture.store.items.map(\.id) == [words.id, phrase.id])
         #expect(fixture.store.searchLevel == .literal)
         #expect(fixture.store.matchingCount == 2)
         await fixture.store.loadBroaderMatches()
@@ -1154,7 +1158,7 @@ struct ClipboardTests {
         #expect(await fixture.store.copySelection())
         #expect(fixture.pasteboard.string(forType: .string) == fuzzy.last!.content)
         await fixture.store.flush()
-        #expect(fixture.store.items.prefix(3).map(\.id) == [phrase.id, words.id, fuzzy.last!.id])
+        #expect(fixture.store.items.prefix(3).map(\.id) == [fuzzy.last!.id, fuzzy[0].id, fuzzy[1].id])
         fixture.store.query = " \t\n"
         await fixture.store.flush()
         #expect(fixture.store.items.first?.id == fuzzy.last!.id)
@@ -1162,7 +1166,7 @@ struct ClipboardTests {
         await fixture.cleanUp()
     }
 
-    @Test func wordInitialsOutrankTighterSubsequencesAcrossDatabasePages() async throws {
+    @Test func searchExpansionInsertsNewerMatchesBeforeExistingResultsAcrossPages() async throws {
         let fixture = try Fixture()
         let persistence = ClipboardPersistence(directory: fixture.directory)
         let now = Date()
@@ -1177,16 +1181,18 @@ struct ClipboardTests {
             #expect(page.matchingCount == 4)
             loaded.append(contentsOf: page.items.map(\.id))
         }
-        #expect(loaded == items.reversed().map(\.id))
+        #expect(loaded == items.map(\.id))
         await fixture.start()
         fixture.store.query = "lp"
         await fixture.store.flush()
         #expect(fixture.store.filteredItems.map(\.id) == [items[3].id])
         await fixture.store.loadBroaderMatches()
         #expect(fixture.store.searchLevel == .initials)
-        #expect(fixture.store.filteredItems.map(\.id) == [items[3].id, items[2].id])
+        #expect(fixture.store.filteredItems.map(\.id) == [items[2].id, items[3].id])
         await fixture.store.loadBroaderMatches()
         #expect(fixture.store.filteredItems.map(\.id) == loaded)
+        #expect(fixture.store.historyLayout().entry(for: items[3].id)?.itemIndex == 3)
+        #expect(fixture.store.selectedID == items[3].id)
         #expect(!fixture.store.canLoadBroaderMatches)
         fixture.store.query = "lxp"
         await fixture.store.flush()
@@ -1197,10 +1203,11 @@ struct ClipboardTests {
 
     @Test func progressiveSearchScansWholeLevelsBeforePagingAndPreservesSelection() async throws {
         let fixture = try Fixture()
-        let literals = (0..<65).map { ClipboardItem.text("help \($0)", source: .unknown, at: .now) }
-        let initials = ClipboardItem.text("Loki Phrase", source: .unknown, at: .now)
-        let fuzzy = ClipboardItem.text("lxp", source: .unknown, at: .now)
-        try await ClipboardPersistence(directory: fixture.directory).save(ClipboardHistory(items: [fuzzy, initials] + literals))
+        let now = Date()
+        let literals = (0..<65).map { ClipboardItem.text("help \($0)", source: .unknown, at: now) }
+        let initials = ClipboardItem.text("Loki Phrase", source: .unknown, at: now.addingTimeInterval(-1))
+        let fuzzy = ClipboardItem.text("lxp", source: .unknown, at: now.addingTimeInterval(1))
+        try await ClipboardPersistence(directory: fixture.directory).save(ClipboardHistory(items: [fuzzy] + literals + [initials]))
         await fixture.start()
         fixture.store.query = "lp"
         await fixture.store.flush()
@@ -1219,7 +1226,7 @@ struct ClipboardTests {
         #expect(fixture.store.resultReferences.map(\.id) == ordinaryOrder + [initials.id])
         await fixture.store.loadBroaderMatches()
         #expect(fixture.store.selectedID == initials.id)
-        #expect(fixture.store.resultReferences.map(\.id) == ordinaryOrder + [initials.id, fuzzy.id])
+        #expect(fixture.store.resultReferences.map(\.id) == [fuzzy.id] + ordinaryOrder + [initials.id])
         #expect(Set(fixture.store.resultReferences.map(\.id)).count == 67)
         await fixture.cleanUp()
     }

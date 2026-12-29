@@ -10,15 +10,12 @@ nonisolated struct ClipboardHistoryReference: Identifiable, Equatable, Sendable 
 
 nonisolated struct ClipboardHistoryLayout {
     static let pageSize = 50
-    static let rowHeight: Double = 50
+    static let footerHeight: Double = 50
     static let spacing: Double = 3
     static let inset: Double = 8
-    static let firstHeaderHeight: Double = 24
-    static let headerHeight: Double = 38
 
     struct Entry: Identifiable {
         enum ID: Hashable {
-            case header(ClipboardHistoryPeriod)
             case item(UUID)
             case day(Date)
             case batch(Date, [UUID])
@@ -36,27 +33,16 @@ nonisolated struct ClipboardHistoryLayout {
         var maxY: Double { y + height }
     }
 
-    let style: HistoryPanelLayout
     let entries: [Entry]
     let height: Double
     private let itemEntries: [UUID: Int]
 
-    init(_ references: [ClipboardHistoryReference], at date: Date = .now,
-         calendar: Calendar = .current, query: String = "", style: HistoryPanelLayout = .list) {
-        self.init(references, at: date, calendar: calendar,
-                  isSearch: !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, style: style)
-    }
-
-    init(_ references: [ClipboardHistoryReference], at date: Date,
-         calendar: Calendar = .current, isSearch: Bool, style: HistoryPanelLayout = .list,
-         management: Bool = false) {
+    init(_ references: [ClipboardHistoryReference], calendar: Calendar = .current, management: Bool = false) {
         let signposter = HistoryPerformance.signposter
-        let mode = isSearch ? "search" : "date"
         let interval = signposter.beginInterval("History Layout Build", id: signposter.makeSignpostID(),
-                                                "references=\(references.count) mode=\(mode, privacy: .public)")
+                                                "references=\(references.count)")
         defer { signposter.endInterval("History Layout Build", interval) }
 
-        self.style = style
         var entries: [Entry] = []
         var itemEntries: [UUID: Int] = [:]
         var y = Self.inset
@@ -65,54 +51,40 @@ nonisolated struct ClipboardHistoryLayout {
             y += height + Self.spacing
         }
 
-        if style == .timeline {
-            var day = Date.distantFuture
-            var start = 0
-            while start < references.count {
-                let first = references[start].copiedAt
-                if start == 0 || first < day {
-                    let newDay = calendar.startOfDay(for: first)
-                    append(.day(newDay), height: start == 0 ? 22 : 32)
-                    day = newDay
-                }
-                var end = start + 1
-                while end < references.count {
-                    let next = references[end].copiedAt
-                    guard next >= day, first.timeIntervalSince(next) <= ClipboardRecentCopies.maximumAge,
-                          references[end - 1].copiedAt.timeIntervalSince(next) <= ClipboardRecentCopies.maximumGap else { break }
-                    end += 1
-                }
-                let batch = entries.count
-                append(.batch(first, references[start..<end].map(\.id)), height: management ? 32 : Self.spacing)
-                while start < end {
-                    if references[start].hasImagePreview {
-                        var ids: [UUID] = []
-                        let index = start
-                        while start < end, ids.count < 3, references[start].hasImagePreview {
-                            itemEntries[references[start].id] = entries.count
-                            ids.append(references[start].id)
-                            start += 1
-                        }
-                        append(.images(ids), index: index, height: management ? 132 : 90, batch: batch)
-                    } else {
-                        let id = references[start].id
-                        itemEntries[id] = entries.count
-                        append(.item(id), index: start, height: 36, batch: batch)
+        var day = Date.distantFuture
+        var start = 0
+        while start < references.count {
+            let first = references[start].copiedAt
+            if start == 0 || first < day {
+                let newDay = calendar.startOfDay(for: first)
+                append(.day(newDay), height: start == 0 ? 22 : 32)
+                day = newDay
+            }
+            var end = start + 1
+            while end < references.count {
+                let next = references[end].copiedAt
+                guard next >= day, first.timeIntervalSince(next) <= ClipboardRecentCopies.maximumAge,
+                      references[end - 1].copiedAt.timeIntervalSince(next) <= ClipboardRecentCopies.maximumGap else { break }
+                end += 1
+            }
+            let batch = entries.count
+            append(.batch(first, references[start..<end].map(\.id)), height: management ? 32 : Self.spacing)
+            while start < end {
+                if references[start].hasImagePreview {
+                    var ids: [UUID] = []
+                    let index = start
+                    while start < end, ids.count < 3, references[start].hasImagePreview {
+                        itemEntries[references[start].id] = entries.count
+                        ids.append(references[start].id)
                         start += 1
                     }
+                    append(.images(ids), index: index, height: management ? 132 : 90, batch: batch)
+                } else {
+                    let id = references[start].id
+                    itemEntries[id] = entries.count
+                    append(.item(id), index: start, height: 36, batch: batch)
+                    start += 1
                 }
-            }
-        } else {
-            var previousPeriod: ClipboardHistoryPeriod?
-            for (index, reference) in references.enumerated() {
-                let period: ClipboardHistoryPeriod = isSearch ? .searchResults
-                    : .period(for: reference.copiedAt, at: date, calendar: calendar)
-                if period != previousPeriod {
-                    append(.header(period), height: previousPeriod == nil ? Self.firstHeaderHeight : Self.headerHeight)
-                    previousPeriod = period
-                }
-                itemEntries[reference.id] = entries.count
-                append(.item(reference.id), index: index, height: Self.rowHeight)
             }
         }
         self.entries = entries
@@ -121,21 +93,15 @@ nonisolated struct ClipboardHistoryLayout {
     }
 
     struct Cache {
-        private enum Grouping: Equatable {
-            case search
-            case date(day: Date, calendar: Calendar)
-        }
+        private var cached: (revision: UUID, calendar: Calendar, layout: ClipboardHistoryLayout)?
 
-        private var cached: (revision: UUID, grouping: Grouping, layout: ClipboardHistoryLayout)?
+        // Day headings are formatted separately, so midnight alone doesn't change the geometry.
+        mutating func layout(for references: [ClipboardHistoryReference], revision: UUID,
+                             calendar: Calendar = .current) -> ClipboardHistoryLayout {
+            if let cached, cached.revision == revision, cached.calendar == calendar { return cached.layout }
 
-        // The revision identifies the ordered references, independently of row summaries.
-        mutating func layout(for references: [ClipboardHistoryReference], revision: UUID, at date: Date,
-                             calendar: Calendar = .current, isSearch: Bool, style: HistoryPanelLayout = .list) -> ClipboardHistoryLayout {
-            let grouping: Grouping = isSearch && style != .timeline ? .search : .date(day: calendar.startOfDay(for: date), calendar: calendar)
-            if let cached, cached.revision == revision, cached.grouping == grouping, cached.layout.style == style { return cached.layout }
-
-            let layout = ClipboardHistoryLayout(references, at: date, calendar: calendar, isSearch: isSearch, style: style)
-            cached = (revision, grouping, layout)
+            let layout = ClipboardHistoryLayout(references, calendar: calendar)
+            cached = (revision, calendar, layout)
             return layout
         }
     }

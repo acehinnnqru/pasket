@@ -159,7 +159,6 @@ struct HistoryManagementView: View {
                                              load: model.load, isSearchingHistory: !model.query.isEmpty,
                                              footer: { EmptyView() }) { entry in
                         switch entry.id {
-                        case .header: EmptyView()
                         case .day(let date): TimelineDateHeading(date: date, now: context.date)
                         case .batch(let time, let ids):
                             HistoryBatchHeader(time: time, ids: ids, isMarked: model.checked.isSuperset(of: ids)) {
@@ -228,7 +227,7 @@ private struct ManagementRow: View {
             } label: {
                 HistoryRow(item: item, title: title, isSelected: checked || focused, isFocused: focused,
                            isMarked: checked, pasteFeedback: 0, number: nil, thumbnail: thumbnail,
-                           isUnavailable: unavailable, layout: .timeline, tile: tile, query: model.query)
+                           isUnavailable: unavailable, tile: tile, query: model.query)
             }
             .buttonStyle(HistoryRowButtonStyle())
             .accessibilityLabel("\(title), \(item.source.name)")

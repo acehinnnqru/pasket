@@ -235,6 +235,13 @@ struct ShortcutSettingsView: View {
                     }
                 }
                 Divider().opacity(0.35)
+                SettingsToggleRow(
+                    title: "Keep Timeline preview open",
+                    detail: "Show the selected item in a separate preview window whenever you open Timeline.",
+                    isOn: $appearance.keepTimelinePreviewOpen,
+                    accessibilityIdentifier: "keepTimelinePreviewOpen"
+                )
+                Divider().opacity(0.35)
                 SettingsControlRow(title: "Remember type filter", detail: store.filterPreferences.memory.explanation) {
                     PasketPicker(title: "Remember type filter", selection: Binding<ClipboardFilterMemory>(
                         get: { store.filterPreferences.memory },

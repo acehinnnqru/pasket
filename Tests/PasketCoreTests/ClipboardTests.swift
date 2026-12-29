@@ -2372,6 +2372,34 @@ struct ClipboardTests {
         await fixture.cleanUp()
     }
 
+    @Test func hoveringLoadsFullTextAndImagesWithoutChangingPasteSelection() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        let fullText = String(repeating: "History content ", count: 80)
+        await fixture.copy(fullText)
+        fixture.pasteboard.clearContents()
+        fixture.pasteboard.setData(try Self.smallPNG(width: 18), forType: .png)
+        fixture.store.pollClipboard()
+        await fixture.store.flush()
+        await fixture.copy("Paste this")
+        await fixture.restart()
+        fixture.store.prepareForPresentation()
+        let rows = fixture.store.items
+        try #require(rows.count == 3)
+        fixture.store.toggleSelectionMark()
+        let selected = fixture.store.selectedIDs
+        let marked = fixture.store.markedIDs
+        #expect(rows[2].content.count < fullText.count)
+        #expect(await fixture.store.loadHoverDetail(for: rows[2])?.content == fullText)
+        await fixture.store.loadPreview(for: rows[1])
+        #expect(fixture.store.previewImage?.size.width == 18)
+        #expect(fixture.store.previewID == rows[1].id)
+        #expect(fixture.store.selectedItem?.content == "Paste this")
+        #expect(fixture.store.selectedIDs == selected)
+        #expect(fixture.store.markedIDs == marked)
+        await fixture.cleanUp()
+    }
+
     @Test func previewUsesTheOriginalWithBoundedResolutionAndClearsOnSelectionChange() async throws {
         let fixture = try Fixture()
         await fixture.start()

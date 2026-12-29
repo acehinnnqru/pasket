@@ -98,14 +98,27 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
 - By default the search field receives focus whenever the panel opens. Search the complete saved content or
   source app and filter by type. Arrow keys and row clicks change the selected entry while keeping
   the search field focused, so you can continue typing immediately.
-- History opens centered on the screen containing the pointer. The buttons beside
+- History opens on the screen containing the pointer. The buttons beside
   **Filter** switch between Timeline (the default) and List in place. Both views share
   filters, query, marks and paste destination. The choice is saved immediately under
   the existing `fullHistoryView` key. The older Standard layout maps to List.
   Obsolete mode and cursor preferences are ignored. No database migration is required.
-- Timeline opens without the split preview. The eye action or **v** in
-  Normal mode opens it while retaining search, filters and selection. **Escape**
-  closes the preview after leaving any active menu or Insert mode. In numbered
+- Timeline opens as close to centered as the available preview space allows. List
+  stays centered at 800 by 520. Drag either vertical edge of Timeline or its preview
+  to resize that window. Double-click the edge to reset its width. The saved
+  `timelineWidth` and `timelinePreviewWidth` preferences default to 680 and 360.
+- Hovering a Timeline row or image, clicking a row or navigating to one starts a
+  one-second dwell. The nonactivating child panel uses the same detail and metadata
+  as List. Changes to an open temporary preview wait 180 ms. Hovering leaves the
+  focused item, marks and paste destination alone. Entering search, changing filters
+  or opening a menu cancels automatic preview.
+- The eye or **v** in Normal mode immediately pins the preview to the focused row
+  and follows subsequent selection changes, including within a marked group.
+  Repeat to unpin and return to automatic previews. Both controls update
+  **Settings → History panel → Keep Timeline preview open** immediately. The setting
+  defaults to off and persists across view changes, reopening and app restarts.
+  **Escape** dismisses history and its preview
+  together after leaving any active menu, text selection or Insert mode. In numbered
   Timeline rows, the group control appears next to the first item's timestamp.
 - Timeline groups adjacent results within a local day, with at most one minute
   between neighbors and five minutes from first to last. The source filter resets
@@ -125,8 +138,8 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
 - **Settings → History panel → Vim mode** is off by default. The switch saves immediately.
   When enabled, each new presentation opens in Normal mode. Press **i** or click the search
   area to enter Insert mode. Letters and digits now edit the query. **Escape** keeps the query
-  and returns to Normal mode. Another **Escape** dismisses history. Closing a menu restores
-  the mode it opened from. Keyboard commands are local to history and leave the configured
+  and returns to Normal mode. **Escape** then dismisses history and its preview together.
+  Closing a menu restores the mode it opened from. Keyboard commands are local to history and leave the configured
   shortcuts, active dialogs and Live Text selection controls in place.
 - **Keymaps…** appears beside the enabled Vim mode switch. Click a binding to
   record a letter, a letter with Shift or Control, or an unmodified punctuation
@@ -143,8 +156,8 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   and **Return** keep their usual functions. **1–9** select a single row for preview, replacing
   any previous selection. The list shows up to nine complete rows in both Normal and Insert
   modes. Only Normal mode numbers the rows. A failed row's number retries loading.
-  **b** requests broader matches when
-  available and **v** switches between a multi-selection and its focused preview.
+  **b** requests broader matches when available. In List, **v** switches between a
+  multi-selection and its focused preview.
 - In Normal mode **Control-D** moves down four entries and **Control-U** moves up
   four. Both repeat when held. Paging keeps marks and preserves the selected
   row's on-screen number when possible, even across dates or with a paste queue.
@@ -804,7 +817,17 @@ For the desktop smoke test:
    Verify the change after relaunch.
    On a fresh profile, verify the menu bar opens Timeline. Set Show Clipboard History
    and check that a second press closes the panel. Search, expand matches and verify
-   that time groups remain. Switch to List beside the search field and verify the same
+   that time groups remain. Hover over a different row for one second. Verify the
+   preview shows full content, the selected row stays put and the search field keeps
+   focus. Browse quickly with arrow keys, then pin the preview with the eye or **v**.
+   Check that the time gutter, image strips, selection and paste order stay in place.
+   Drag and double-click each window edge and verify the widths after reopening.
+   Check the secondary display and a narrower screen. Press Escape once with an
+   automatic or pinned preview and verify both windows close. Enable **Keep Timeline
+   preview open** and reopen history. Verify the preview appears immediately. Press
+   **v** in Normal mode to unpin, check the switch turned off and reopen to verify
+   automatic previews. Click the eye and check the switch turned back on.
+   Switch to List beside the search field and verify the same
    query, filters and marks. Reopen with the shortcut and menu bar, then relaunch to
    verify the choice persists. Clear the shortcut and check that menu bar access still works.
    Open Management from both entry points. Check independent search, group selection,
@@ -885,7 +908,9 @@ the updated desktop checks above have not yet been reported.
 - `DockIconPreferences.swift`: saved Dock visibility and icon color selection.
 - `ApplicationController.swift`: panel, settings, focus restoration, and termination handling.
 - `AppRelaunch.swift`: launches the current app again and waits for the previous process to exit.
-- `ContentView.swift`: search, filters, previews, and history controls.
+- `ContentView.swift` covers search, filters, previews and history controls.
+- `TimelinePreview.swift` manages dwell and pinning. `HistoryWindows.swift` hosts
+  the nonactivating preview and applies the frames in `HistoryPanelLayout.swift`.
 - `HistoryKeyboard.swift` defines the history keyboard modes and Normal-mode bindings.
 - `PasketToast.swift` and `PasketToastView.swift`: shared notifications, recovery actions, and floating toast presentation.
 - `SystemAccessController.swift`: permission dialogs requested by blocked user operations.

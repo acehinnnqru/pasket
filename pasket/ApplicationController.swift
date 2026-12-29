@@ -86,6 +86,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private(set) var isRelaunchRequested = false
 
     private var panel: ClipboardPanel?
+    private lazy var historyWindows = HistoryWindows(appearance: appearance, accentColor: accentColor)
     private var pins: [UUID: ClipboardPinPanel] = [:]
     private var settingsWindow: NSWindow?
     private var statisticsWindow: NSWindow?
@@ -236,7 +237,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 onStartPasteQueue: { [weak self] items, key in self?.startPasteQueue(items, invocationKeyCode: key) },
                 onPasteNext: { [weak self] key in self?.pasteNextQueuedItem(invocationKeyCode: key) },
                 onRelaunch: { [weak self] in self?.requestRelaunch() },
-                appearance: appearance
+                appearance: appearance, historyWindows: historyWindows
             ).modifier(PasketAccentColor(preferences: accentColor))
                 .modifier(PasketAppearance(preferences: appearance)))
             host.sizingOptions = []
@@ -257,7 +258,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private func positionPanel(_ panel: NSPanel) {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let screen {
-            panel.setFrame(HistoryPanelLayout.frame(in: screen.visibleFrame), display: false)
+            historyWindows.position(panel, in: screen.visibleFrame)
         }
     }
 
@@ -269,6 +270,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         pasteController.cancel()
         let applicationToRestore = previousApplication
         previousApplication = nil
+        historyWindows.hidePreview()
         store.invalidatePresentation()
         // AppKit can animate ordering out without holding on to the editor's key focus.
         // A lost focus or Space change must take the panel offscreen immediately.

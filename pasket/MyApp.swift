@@ -62,6 +62,7 @@ struct PasketApp: App {
                 appDelegate.controller.showSettings()
             }
             .keyboardShortcut(appDelegate.controller.shortcuts.settingsShortcut?.menuKeyboardShortcut)
+            aboutButton
             #if PASKET_DIRECT
             UpdateMenuButton(updates: .shared)
             #endif
@@ -79,6 +80,16 @@ struct PasketApp: App {
             }.accessibilityLabel("Pasket")
         }
         .menuBarExtraStyle(.menu)
+        .commands {
+            CommandGroup(replacing: .appInfo) { aboutButton }
+        }
+    }
+
+    private var aboutButton: some View {
+        Button("About Pasket") {
+            appDelegate.controller.showAbout()
+        }
+        .accessibilityIdentifier("aboutPasket")
     }
 }
 

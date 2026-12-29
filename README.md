@@ -225,6 +225,11 @@ Choose one way to install Pasket on your Mac.
 3. Copy something, open **Clipboard History** from the menu bar, and press
    **Return** on an entry to paste it.
 
+Choose **About Pasket** from the menu bar to see your installed version or open
+the GitHub repository. The version also appears at the bottom right of **Settings**.
+GitHub builds show the release date when available from an update check.
+TestFlight builds include the build number.
+
 ### Updates for GitHub downloads
 
 Choose **Check for Updates…** from the menu bar, or open **Settings → Updates**

@@ -77,7 +77,7 @@ sign_component "$framework"
 sign_component --preserve-metadata=entitlements "$app_path"
 
 distribution_stage verification verification
-codesign -d --entitlements - "$app_path" > "$work_directory/signed.plist"
+codesign -d --entitlements - --xml "$app_path" > "$work_directory/signed.plist"
 for suffix in spks spki; do
   plutil -p "$work_directory/signed.plist" | grep -F "com.acehinnnqru.pasket-$suffix" >/dev/null
 done

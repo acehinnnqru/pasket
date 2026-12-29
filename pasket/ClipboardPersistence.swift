@@ -312,10 +312,29 @@ actor ClipboardPersistence {
         return status
     }
 
-    func page(query: String = "", filter: ClipboardFilter = .all, limit: Int = 50, offset: Int = 0,
+    func historyFacets() throws -> HistoryFacets {
+        let database = try openDatabase()
+        var facets = HistoryFacets()
+        try database.query("""
+            SELECT kind, has_image_preview, source_name, source_bundle, COUNT(*)
+            FROM items GROUP BY kind, has_image_preview, source_name, source_bundle
+            ORDER BY MAX(copied_at) DESC
+            """) { row in
+            try Task.checkCancellation()
+            guard let kind = ClipboardKind(rawValue: ClipboardDatabase.text(row, 0)) else { return }
+            let source = ClipboardSource(name: ClipboardDatabase.text(row, 2),
+                                         bundleIdentifier: ClipboardDatabase.text(row, 3))
+            facets.add(kind: kind, hasImagePreview: ClipboardDatabase.int(row, 1) != 0,
+                       source: source, count: ClipboardDatabase.int(row, 4))
+        }
+        return facets
+    }
+
+    func page(query: String = "", filter: ClipboardFilter = .all, source: HistorySourceKey? = nil,
+              limit: Int = 50, offset: Int = 0,
               level: ClipboardSearch.Level = .fuzzy) throws -> ClipboardPage {
         let database = try openDatabase()
-        let (clause, values, ordering) = try resultQuery(query, filter: filter, level: level, in: database)
+        let (clause, values, ordering) = try resultQuery(query, filter: filter, source: source, level: level, in: database)
         var items: [ClipboardItem] = []
         try database.query("SELECT summary FROM items" + clause + " ORDER BY " + ordering + " LIMIT ? OFFSET ?",
                            values + [.integer(max(0, limit)), .integer(max(0, offset))]) {
@@ -328,7 +347,7 @@ actor ClipboardPersistence {
     }
 
     // Index and summaries are read in one actor turn, using exactly the same ranking as pages.
-    func resultSnapshot(query: String, filter: ClipboardFilter, limit: Int,
+    func resultSnapshot(query: String, filter: ClipboardFilter, source: HistorySourceKey? = nil, limit: Int,
                         retainingIDs: Set<UUID> = [], level: ClipboardSearch.Level = .fuzzy) throws -> ClipboardResultSnapshot {
         let signposter = HistoryPerformance.signposter
         let interval = signposter.beginInterval("History Result Snapshot", id: signposter.makeSignpostID())
@@ -341,14 +360,15 @@ actor ClipboardPersistence {
                                    "count=\(references.count, privacy: .public) status=\(status, privacy: .public)")
         }
         let database = try openDatabase()
-        let (clause, values, ordering) = try resultQuery(query, filter: filter, level: level, in: database)
-        try database.query("SELECT id, copied_at FROM items" + clause + " ORDER BY " + ordering, values) { row in
+        let (clause, values, ordering) = try resultQuery(query, filter: filter, source: source, level: level, in: database)
+        try database.query("SELECT id, copied_at, has_image_preview FROM items" + clause + " ORDER BY " + ordering, values) { row in
             try Task.checkCancellation()
             guard let id = UUID(uuidString: ClipboardDatabase.text(row, 0)) else {
                 throw ClipboardStorageError.invalidHistory
             }
             references.append(ClipboardHistoryReference(id: id,
-                copiedAt: Date(timeIntervalSinceReferenceDate: ClipboardDatabase.real(row, 1))))
+                copiedAt: Date(timeIntervalSinceReferenceDate: ClipboardDatabase.real(row, 1)),
+                hasImagePreview: ClipboardDatabase.int(row, 2) != 0))
         }
         let retained = references.filter { retainingIDs.contains($0.id) }.map(\.id)
         let requested = Array(Set(references.prefix(max(0, limit)).map(\.id) + retained))
@@ -371,7 +391,7 @@ actor ClipboardPersistence {
         return ClipboardResultSnapshot(references: references, page: page)
     }
 
-    private func resultQuery(_ query: String, filter: ClipboardFilter, level: ClipboardSearch.Level,
+    private func resultQuery(_ query: String, filter: ClipboardFilter, source: HistorySourceKey?, level: ClipboardSearch.Level,
                              in database: ClipboardDatabase)
         throws -> (String, [ClipboardDatabase.Value], String) {
         let search = ClipboardSearch(query, level: level)
@@ -379,6 +399,15 @@ actor ClipboardPersistence {
         var values: [ClipboardDatabase.Value] = []
         let ocrField = filter == .all || filter == .images ? "ocr_text" : "NULL"
         let rank = "pasket_search_rank(title, content, source_name, source_bundle, \(ocrField))"
+        switch source {
+        case .bundle(let bundle):
+            predicates.append("source_bundle = ?")
+            values.append(.text(bundle))
+        case .name(let name):
+            predicates.append("source_bundle = '' AND source_name = ?")
+            values.append(.text(name))
+        case nil: break
+        }
         if filter == .images { predicates.append("has_image_preview = 1") }
         else if let kind = filter.kind { predicates.append("kind = ?"); values.append(.text(kind.rawValue)) }
         if !search.isEmpty {

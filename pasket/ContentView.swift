@@ -7,13 +7,22 @@ struct ContentView: View {
     @Bindable var shortcuts: GlobalShortcutManager
     @Bindable var pasteController: ClipboardPasteController
     var onDismiss: () -> Void
-    var onPasteCopiedItem: () -> Void
+    var onPasteCopiedItem: (UInt32?) -> Void
     var onOpenSettings: () -> Void
     var onPin: () -> Void = {}
     var onSaveImage: (ClipboardImage) -> Void = { _ in }
-    var onStartPasteQueue: ([ClipboardItem]) -> Void = { _ in }
-    var onPasteNext: () -> Void = {}
+    var onStartPasteQueue: ([ClipboardItem], UInt32?) -> Void = { _, _ in }
+    var onPasteNext: (UInt32?) -> Void = { _ in }
     var onRelaunch: () -> Void = {}
+    var presentation = HistoryPanelPresentation()
+    private var layout: HistoryPanelLayout { presentation.layout }
+    var onExpand: (Bool) -> Void = { _ in }
+
+    @State private var showsPreview = false
+    private var listStyle: HistoryPanelLayout { showsPreview ? .standard : layout }
+    private var isCompact: Bool { listStyle == .compact }
+    private var isTimeline: Bool { listStyle == .timeline }
+    private var hasPreview: Bool { listStyle == .standard }
 
     private struct PreviewIdentity: Hashable {
         let id: UUID
@@ -29,18 +38,21 @@ struct ContentView: View {
         store.selectedItem.map { PreviewIdentity(id: $0.id, copiedAt: $0.copiedAt) }
     }
 
+    private enum HistoryMenu { case filter, options, more }
+    private static let listWidth: CGFloat = 292
+
     @FocusState private var searchFocused: Bool
+    @State private var editingPresentation: UUID?
+    @State private var rowWindow = HistoryRowWindow()
     @State private var previewTextSelection: PreviewTextSelection?
-    @State private var isFilterMenuPresented = false
+    @State private var presentedMenu: HistoryMenu?
     @State private var filterControlFrame: CGRect = .zero
-    @State private var isMoreMenuPresented = false
     @State private var moreControlFrame: CGRect = .zero
     @State private var isConfirmingClear = false
     @State private var showsSearchProgress = false
     @State private var pendingDeletion: Set<UUID> = []
     @State private var isConfirmingDeletion = false
     @State private var isInspectingSelection = false
-    @State private var isPasteMenuPresented = false
     @State private var pasteFeedback = 0
     @State private var isOptionHeld = false
     @State private var pasteControlFrame: CGRect = .zero
@@ -54,7 +66,24 @@ struct ContentView: View {
     @State private var pendingQueuePresentationID: UUID?
     @State private var startsQueueAfterSetup = false
 
-    private var isMenuPresented: Bool { isFilterMenuPresented || isMoreMenuPresented || isPasteMenuPresented }
+    private var isMenuPresented: Bool { presentedMenu != nil }
+    private var keyboardMode: HistoryKeyboardMode {
+        HistoryKeyboardMode(enabled: shortcuts.vimModeEnabled, presentation: store.presentationID,
+                            editing: editingPresentation)
+    }
+    private var isNormalMode: Bool { keyboardMode == .normal }
+    private var canNavigate: Bool { searchFocused || (isNormalMode && selectedPreviewText == nil) }
+    private var keymap: HistoryKeymap {
+        shortcuts.activeHistoryKeymap(queueActive: store.pasteQueue.isActive)
+    }
+    private var pagingCommands: [HistoryCommand] {
+        guard isNormalMode, !isMenuPresented, !isDialogPresented, selectedPreviewText == nil else { return [] }
+        return [HistoryCommand.halfPageDown, .halfPageUp].filter { keymap.hint($0) != nil }
+    }
+    private var showsRowNumbers: Bool {
+        isNormalMode && !isMenuPresented && !isDialogPresented && selectedPreviewText == nil
+            && !store.isSearching && !store.isLoading
+    }
     private var selectedPreviewText: String? {
         guard !searchFocused, !isMenuPresented, !isDialogPresented,
               let previewTextSelection, previewTextSelection.preview == previewIdentity,
@@ -88,6 +117,8 @@ struct ContentView: View {
     var body: some View {
         historySurface
             .overlay(alignment: .bottomTrailing) { pasteMenuOverlay }
+            .environment(\.historyNormalMode, isNormalMode)
+            .environment(\.historyKeymap, keymap)
             .sheet(isPresented: $isShowingQueueSetup, onDismiss: finishQueueSetup) {
                 ShortcutRecordingView(shortcuts: shortcuts,
                                       onSave: { startsQueueAfterSetup = true; isShowingQueueSetup = false },
@@ -113,7 +144,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var pasteMenuOverlay: some View {
-        if isPasteMenuPresented {
+        if presentedMenu == .options {
             GeometryReader { geometry in
                 ZStack(alignment: .bottomTrailing) {
                     Color.clear.contentShape(Rectangle()).onTapGesture(perform: dismissMenus)
@@ -124,7 +155,7 @@ struct ContentView: View {
                                                      takesFocus: !isOptionHeld, canSaveImage: selectedImageToSave != nil,
                                                      onSelect: performAction, onDismiss: dismissMenus)
                         } else {
-                            ClipboardPasteActionsMenu(canCombine: store.canCombineSelection,
+                            ClipboardPasteActionsMenu(compact: isCompact, canCombine: store.canCombineSelection,
                                                       canPaste: store.canCopySelection && !store.isSearching && !store.pasteQueue.isPasting,
                                                       canPin: store.canPinSelection, pinShortcut: shortcuts.pinShortcut,
                                                       imageCount: store.canMergeSelection ? store.selectedIDs.count : 0,
@@ -146,15 +177,29 @@ struct ContentView: View {
         }
     }
 
+    private var inlineNotice: Bool { !hasPreview && shortcuts.vimModeEnabled }
+
+    private var notices: some View {
+        PasketToastOverlay(center: store.toasts, showsShortcuts: isNormalMode && !isMenuPresented,
+                           onAction: handleToastAction)
+    }
+
     private var historyLayout: some View {
-        VStack(spacing: 0) {
-            searchBar
-            if store.pasteQueue.isActive {
-                queueStatus
-                Divider().opacity(0.5)
+        HStack(spacing: 0) {
+            if isTimeline {
+                HistorySidebar(store: store, onSelect: restoreSearchFocus)
+                Divider().opacity(0.45)
             }
-            contentArea
-            footer
+            VStack(spacing: 0) {
+                searchBar
+                if store.pasteQueue.isActive {
+                    queueStatus
+                    Divider().opacity(0.5)
+                }
+                contentArea
+                if inlineNotice { notices.fixedSize(horizontal: false, vertical: true) }
+                footer
+            }
         }
         .buttonStyle(PasketButtonStyle())
         .background {
@@ -163,7 +208,7 @@ struct ContentView: View {
                     isOptionHeld = false
                     dismissMenus()
                 }
-                searchFocused = isKey && !isMenuPresented && !isDialogPresented
+                searchFocused = isKey && !isNormalMode && !isMenuPresented && !isDialogPresented
             }
         }
         .background {
@@ -172,11 +217,11 @@ struct ContentView: View {
                 guard held != isOptionHeld else { return }
                 isOptionHeld = held
                 if !held {
-                    if isPasteMenuPresented { dismissMenus() }
+                    if presentedMenu == .options { dismissMenus() }
                 } else if !store.selectedIDs.isEmpty, !isDialogPresented, !shortcuts.isRecording,
-                          !isMenuPresented, searchFocused || store.selectedIDs.count > 1,
+                          !isMenuPresented, canNavigate || store.selectedIDs.count > 1,
                           event.modifierFlags.intersection([.command, .control, .shift]).isEmpty {
-                    isPasteMenuPresented = true
+                    presentedMenu = .options
                     if store.selectedIDs.count > 1 { searchFocused = false }
                 }
             }) { event in
@@ -189,7 +234,7 @@ struct ContentView: View {
                     }
                     if modifiers.isEmpty, event.keyCode == UInt16(kVK_Escape) {
                         previewTextSelection = nil
-                        searchFocused = true
+                        restoreSearchFocus()
                         return true
                     }
                     if modifiers.isEmpty, [UInt16(kVK_Return), UInt16(kVK_ANSI_KeypadEnter)].contains(event.keyCode) {
@@ -197,13 +242,13 @@ struct ContentView: View {
                         return true
                     }
                 }
-                if !isMenuPresented, searchFocused,
+                if !isMenuPresented, canNavigate,
                    event.modifierFlags.intersection([.command, .control, .option, .shift]) == .shift,
                    event.keyCode == UInt16(kVK_Tab), store.canSelectRecentCopies() {
                     if !event.isARepeat { selectRecentCopies() }
                     return true
                 }
-                if !isMenuPresented, searchFocused,
+                if !isMenuPresented, canNavigate,
                    event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
                    event.keyCode == UInt16(kVK_Tab), store.selectedID != nil {
                     if !event.isARepeat {
@@ -211,11 +256,11 @@ struct ContentView: View {
                     }
                     return true
                 }
-                if !isMenuPresented, searchFocused,
+                if !isMenuPresented, canNavigate,
                    event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
                    [UInt16(kVK_DownArrow), UInt16(kVK_UpArrow)].contains(event.keyCode) {
-                    store.moveSelection(by: event.keyCode == UInt16(kVK_DownArrow) ? 1 : -1,
-                                        extending: event.modifierFlags.contains(.shift))
+                    navigate(by: event.keyCode == UInt16(kVK_DownArrow) ? 1 : -1,
+                             extending: event.modifierFlags.contains(.shift))
                     return true
                 }
                 if shortcuts.settingsShortcut?.matches(event) == true {
@@ -226,49 +271,55 @@ struct ContentView: View {
                     }
                     return true
                 }
-                if !isFilterMenuPresented, !store.selectedIDs.isEmpty, shortcuts.pinShortcut?.matches(event) == true {
+                if presentedMenu != .filter, !store.selectedIDs.isEmpty, shortcuts.pinShortcut?.matches(event) == true {
                     if !event.isARepeat, store.canPinSelection { performAction(.pin) }
                     return true
                 }
                 // A held Option key previews Pin without taking word navigation or typing away from search.
-                if isOptionHeld, isPasteMenuPresented, store.selectedIDs.count == 1, searchFocused {
-                    isPasteMenuPresented = false
+                if isOptionHeld, presentedMenu == .options, store.selectedIDs.count == 1, searchFocused {
+                    presentedMenu = nil
                 }
-                guard !isMenuPresented, shortcuts.deletionShortcut?.matches(event) == true else { return false }
-                if !event.isARepeat, !store.isLoading, !store.isStorageBlocked {
-                    requestDeletion(store.selectedIDs)
+                guard !isMenuPresented else { return false }
+                if shortcuts.deletionShortcut?.matches(event) == true {
+                    if !event.isARepeat, !store.isLoading, !store.isStorageBlocked {
+                        requestDeletion(store.selectedIDs)
+                    }
+                    return true
                 }
-                return true
+                return selectedPreviewText == nil && handleHistoryKey(event)
             }
         }
         .modifier(PasketSurface())
-        .frame(minWidth: 760, minHeight: 480)
+        .frame(minWidth: isCompact ? layout.size.width : 760, minHeight: isCompact ? layout.size.height : 480)
         .coordinateSpace(name: "clipboardPanel")
         .overlay(alignment: .bottom) {
-            PasketToastOverlay(center: store.toasts, onAction: handleToastAction)
-                .padding(.bottom, 56)
+            if !inlineNotice {
+                notices
+                    .padding(.leading, shortcuts.vimModeEnabled ? Self.listWidth : 0)
+                    .padding(.bottom, 56)
+            }
         }
         .overlay(alignment: .topTrailing) {
-            if isFilterMenuPresented {
+            if presentedMenu == .filter {
                 ZStack(alignment: .topTrailing) {
                     Color.clear
                         .contentShape(Rectangle())
-                        .onTapGesture(perform: dismissFilterMenu)
+                        .onTapGesture(perform: dismissMenus)
                         .accessibilityHidden(true)
                     PasketPickerMenu(title: "Content type options", selection: store.filter,
                                      options: ClipboardFilter.allCases, optionTitle: { $0.title },
                                      optionSymbol: { $0.symbol }, width: filterControlFrame.width,
                                      controlHeight: filterControlFrame.height, onSelect: { filter in
                         store.filter = filter
-                        dismissFilterMenu()
-                    }, onDismiss: dismissFilterMenu)
+                        dismissMenus()
+                    }, onDismiss: dismissMenus)
                     .padding(.top, filterControlFrame.maxY + PasketPickerLayout.triggerGap)
                     .padding(.trailing, 14 - PasketShape.menuInset)
                 }
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            if isMoreMenuPresented {
+            if presentedMenu == .more {
                 GeometryReader { geometry in
                     ZStack(alignment: .bottomTrailing) {
                         Color.clear
@@ -286,11 +337,121 @@ struct ContentView: View {
         }
     }
 
+    private func restoreSearchFocus() {
+        searchFocused = !isNormalMode && !isDialogPresented && !isMenuPresented
+    }
+
+    private func beginSearch() {
+        previewTextSelection = nil
+        editingPresentation = store.presentationID
+    }
+
+    private func endSearch() {
+        searchFocused = false
+        editingPresentation = nil
+    }
+
+    private func navigate(by distance: Int, extending: Bool = false) {
+        if shortcuts.vimModeEnabled {
+            let rows = rowWindow.rows(in: store.historyReferences)
+            // After scrolling away from the preview, resume on the displayed rows.
+            if !rows.contains(where: { $0.id == store.selectedID }),
+               let target = distance > 0 ? rows.first : rows.last {
+                store.moveSelection(to: target.id, extending: extending)
+                return
+            }
+        }
+        store.moveSelection(by: distance, extending: extending)
+    }
+
+    private func handleHistoryKey(_ event: NSEvent) -> Bool {
+        let mode = keyboardMode
+        guard mode != .standard else { return false }
+        if showsRowNumbers,
+           let id = mode.rowTarget(for: event, visibleIDs: rowWindow.rows(in: store.historyReferences).map(\.id), using: keymap) {
+            guard !event.isARepeat else { return true }
+            if store.failedHistoryIDs.contains(id) {
+                retryHistoryRow(id)
+            } else {
+                store.selectedID = id
+            }
+            return true
+        }
+        guard let command = mode.command(for: event, using: keymap) else {
+            // An unbound letter or digit should do nothing, including avoiding AppKit's alert sound.
+            return mode == .normal && event.modifierFlags.intersection([.control, .command, .option]).isEmpty
+                && event.charactersIgnoringModifiers?.rangeOfCharacter(from: .alphanumerics) != nil
+        }
+        guard !event.isARepeat || command.repeats else { return true }
+        switch command {
+        case .insert: beginSearch()
+        case .down, .up: navigate(by: command == .down ? 1 : -1)
+        case .halfPageDown, .halfPageUp:
+            guard pagingCommands.contains(command) else { return false }
+            if !store.isSearching, !store.isLoading,
+               let id = rowWindow.page(down: command == .halfPageDown, selection: store.selectedID,
+                                       in: store.historyReferences), id != store.selectedID {
+                store.moveSelection(to: id)
+            }
+        case .escape:
+            if mode == .insert {
+                // Let the input method cancel its composition before leaving Insert mode.
+                if (event.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
+                endSearch()
+            } else if showsPreview { togglePreview() }
+            else { onDismiss() }
+        case .paste: copySelection()
+        case .filter: toggleMenu(.filter)
+        case .resetFilter: resetFilter()
+        case .more: toggleMenu(.more)
+        case .options:
+            if !store.selectedIDs.isEmpty { toggleMenu(.options) }
+        case .delete:
+            if !store.isSearching, store.selectedItem != nil { requestDeletion(store.selectedIDs) }
+        case .collection: toggleCollection()
+        case .broaderMatches:
+            if store.canLoadBroaderMatches, !store.isLoadingBroaderMatches, !store.isSearching {
+                Task { await store.loadBroaderMatches() }
+            }
+        case .inspect:
+            if layout != .standard && (!showsPreview || store.selectedIDs.count < 2) { togglePreview() }
+            else if store.selectedIDs.count > 1 { isInspectingSelection.toggle() }
+        case .pasteNext:
+            if store.pasteQueue.isActive, !store.pasteQueue.isPasting, !store.isCopying {
+                onPasteNext(UInt32(event.keyCode))
+            }
+        case .cancelQueue:
+            if store.pasteQueue.isActive { store.pasteQueue.cancel() }
+        case .dismissNotice:
+            if let id = store.toasts.current?.id { store.toasts.dismiss(id: id) }
+        case .noticeAction:
+            if let action = store.toasts.current?.action { handleToastAction(action) }
+        case .numbers, .pin, .saveImage, .deleteUnavailable, .clearHistory, .settings, .background, .roundedCorners, .back:
+            return false // Handled by numbered rows or the focused menu.
+        }
+        return true
+    }
+
+    private func togglePreview() {
+        guard layout != .standard, showsPreview || store.selectedID != nil else { return }
+        showsPreview.toggle()
+        isInspectingSelection = false
+        previewTextSelection = nil
+        restoreSearchFocus()
+    }
+
     private var historyContent: some View {
         historyLayout
-        .task(id: previewIdentity) {
-            await store.loadPreview(for: store.selectedItem)
-            await store.loadSelection()
+        .task(id: hasPreview ? previewIdentity : nil) {
+            await store.loadPreview(for: hasPreview ? store.selectedItem : nil)
+        }
+        .task(id: previewIdentity) { await store.loadSelection() }
+        .onChange(of: showsPreview) { onExpand(showsPreview) }
+        .onChange(of: layout) {
+            showsPreview = false
+            previewTextSelection = nil
+            isInspectingSelection = false
+            dismissMenus()
         }
         .task(id: store.isSearching) {
             showsSearchProgress = false
@@ -302,11 +463,11 @@ struct ContentView: View {
             } catch {}
         }
         .onChange(of: store.presentationID) {
+            showsPreview = false
+            rowWindow.reset()
             previewTextSelection = nil
             isOptionHeld = false
-            isFilterMenuPresented = false
-            isMoreMenuPresented = false
-            isPasteMenuPresented = false
+            presentedMenu = nil
             reversePasteOrder = true
             textSeparator = .newline
             mergeLayout = nil
@@ -334,7 +495,7 @@ struct ContentView: View {
             isInspectingSelection = false
             mergeLayout = nil
             mergeStyle = ClipboardImageMergeStyle()
-            if isPasteMenuPresented { dismissMenus() }
+            if presentedMenu == .options { dismissMenus() }
             if store.selectedIDs.count > 1, reversePasteOrder, !hasShownReversePasteOrderHint,
                !store.isDebugMode, store.toasts.current == nil {
                 store.toasts.show("Selected items paste from bottom to top. Change this in the paste options menu.",
@@ -342,20 +503,33 @@ struct ContentView: View {
                 hasShownReversePasteOrderHint = true
             }
         }
-        .onChange(of: store.query) { store.reconcileSelection() }
-        .onChange(of: store.filter) { store.reconcileSelection() }
+        .onChange(of: store.query) {
+            rowWindow.reset()
+            store.reconcileSelection()
+        }
+        .onChange(of: store.filter) {
+            rowWindow.reset()
+            store.reconcileSelection()
+        }
+        .onChange(of: store.sourceFilter) {
+            rowWindow.reset()
+            store.reconcileSelection()
+        }
         .onChange(of: isConfirmingClear) {
-            if !isConfirmingClear { searchFocused = true }
+            if !isConfirmingClear { restoreSearchFocus() }
         }
         .onChange(of: isConfirmingDeletion) {
-            if !isConfirmingDeletion { searchFocused = true }
+            if !isConfirmingDeletion { restoreSearchFocus() }
         }
         .onChange(of: store.systemAccess.request?.id) {
             if store.systemAccess.request != nil { dismissMenus() }
-            searchFocused = !isDialogPresented
+            restoreSearchFocus()
         }
         .onExitCommand {
-            if isMenuPresented { dismissMenus() } else { onDismiss() }
+            if isMenuPresented { dismissMenus() }
+            else if keyboardMode == .insert { endSearch() }
+            else if showsPreview { togglePreview() }
+            else { onDismiss() }
         }
         .alert("Clear Clipboard History?", isPresented: $isConfirmingClear) {
             Button("Cancel", role: .cancel) {}
@@ -380,6 +554,79 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
+    private func commandHint(_ command: HistoryCommand) -> some View {
+        if isNormalMode, let label = keymap.hint(command) {
+            ShortcutKeycap(key: label)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private var searchInput: some View {
+        if isNormalMode {
+            Button(action: beginSearch) {
+                HStack(spacing: 8) {
+                    commandHint(.insert)
+                    Text(store.query.isEmpty ? "Search…" : store.query)
+                        .font(.system(size: 16))
+                        .foregroundStyle(store.query.isEmpty ? Color.secondary : .primary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .accessibilityIdentifier("clipboardSearch")
+            .accessibilityLabel("Search your clipboard")
+            .accessibilityValue(store.query)
+            .accessibilityHint(keymap.hint(.insert).map { "Press \($0) to edit the search" } ?? "Edit the search")
+        } else {
+            TextField(isCompact ? "Search recent copies…" : "Search your clipboard…", text: $store.query)
+                .textFieldStyle(.plain)
+                .accessibilityIdentifier("clipboardSearch")
+                .font(.system(size: 16))
+                .focused($searchFocused)
+                .onSubmit(copySelection)
+                .onKeyPress(.downArrow) {
+                    navigate(by: 1)
+                    return .handled
+                }
+                .onKeyPress(.upArrow) {
+                    navigate(by: -1)
+                    return .handled
+                }
+                .onAppear {
+                    if keyboardMode == .insert { searchFocused = true }
+                }
+            if keyboardMode == .insert {
+                Button(action: endSearch) {
+                    HStack(spacing: 6) {
+                        ShortcutKeycap(key: keymap[.escape])
+                        if !isCompact { Text("Normal") }
+                    }
+                }
+                .focusable(false)
+                .fixedSize()
+                .accessibilityLabel("Return to Normal mode")
+                .help("Keep this search and return to Normal mode (Esc)")
+            }
+        }
+    }
+
+    private var navigationHelp: String {
+        let commands = [HistoryCommand.down, .up] + pagingCommands
+        var hints = commands.compactMap { command in
+            keymap.hint(command).map { "\(command.title) with \($0)" }
+        }
+        hints.append(isMenuPresented ? "Escape goes back" : "Tab toggles selection")
+        return hints.joined(separator: ". ")
+    }
+
     private var searchBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
@@ -393,60 +640,77 @@ struct ContentView: View {
                             .accessibilityLabel("Searching history")
                     }
                 }
-            TextField("Search your clipboard…", text: $store.query)
-                .textFieldStyle(.plain)
-                .accessibilityIdentifier("clipboardSearch")
-                .font(.system(size: 16))
-                .focused($searchFocused)
-                .onSubmit(copySelection)
-                .onKeyPress(.downArrow) {
-                    store.moveSelection(by: 1)
-                    return .handled
+            searchInput
+            if isNormalMode && !isCompact {
+                HStack(spacing: 6) {
+                    if keymap.hint(.down) != nil {
+                        commandHint(.down)
+                        Image(systemName: "arrow.down")
+                    }
+                    if keymap.hint(.up) != nil {
+                        commandHint(.up)
+                        Image(systemName: "arrow.up")
+                    }
+                    if !pagingCommands.isEmpty {
+                        ForEach(pagingCommands, id: \.self) { commandHint($0) }
+                        Text("\(HistoryRowWindow.pageStep) rows")
+                    }
+                    ShortcutKeycap(key: isMenuPresented ? "esc" : "Tab").padding(.leading, 4)
+                    Text(isMenuPresented ? "Back" : "Mark")
                 }
-                .onKeyPress(.upArrow) {
-                    store.moveSelection(by: -1)
-                    return .handled
-                }
-            if store.filter != .all {
-                Button {
-                    store.filter = .all
-                    dismissFilterMenu()
-                } label: {
-                    Label("Reset", systemImage: "arrow.uturn.backward")
-                        .frame(minHeight: 18)
-                }
-                .buttonStyle(PasketButtonStyle(hasBackground: true))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
                 .fixedSize()
-                .focusable(false)
-                .help("Reset the content type filter to All Types")
-                .accessibilityLabel("Reset content type filter")
-                .accessibilityIdentifier("resetClipboardFilter")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(navigationHelp)
             }
-            Button {
-                isMoreMenuPresented = false
-                isPasteMenuPresented = false
-                searchFocused = false
-                isFilterMenuPresented.toggle()
-                if !isFilterMenuPresented { searchFocused = true }
-            } label: {
-                PasketPickerLabel(title: store.filter.title, symbol: store.filter.symbol,
-                                  optionTitles: ClipboardFilter.allCases.map(\.title),
-                                  isExpanded: isFilterMenuPresented, width: 130)
+            if !isTimeline || shortcuts.vimModeEnabled {
+                typeFilterControls
             }
-            .buttonStyle(PasketButtonStyle(isActive: isFilterMenuPresented))
-            .fixedSize()
-            .onGeometryChange(for: CGRect.self) { geometry in
-                geometry.frame(in: .named("clipboardPanel"))
-            } action: { frame in
-                filterControlFrame = frame
-            }
-            .accessibilityLabel("Filter clipboard history")
-            .accessibilityValue(store.filter.title)
-            .accessibilityHint("Show content type options")
         }
         .padding(.leading, 18)
         .padding(.trailing, 14)
         .padding(.vertical, 12)
+    }
+
+    @ViewBuilder
+    private var typeFilterControls: some View {
+        if store.filter != .all {
+            Button(action: resetFilter) {
+                HStack(spacing: 6) {
+                    if isCompact {
+                        Image(systemName: "arrow.uturn.backward").frame(minHeight: 18)
+                    } else {
+                        Label("Reset", systemImage: "arrow.uturn.backward").frame(minHeight: 18)
+                    }
+                    commandHint(.resetFilter)
+                }
+            }
+            .buttonStyle(PasketButtonStyle(hasBackground: true))
+            .fixedSize()
+            .focusable(false)
+            .help("Reset the content type filter to All Types")
+            .accessibilityLabel("Reset content type filter")
+            .accessibilityIdentifier("resetClipboardFilter")
+        }
+        Button {
+            toggleMenu(.filter)
+        } label: {
+            PasketPickerLabel(title: store.filter.title, symbol: store.filter.symbol,
+                              optionTitles: ClipboardFilter.allCases.map(\.title),
+                              isExpanded: presentedMenu == .filter, width: shortcuts.vimModeEnabled ? 160 : 130,
+                              shortcut: isNormalMode ? keymap.hint(.filter) : nil)
+        }
+        .buttonStyle(PasketButtonStyle(isActive: presentedMenu == .filter))
+        .fixedSize()
+        .onGeometryChange(for: CGRect.self) { geometry in
+            geometry.frame(in: .named("clipboardPanel"))
+        } action: { frame in
+            filterControlFrame = frame
+        }
+        .accessibilityLabel("Filter clipboard history")
+        .accessibilityValue(store.filter.title)
+        .accessibilityHint("Show content type options")
     }
 
     private var contentArea: some View {
@@ -457,9 +721,11 @@ struct ContentView: View {
                 emptyState
             } else {
                 HStack(spacing: 0) {
-                    historyList.frame(width: 292)
-                    Divider().opacity(0.45)
-                    preview.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    historyList.frame(width: hasPreview ? Self.listWidth : nil)
+                    if hasPreview {
+                        Divider().opacity(0.45)
+                        preview.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             }
         }
@@ -487,69 +753,189 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
     private var historyList: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            historyList(at: context.date)
-        }
-    }
-
-    private func historyList(at date: Date) -> some View {
-        let layout = store.historyLayout(at: date)
         let loaded = Dictionary(uniqueKeysWithValues: store.filteredItems.map { ($0.id, $0) })
+        let marked = store.markedIDs
+        let numbers = pastePositions(for: marked)
         let presentationID = store.presentationID
         let revision = store.historyRevision
         let load: (Range<Int>) async -> Void = { range in
             guard store.presentationID == presentationID, store.historyRevision == revision else { return }
             await store.loadHistory(in: range)
         }
-        return ClipboardHistoryViewport(layout: layout, selectedID: store.selectedID, revision: revision,
-                               load: load,
-                               canLoadBroaderMatches: store.canLoadBroaderMatches,
-                               isLoadingBroaderMatches: store.isLoadingBroaderMatches,
-                               loadBroaderMatches: { await store.loadBroaderMatches() },
-                               footer: {
-            Button {
-                Task { await store.loadBroaderMatches() }
-            } label: {
-                HStack {
-                    if store.isLoadingBroaderMatches { ProgressView().controlSize(.small) }
-                    Text(store.isLoadingBroaderMatches ? "Searching…" : "Find broader matches")
+        Group {
+            if shortcuts.vimModeEnabled {
+                let timeline = isTimeline ? store.historyLayout(at: .now, style: .timeline) : nil
+                HistoryRowList(items: store.historyReferences, selectedID: store.selectedID, revision: revision,
+                               window: $rowWindow, acceptsScroll: !isMenuPresented && !isDialogPresented
+                                   && !store.isSearching && selectedPreviewText == nil,
+                               minimumRowHeight: isCompact ? 26 : 30,
+                               load: load, canExpand: store.canLoadBroaderMatches,
+                               expand: { await store.loadBroaderMatches() },
+                               footer: { broaderMatchesButton }) { reference, number in
+                    HStack(spacing: 8) {
+                        if let ids = timeline?.batch(containing: reference.id) {
+                            HistoryBatchTime(reference: reference, ids: ids, isMarked: marked.isSuperset(of: ids)) {
+                                toggleMarks(ids)
+                            }
+                        }
+                        historyCell(id: reference.id, item: loaded[reference.id], number: showsRowNumbers ? keymap.rowKey(number) : nil,
+                                    order: numbers[reference.id])
+                    }
                 }
-            }
-            .buttonStyle(PasketButtonStyle())
-            .disabled(store.isLoadingBroaderMatches || store.isSearching)
-            .accessibilityIdentifier("loadBroaderMatches")
-        }) { entry in
-            switch entry.id {
-            case .header(let period):
-                Text(period.rawValue)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 9)
-                    .padding(.top, entry.y == ClipboardHistoryLayout.inset ? 4 : 18)
-                    .padding(.bottom, 5)
-                    .accessibilityAddTraits(.isHeader)
-            case .item(let id):
-                if let item = loaded[id] {
-                    historyButton(for: item)
-                } else if store.failedHistoryIDs.contains(id), let index = entry.itemIndex {
-                    Button("Retry loading history") {
-                        Task { await load(index..<(index + 1)) }
+            } else {
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    ClipboardHistoryViewport(layout: store.historyLayout(at: context.date, style: listStyle),
+                                             selectedID: store.selectedID, revision: revision, load: load,
+                                             canLoadBroaderMatches: store.canLoadBroaderMatches,
+                                             isLoadingBroaderMatches: store.isLoadingBroaderMatches,
+                                             loadBroaderMatches: { await store.loadBroaderMatches() },
+                                             footer: { broaderMatchesButton }) { entry in
+                        switch entry.id {
+                        case .header(let period):
+                            Text(period.rawValue)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 9)
+                                .padding(.top, entry.y == ClipboardHistoryLayout.inset ? 4 : 18)
+                                .padding(.bottom, 5)
+                                .accessibilityAddTraits(.isHeader)
+                        case .day(let date):
+                            timelineDate(date, now: context.date)
+                        case .batch(let time, let ids):
+                            HistoryBatchHeader(time: time, ids: ids, isMarked: marked.isSuperset(of: ids)) {
+                                toggleMarks(ids)
+                            }
+                        case .images(let ids):
+                            HStack(spacing: 8) {
+                                ForEach(ids, id: \.self) { id in
+                                    historyCell(id: id, item: loaded[id], number: nil, order: numbers[id], tile: true)
+                                        .frame(maxWidth: .infinity)
+                                }
+                                ForEach(ids.count..<3, id: \.self) { _ in Color.clear }
+                            }
+                            .modifier(TimelineRail())
+                        case .item(let id):
+                            historyCell(id: id, item: loaded[id], number: nil, order: numbers[id])
+                                .modifier(TimelineRail(visible: isTimeline && !store.showsSearchResults))
+                        }
                     }
-                    .buttonStyle(PasketButtonStyle())
-                } else {
-                    HStack(spacing: 9) {
-                        ProgressView().controlSize(.small).frame(width: 30, height: 30)
-                        Text("Loading history…").font(.system(size: 13)).foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 9)
-                    .accessibilityElement(children: .combine)
                 }
             }
         }
         // Reset scrolling even when reopening keeps the same selected item.
         .id(presentationID)
+    }
+
+    private func pastePositions(for marks: Set<UUID>) -> [UUID: Int] {
+        guard !hasPreview, !marks.isEmpty else { return [:] }
+        let selected = store.selectedIDs
+        let ids = store.historyReferences.compactMap { selected.contains($0.id) ? $0.id : nil }
+        var result: [UUID: Int] = [:]
+        for (index, id) in ids.enumerated() where marks.contains(id) {
+            result[id] = reversePasteOrder ? ids.count - index : index + 1
+        }
+        return result
+    }
+
+    private func timelineDate(_ date: Date, now: Date) -> some View {
+        let calendar = Calendar.current
+        let today = calendar.isDate(date, inSameDayAs: now)
+        let yesterday = calendar.isDateInYesterday(date)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(today ? "Today" : yesterday ? "Yesterday" : date.formatted(.dateTime.weekday(.wide)))
+                .font(.system(size: 15, weight: .semibold))
+            Text(date.formatted(date: .abbreviated, time: .omitted))
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 9)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func toggleMarks(_ ids: [UUID]) {
+        store.toggleMarks(ids)
+        restoreSearchFocus()
+    }
+
+    @ViewBuilder
+    private func historyCell(id: UUID, item: ClipboardItem?, number: String?, order: Int?, tile: Bool = false) -> some View {
+        if hasPreview {
+            historyRow(id: id, item: item, number: number)
+        } else {
+            HStack(spacing: 4) {
+                historyRow(id: id, item: item, number: number, tile: tile)
+                if !tile { markButton(id, order: order) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if tile { markButton(id, order: order).padding(4) }
+            }
+        }
+    }
+
+    private func markButton(_ id: UUID, order: Int?) -> some View {
+        Button { toggleMarks([id]) } label: {
+            Group {
+                if let order {
+                    Text(order.formatted()).monospacedDigit().fontWeight(.semibold)
+                } else {
+                    Image(systemName: "plus").foregroundStyle(.secondary)
+                }
+            }
+            .frame(minWidth: 14, minHeight: 16)
+        }
+        .buttonStyle(PasketButtonStyle(isActive: order != nil))
+        .controlSize(.small).focusable(false)
+        .disabled(store.isSearching)
+        .accessibilityLabel(order == nil ? "Mark for pasting" : "Unmark item")
+        .accessibilityValue(order.map { "Paste position \($0)" } ?? "")
+        .help(order == nil ? "Mark for pasting" : "Remove from selection")
+    }
+
+    private var broaderMatchesButton: some View {
+        Button {
+            Task { await store.loadBroaderMatches() }
+        } label: {
+            HStack {
+                if store.isLoadingBroaderMatches { ProgressView().controlSize(.small) }
+                Text(store.isLoadingBroaderMatches ? "Searching…" : "Find broader matches")
+                commandHint(.broaderMatches)
+            }
+        }
+        .buttonStyle(PasketButtonStyle())
+        .disabled(store.isLoadingBroaderMatches || store.isSearching)
+        .accessibilityIdentifier("loadBroaderMatches")
+    }
+
+    @ViewBuilder
+    private func historyRow(id: UUID, item: ClipboardItem?, number: String?, tile: Bool = false) -> some View {
+        if let item {
+            historyButton(for: item, number: number, tile: tile)
+        } else if store.failedHistoryIDs.contains(id) {
+            Button { retryHistoryRow(id) } label: {
+                HStack(spacing: 6) {
+                    Text("Retry loading history")
+                    if let number { ShortcutKeycap(key: number) }
+                }
+            }
+            .buttonStyle(PasketButtonStyle())
+        } else {
+            HStack(spacing: 9) {
+                ProgressView().controlSize(.small).frame(width: 30, height: 30)
+                Text("Loading history…").font(.system(size: 13)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if let number { ShortcutKeycap(key: number) }
+            }
+            .padding(.horizontal, 9)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func retryHistoryRow(_ id: UUID) {
+        Task {
+            guard let index = store.historyReferences.firstIndex(where: { $0.id == id }) else { return }
+            await store.loadHistory(in: index..<(index + 1))
+        }
     }
 
     private var historyClickModifiers: NSEvent.ModifierFlags {
@@ -560,30 +946,32 @@ struct ContentView: View {
         return NSEvent.modifierFlags
     }
 
-    private func historyButton(for item: ClipboardItem) -> some View {
+    private func historyButton(for item: ClipboardItem, number: String?, tile: Bool) -> some View {
         let title = store.captureFilters.displayTitle(for: item)
         return Button {
             let flags = historyClickModifiers
             store.select(item.id, command: flags.contains(.command), shift: flags.contains(.shift))
-            searchFocused = true
+            restoreSearchFocus()
         } label: {
             HistoryRow(item: item, title: title, isSelected: store.selectedIDs.contains(item.id),
                        isFocused: store.selectedID == item.id,
                        isMarked: store.markedIDs.contains(item.id)
                            || (store.markedIDs.isEmpty && store.selectedIDs.count > 1
                                && store.selectedIDs.contains(item.id)),
-                       pasteFeedback: pasteFeedback, thumbnail: store.thumbnails[item.id],
-                       isUnavailable: store.unavailableItems.contains(item.id))
+                       pasteFeedback: pasteFeedback, number: number, thumbnail: store.thumbnails[item.id],
+                       isUnavailable: store.unavailableItems.contains(item.id),
+                       layout: listStyle, tile: tile, showsDate: isTimeline && store.showsSearchResults)
         }
         .buttonStyle(HistoryRowButtonStyle())
         .focusable(false)
         .simultaneousGesture(TapGesture(count: 2).onEnded {
             guard historyClickModifiers.intersection([.command, .shift, .control, .option]).isEmpty else { return }
             store.selectedID = item.id
-            searchFocused = true
+            restoreSearchFocus()
             copySelection()
         })
         .accessibilityLabel("\(title), \(item.kind.title), from \(item.source.name)")
+        .accessibilityHint("Press \(number ?? "") to select this item", isEnabled: number != nil)
         .accessibilityAddTraits(store.selectedIDs.contains(item.id) ? .isSelected : [])
         .task(id: item.copiedAt) { await store.loadThumbnail(for: item) }
         .contextMenu {
@@ -605,8 +993,13 @@ struct ContentView: View {
         if store.selectedIDs.count > 1 {
             VStack(alignment: .leading, spacing: 12) {
                 if isInspectingSelection {
-                    Button("Back to \(store.selectedIDs.count) Selected") { isInspectingSelection = false }
-                        .buttonStyle(PasketButtonStyle())
+                    Button { isInspectingSelection = false } label: {
+                        HStack(spacing: 6) {
+                            Text("Back to \(store.selectedIDs.count) Selected")
+                            commandHint(.inspect)
+                        }
+                    }
+                    .buttonStyle(PasketButtonStyle())
                     itemPreview
                 } else {
                     Text("\(store.selectedIDs.count) Items Selected")
@@ -627,6 +1020,7 @@ struct ContentView: View {
                                         Text(store.captureFilters.displayTitle(for: item))
                                             .lineLimit(2).multilineTextAlignment(.leading)
                                         Spacer(minLength: 0)
+                                        if store.selectedID == item.id { commandHint(.inspect) }
                                         Image(systemName: "chevron.right").foregroundStyle(.secondary)
                                     }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                                 }
@@ -698,13 +1092,14 @@ struct ContentView: View {
                                      animatedImage: showsPreview ? store.previewAnimatedImage : nil,
                                      unavailableMessage: isMissing ? unavailableMessage : nil,
                                      allowsTextSelection: allowsTextSelection,
-                                     resetsTextSelection: searchFocused || isMenuPresented || isDialogPresented,
+                                     resetsTextSelection: searchFocused || isMenuPresented || isDialogPresented
+                                         || (isNormalMode && previewTextSelection == nil),
                                      onSelectionChange: { text in
                                          guard store.presentationID == presentation, previewIdentity == identity else { return }
                                          if text.isEmpty {
                                              guard previewTextSelection?.preview == identity else { return }
                                              previewTextSelection = nil
-                                             if !isMenuPresented && !isDialogPresented { searchFocused = true }
+                                             restoreSearchFocus()
                                          } else {
                                              previewTextSelection = PreviewTextSelection(preview: identity, text: text)
                                              searchFocused = false
@@ -768,17 +1163,23 @@ struct ContentView: View {
         .background(shaded ? Color.primary.opacity(0.035) : .clear, in: PasketShape.control)
     }
 
+    private func toggleCollection() {
+        guard store.canToggleCollection else { return }
+        if store.clipboardAccessDenied { store.requestClipboardAccessIfNeeded() }
+        else { store.setPaused(!store.isPaused) }
+        restoreSearchFocus()
+    }
+
     private var collectionControl: some View {
         let isCollecting = !store.isPaused && store.canToggleCollection && !store.clipboardAccessDenied
 
-        return Button {
-            if store.clipboardAccessDenied { store.requestClipboardAccessIfNeeded() }
-            else { store.setPaused(!store.isPaused) }
-            searchFocused = true
-        } label: {
-            ClipboardCollectionIndicator(isCollecting: isCollecting)
-                .frame(width: 16, height: 16)
-                .accessibilityHidden(true)
+        return Button(action: toggleCollection) {
+            HStack(spacing: 6) {
+                ClipboardCollectionIndicator(isCollecting: isCollecting)
+                    .frame(width: 16, height: 16)
+                    .accessibilityHidden(true)
+                commandHint(.collection)
+            }
         }
         .buttonStyle(PasketButtonStyle())
         .focusable(false)
@@ -795,7 +1196,9 @@ struct ContentView: View {
             if store.hasRecentCopies(at: context.date) {
                 Button(action: selectRecentCopies) {
                     HStack(spacing: 8) {
-                        Text("Select Recent")
+                        if !isCompact && !(shortcuts.vimModeEnabled && store.selectedIDs.count > 1) {
+                            Text("Select Recent")
+                        }
                         Text("⇧Tab")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
@@ -807,9 +1210,9 @@ struct ContentView: View {
                 .fixedSize()
                 .focusable(false)
                 .disabled(!store.canSelectRecentCopies(at: context.date))
-                .help(store.query.isEmpty && store.filter == .all
+                .help(store.query.isEmpty && store.filter == .all && store.sourceFilter == nil
                       ? "Select the latest batch of copies (⇧Tab)"
-                      : "Clear search and choose All Types to select recent copies")
+                      : "Clear search and filters to select recent copies")
                 .accessibilityLabel("Select recent copies")
                 .accessibilityHint("Shift-Tab selects the latest batch of copies")
                 .accessibilityIdentifier("selectRecentCopies")
@@ -819,40 +1222,89 @@ struct ContentView: View {
 
     private func selectRecentCopies() {
         dismissMenus()
-        searchFocused = true
         Task { await store.selectRecentCopies() }
+    }
+
+    @ViewBuilder
+    private var historyCount: some View {
+        if shortcuts.vimModeEnabled {
+            let items = store.historyReferences
+            let rows = rowWindow.rows(in: items)
+            if rows.isEmpty {
+                Text("0 items")
+            } else {
+                let range = "\(rows.startIndex + 1)–\(rows.endIndex)"
+                ViewThatFits(in: .horizontal) {
+                    Text("\(range) / \(items.count)").fixedSize()
+                    Text(range)
+                }
+                .lineLimit(1)
+                .accessibilityLabel("Items \(rows.startIndex + 1) through \(rows.endIndex) of \(items.count)")
+            }
+        } else {
+            Text("\(store.isDebugMode ? store.displayedItems.count : store.totalCount) items")
+        }
     }
 
     private var footer: some View {
         HStack(spacing: 6) {
-            collectionControl
-            Text("\(store.isDebugMode ? store.displayedItems.count : store.totalCount) items")
-                .font(.system(size: 12))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .help("Change history limits in Settings → History. New text entries are limited to \(store.retentionSettings.maximumTextCharacters.formatted()) characters.")
-            Spacer()
-            ViewThatFits(in: .horizontal) {
-                Text("↑ ↓ Navigate · Tab Select / Deselect").fixedSize()
-                Text("↑ ↓ · Tab").fixedSize()
+            if shortcuts.vimModeEnabled {
+                Text(isNormalMode ? "Normal" : "Insert")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .fixedSize()
+                    .accessibilityLabel(isNormalMode ? "Normal mode" : "Insert mode")
             }
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-            .help("Use arrow keys to move focus. Press Tab to select or deselect the focused item.")
-            .accessibilityLabel("Use arrow keys to navigate and Tab to select or deselect")
-            selectRecentControl
-            if store.selectedIDs.count > 1 {
+            collectionControl
+            if !isCompact {
+                historyCount
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .help("Change history limits in Settings → History. New text entries are limited to \(store.retentionSettings.maximumTextCharacters.formatted()) characters.")
+            }
+            Spacer()
+            if keyboardMode == .standard && layout == .standard {
+                ViewThatFits(in: .horizontal) {
+                    Text("↑ ↓ Navigate · Tab Select / Deselect").fixedSize()
+                    Text("↑ ↓ · Tab").fixedSize()
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .help("Use arrow keys to move focus. Press Tab to select or deselect the focused item.")
+                .accessibilityLabel("Use arrow keys to navigate and Tab to select or deselect")
+            }
+            if !(isCompact && isNormalMode) { selectRecentControl }
+            if layout != .standard {
+                Button(action: togglePreview) {
+                    HStack(spacing: 6) {
+                        Image(systemName: showsPreview ? "eye.slash" : "eye")
+                        if !isCompact && !shortcuts.vimModeEnabled { Text(showsPreview ? "Close Preview" : "Preview") }
+                        if !showsPreview { commandHint(.inspect) }
+                    }
+                }
+                .buttonStyle(PasketButtonStyle(isActive: showsPreview))
+                .focusable(false).fixedSize()
+                .disabled(!showsPreview && store.selectedID == nil)
+                .help(showsPreview ? "Close Preview (Esc)" : "Preview selection")
+                .accessibilityLabel(showsPreview ? "Close Preview" : "Preview selection")
+                .accessibilityIdentifier("toggleHistoryPreview")
+            }
+            if !isCompact && store.selectedIDs.count > 1 {
                 Text("\(store.selectedIDs.count) Selected")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Button(role: .destructive) {
                 requestDeletion(store.selectedIDs)
-                searchFocused = true
+                restoreSearchFocus()
             } label: {
-                if store.selectedIDs.count > 1 {
-                    Image(systemName: "trash").frame(width: 16)
-                } else {
-                    Label("Delete Selected", systemImage: "trash")
+                HStack(spacing: 6) {
+                    if layout != .standard || store.selectedIDs.count > 1 || isNormalMode {
+                        Image(systemName: "trash").frame(width: 16)
+                    } else {
+                        Label("Delete Selected", systemImage: "trash")
+                    }
+                    if !isCompact { commandHint(.delete) }
                 }
             }
             .buttonStyle(PasketButtonStyle())
@@ -867,8 +1319,13 @@ struct ContentView: View {
             .accessibilityLabel("Delete \(store.selectedIDs.count) selected items")
             Button(action: copySelection) {
                 HStack(spacing: 8) {
-                    Text(store.selectedIDs.count > 1 ? (store.canCombineSelection ? "Paste Together" : "Start Paste Queue") : "Paste")
-                    Image(systemName: "return").foregroundStyle(.secondary)
+                    if isCompact && store.selectedIDs.count > 1 {
+                        Text(store.canCombineSelection ? "Paste \(store.selectedIDs.count)" : "Queue \(store.selectedIDs.count)")
+                    } else {
+                        Text(store.selectedIDs.count > 1 ? (store.canCombineSelection ? "Paste Together" : "Start Paste Queue") : "Paste")
+                    }
+                    if isNormalMode { commandHint(.paste) }
+                    else { Image(systemName: "return").foregroundStyle(.secondary) }
                 }
                 .font(.system(size: 12, weight: .medium))
             }
@@ -880,18 +1337,16 @@ struct ContentView: View {
             .accessibilityIdentifier("copyClipboardItem")
             if !store.selectedIDs.isEmpty {
                 Button {
-                    let wasPresented = isPasteMenuPresented
-                    dismissMenus()
-                    isPasteMenuPresented = !wasPresented
-                    searchFocused = !isPasteMenuPresented
+                    toggleMenu(.options)
                 } label: {
                     HStack(spacing: 6) {
-                        Text("Options")
-                        Text("⌥").foregroundStyle(.secondary)
+                        if !isCompact && !(isTimeline && isNormalMode) { Text("Options") }
+                        if isNormalMode && keymap.hint(.options) != nil { commandHint(.options) }
+                        else { Text("⌥").foregroundStyle(.secondary) }
                     }
                     .font(.system(size: 12, weight: .medium))
                 }
-                .buttonStyle(PasketButtonStyle(isProminent: true, isActive: isPasteMenuPresented))
+                .buttonStyle(PasketButtonStyle(isProminent: true, isActive: presentedMenu == .options))
                 .focusable(false)
                 .fixedSize()
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("clipboardPanel")) } action: { pasteControlFrame = $0 }
@@ -901,15 +1356,15 @@ struct ContentView: View {
                 .accessibilityIdentifier("clipboardPasteActions")
             }
             Button {
-                isFilterMenuPresented = false
-                isPasteMenuPresented = false
-                isMoreMenuPresented.toggle()
-                searchFocused = !isMoreMenuPresented
+                toggleMenu(.more)
             } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 16, height: 16)
+                HStack(spacing: 6) {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 16, height: 16)
+                    if !isCompact { commandHint(.more) }
+                }
             }
-            .buttonStyle(PasketButtonStyle(isActive: isMoreMenuPresented))
+            .buttonStyle(PasketButtonStyle(isActive: presentedMenu == .more))
             .focusable(false)
             .fixedSize()
             .onGeometryChange(for: CGRect.self) { geometry in
@@ -953,6 +1408,12 @@ struct ContentView: View {
         } else { pasteCombinedSelection() }
     }
 
+    // A numbered menu command can still be held when copying finishes.
+    private var pasteInvocationKey: UInt32? {
+        guard isNormalMode, let event = NSApp.currentEvent, event.type == .keyDown else { return nil }
+        return UInt32(event.keyCode)
+    }
+
     private func startPasteQueue() {
         guard store.canCopySelection, !store.isSearching, !store.pasteQueue.isPasting else { return }
         if shortcuts.pasteNextShortcut == nil {
@@ -965,7 +1426,7 @@ struct ContentView: View {
             isShowingQueueSetup = true
             return
         }
-        onStartPasteQueue(orderedSelectedItems)
+        onStartPasteQueue(orderedSelectedItems, pasteInvocationKey)
     }
 
     private func finishQueueSetup() {
@@ -975,8 +1436,8 @@ struct ContentView: View {
         startsQueueAfterSetup = false
         pendingQueueItems = []
         pendingQueuePresentationID = nil
-        searchFocused = true
-        if shouldStart { onStartPasteQueue(items) }
+        restoreSearchFocus()
+        if shouldStart { onStartPasteQueue(items, nil) }
     }
 
     private func mergeSelectedImages(_ layout: ClipboardImageMergeLayout) {
@@ -991,11 +1452,12 @@ struct ContentView: View {
         let presentation = store.presentationID
         let separator = textSeparator
         let reversed = reversePasteOrder
+        let keyCode = pasteInvocationKey
         Task {
             if await store.copySelection(separator: separator, reversed: reversed), store.presentationID == presentation {
                 // Give the copied rows feedback during the existing key-release wait.
                 pasteFeedback += 1
-                onPasteCopiedItem()
+                onPasteCopiedItem(keyCode)
             }
         }
     }
@@ -1005,14 +1467,31 @@ struct ContentView: View {
             Image(systemName: "text.insert").foregroundStyle(Color.accentColor)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Next: \(store.nextPasteTitle)").lineLimit(1)
-                Text("\(store.pasteQueue.remainingCount) remaining · \(shortcuts.pasteNextShortcut.map { "\($0.displayName) to paste next" } ?? "Choose Paste Next when ready")")
-                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Group {
+                    if isCompact {
+                        Text("\(store.pasteQueue.remainingCount) remaining")
+                    } else {
+                        Text("\(store.pasteQueue.remainingCount) remaining · \(shortcuts.pasteNextShortcut.map { "\($0.displayName) to paste next" } ?? "Choose Paste Next when ready")")
+                    }
+                }
+                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button("Paste Next", action: onPasteNext)
-                .buttonStyle(PasketButtonStyle(isProminent: true))
-                .disabled(store.pasteQueue.isPasting || store.isCopying)
-            Button("Cancel") { store.pasteQueue.cancel() }.buttonStyle(PasketButtonStyle())
+            Button { onPasteNext(nil) } label: {
+                HStack(spacing: 6) {
+                    Text("Paste Next")
+                    commandHint(.pasteNext)
+                }
+            }
+            .buttonStyle(PasketButtonStyle(isProminent: true))
+            .disabled(store.pasteQueue.isPasting || store.isCopying)
+            Button { store.pasteQueue.cancel() } label: {
+                HStack(spacing: 6) {
+                    Text("Cancel")
+                    commandHint(.cancelQueue)
+                }
+            }
+            .buttonStyle(PasketButtonStyle())
         }
         .font(.system(size: 12)).padding(.horizontal, 14).padding(.vertical, 10)
         .accessibilityElement(children: .contain).accessibilityLabel("Paste queue")
@@ -1031,9 +1510,14 @@ struct ContentView: View {
         }
     }
 
-    private func dismissFilterMenu() {
-        isFilterMenuPresented = false
-        searchFocused = true
+    private func toggleMenu(_ menu: HistoryMenu) {
+        presentedMenu = presentedMenu == menu ? nil : menu
+        restoreSearchFocus()
+    }
+
+    private func resetFilter() {
+        store.filter = .all
+        dismissMenus()
     }
 
     private func performAction(_ action: ClipboardMoreActionsMenu.Action) {
@@ -1055,10 +1539,8 @@ struct ContentView: View {
     }
 
     private func dismissMenus() {
-        isFilterMenuPresented = false
-        isMoreMenuPresented = false
-        isPasteMenuPresented = false
-        searchFocused = true
+        presentedMenu = nil
+        restoreSearchFocus()
     }
 }
 
@@ -1114,6 +1596,31 @@ private enum PasketPickerLayout {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var historyNormalMode = false
+    @Entry var historyKeymap = HistoryKeymap()
+}
+
+private extension View {
+    func historyMenuKeys<Item>(enabled: Bool, map: HistoryKeymap, items: [Item], key: @escaping (Item) -> String?,
+                               move: @escaping (Int) -> Void, select: @escaping (Item) -> Void) -> some View {
+        background {
+            if enabled {
+                ShortcutEventMonitor { event in
+                    guard let label = HistoryKeymap.key(for: event) else { return false }
+                    if label == map.hint(.down) || label == map.hint(.up) {
+                        move(label == map.hint(.down) ? 1 : -1)
+                        return true
+                    }
+                    guard let item = items.first(where: { key($0) == label }) else { return false }
+                    if !event.isARepeat { select(item) }
+                    return true
+                }
+            }
+        }
+    }
+}
+
 private struct PasketPickerMenu<Selection: Hashable>: View {
     let title: String
     let selection: Selection
@@ -1129,6 +1636,12 @@ private struct PasketPickerMenu<Selection: Hashable>: View {
 
     @State private var highlightedOption: Selection?
     @FocusState private var isFocused: Bool
+    @Environment(\.historyNormalMode) private var normalMode
+    @Environment(\.historyKeymap) private var keymap
+
+    private func shortcut(for option: Selection) -> String? {
+        options.firstIndex(of: option).map { String($0 + 1) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: PasketPickerLayout.optionGap) {
@@ -1149,6 +1662,9 @@ private struct PasketPickerMenu<Selection: Hashable>: View {
                             .monospacedDigit()
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: valueAlignment)
+                        if normalMode, let key = shortcut(for: option) {
+                            ShortcutKeycap(key: key).foregroundStyle(.secondary)
+                        }
                         Image(systemName: "checkmark")
                             .font(.system(size: 10, weight: .semibold))
                             .frame(width: 10)
@@ -1179,6 +1695,7 @@ private struct PasketPickerMenu<Selection: Hashable>: View {
             highlightedOption = selection
             isFocused = true
         }
+        .historyMenuKeys(enabled: normalMode, map: keymap, items: options, key: shortcut, move: moveHighlight, select: onSelect)
         .onKeyPress(.downArrow) {
             moveHighlight(by: 1)
             return .handled
@@ -1272,6 +1789,9 @@ private struct ClipboardMenuSurface: ViewModifier {
 }
 
 private struct ClipboardPasteActionsMenu: View {
+    let compact: Bool
+    @Environment(\.historyNormalMode) private var normalMode
+    @Environment(\.historyKeymap) private var keymap
     private enum Row: Hashable {
         case together, queue, merge, pin, reverse, background, roundedCorners, back
         case preset(ClipboardImageBackground)
@@ -1342,6 +1862,17 @@ private struct ClipboardPasteActionsMenu: View {
     // Pin has its own shortcut. Keep the numbered paste and merge actions stable.
     private var numberedRows: [Row] { pasteActions + pasteOptions + [.reverse] }
 
+    private func shortcut(for row: Row) -> String? {
+        switch row {
+        case .pin: keymap.hint(.pin)
+        case .background: keymap.hint(.background)
+        case .roundedCorners: keymap.hint(.roundedCorners)
+        case .back: keymap.hint(.back)
+        case .preset(let value): ClipboardImageBackground.allCases.firstIndex(of: value).map { String($0 + 1) }
+        default: numberedRows.firstIndex(of: row).map { String($0 + 1) }
+        }
+    }
+
     private var rows: [Row] {
         if showsBackgrounds {
             return [.back] + ClipboardImageBackground.allCases.map(Row.preset)
@@ -1375,7 +1906,7 @@ private struct ClipboardPasteActionsMenu: View {
         }
     }
 
-    var body: some View {
+    private var menuRows: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(rows, id: \.self) { row in
                 if row == .separator(.newline) || row == .layout(.horizontal) {
@@ -1417,7 +1948,9 @@ private struct ClipboardPasteActionsMenu: View {
                         } else if case .preset(let value) = row {
                             swatch(value)
                         }
-                        if row == .pin, let pinShortcut {
+                        if normalMode, !showsNumberShortcuts, let key = shortcut(for: row) {
+                            ShortcutKeycap(key: key).foregroundStyle(.secondary)
+                        } else if row == .pin, let pinShortcut {
                             ShortcutKeycaps(shortcut: pinShortcut).foregroundStyle(.secondary)
                         } else if showsNumberShortcuts, let index = numberedRows.firstIndex(of: row) {
                             Text("\(index + 1)")
@@ -1444,7 +1977,24 @@ private struct ClipboardPasteActionsMenu: View {
                 }
             }
         }
-        .padding(PasketShape.menuInset).frame(width: 272)
+    }
+
+    var body: some View {
+        Group {
+            if compact {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        menuRows
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: 302)
+                    .onChange(of: lastHighlighted) { proxy.scrollTo(lastHighlighted) }
+                }
+            } else {
+                menuRows
+            }
+        }
+        .padding(PasketShape.menuInset).frame(width: normalMode ? 302 : 272)
         .modifier(ClipboardMenuSurface(opensUpward: true))
         .focusable().focusEffectDisabled().focused($isFocused)
         .onAppear {
@@ -1452,6 +2002,7 @@ private struct ClipboardPasteActionsMenu: View {
             highlighted = lastHighlighted
             isFocused = true
         }
+        .historyMenuKeys(enabled: normalMode, map: keymap, items: enabledRows, key: shortcut, move: move, select: choose)
         .onKeyPress(.downArrow) { move(by: 1); return .handled }
         .onKeyPress(.upArrow) { move(by: -1); return .handled }
         .onKeyPress(.return) {
@@ -1526,6 +2077,8 @@ private struct ClipboardPasteActionsMenu: View {
 }
 
 private struct ClipboardMoreActionsMenu: View {
+    @Environment(\.historyNormalMode) private var normalMode
+    @Environment(\.historyKeymap) private var keymap
     enum Action {
         case pin, saveImage, deleteUnavailableFiles, clearHistory, settings
 
@@ -1539,6 +2092,16 @@ private struct ClipboardMoreActionsMenu: View {
             }
         }
         var isDestructive: Bool { self == .deleteUnavailableFiles || self == .clearHistory }
+
+        var command: HistoryCommand {
+            switch self {
+            case .pin: .pin
+            case .saveImage: .saveImage
+            case .deleteUnavailableFiles: .deleteUnavailable
+            case .clearHistory: .clearHistory
+            case .settings: .settings
+            }
+        }
 
         var symbol: String {
             switch self {
@@ -1607,7 +2170,9 @@ private struct ClipboardMoreActionsMenu: View {
                             .font(.system(size: 13, weight: .medium))
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if action == .pin, let pinShortcut {
+                        if normalMode && takesFocus, let key = keymap.hint(action.command) {
+                            ShortcutKeycap(key: key).foregroundStyle(.secondary)
+                        } else if action == .pin, let pinShortcut {
                             ShortcutKeycaps(shortcut: pinShortcut).foregroundStyle(.secondary)
                         }
                     }
@@ -1635,8 +2200,10 @@ private struct ClipboardMoreActionsMenu: View {
         .focused($isFocused)
         .onAppear {
             highlightedAction = defaultAction
-            isFocused = takesFocus
+            isFocused = takesFocus || normalMode
         }
+        .historyMenuKeys(enabled: normalMode, map: keymap, items: enabledActions, key: { keymap.hint($0.command) },
+                         move: moveHighlight, select: onSelect)
         .onKeyPress(.downArrow) {
             moveHighlight(by: 1)
             return .handled
@@ -1683,22 +2250,67 @@ private struct HistoryRow: View {
     let isFocused: Bool
     let isMarked: Bool
     let pasteFeedback: Int
+    let number: String?
+    @Environment(\.historyNormalMode) private var normalMode
     var thumbnail: NSImage?
     var isUnavailable = false
+    var layout: HistoryPanelLayout = .standard
+    var tile = false
+    var showsDate = false
     @State private var isHovered = false
     @Environment(\.pasketReduceMotion) private var reduceMotion
 
-    var body: some View {
+    private var iconSize: CGFloat { layout == .standard ? 30 : layout == .compact ? 26 : 24 }
+
+    private var relativeTime: String {
+        let seconds = max(0, Int(-item.copiedAt.timeIntervalSinceNow))
+        if seconds < 60 { return "now" }
+        if seconds < 3600 { return "\(seconds / 60)m" }
+        if seconds < 86400 { return "\(seconds / 3600)h" }
+        if seconds < 604800 { return "\(seconds / 86400)d" }
+        return item.copiedAt.formatted(.dateTime.month(.abbreviated).day())
+    }
+
+    private var imageTile: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                if let thumbnail {
+                    Image(nsImage: thumbnail).resizable().scaledToFit()
+                } else {
+                    PasketShape.control.fill(.quaternary.opacity(0.5))
+                    Image(systemName: isUnavailable ? "exclamationmark.triangle" : "photo").foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 6) {
+                if let image = item.image {
+                    Text(item.source.name).lineLimit(1)
+                    Text("\(image.width) × \(image.height)").font(.system(size: 11))
+                        .foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                } else {
+                    Text(title).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .font(.system(size: 12)).padding(.trailing, 34).frame(height: 22)
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var rowContent: some View {
         HStack(spacing: 9) {
             ZStack {
-                ClipboardImageCanvas(image: thumbnail)
-                if thumbnail == nil {
+                if let thumbnail {
+                    if layout == .standard {
+                        ClipboardImageCanvas(image: thumbnail)
+                    } else {
+                        Image(nsImage: thumbnail).resizable().scaledToFit()
+                    }
+                } else {
                     Image(systemName: item.hasImagePreview ? "photo" : isUnavailable ? "exclamationmark.triangle" : item.kind.symbol)
                 }
             }
                 .font(.system(size: 15))
                 .foregroundStyle(.secondary)
-                .frame(width: 30, height: 30)
+                .frame(width: iconSize, height: iconSize)
                 .background {
                     if thumbnail == nil {
                         PasketShape.control.fill(.quaternary.opacity(0.5))
@@ -1708,18 +2320,47 @@ private struct HistoryRow: View {
                     transaction.animation = nil
                     transaction.disablesAnimations = true
                 }
-            VStack(alignment: .leading, spacing: 3) {
+            if layout == .standard {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: 13)).lineLimit(1)
+                    Text("\(item.source.name) · \(item.copiedAt.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else {
                 Text(title).font(.system(size: 13)).lineLimit(1)
-                Text("\(item.source.name) · \(item.copiedAt.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
             Spacer(minLength: 0)
+            if layout == .compact {
+                Text(relativeTime).font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+                    .help(item.copiedAt.formatted(date: .abbreviated, time: .shortened))
+            } else if layout == .timeline {
+                Text(item.source.name).lineLimit(1).frame(maxWidth: 120, alignment: .trailing)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                if showsDate {
+                    Text(item.copiedAt, format: .dateTime.month().day().hour().minute())
+                        .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                }
+            }
+            if normalMode {
+                // Keep text aligned while a menu temporarily owns the number keys.
+                ShortcutKeycap(key: number ?? "")
+                    .foregroundStyle(isFocused ? Color.accentColor : .secondary)
+                    .fixedSize()
+                    .opacity(number == nil ? 0 : 1)
+                    .accessibilityHidden(true)
+            }
         }
-        .padding(9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: ClipboardHistoryLayout.rowHeight)
+    }
+
+    var body: some View {
+        Group {
+            if tile { imageTile }
+            else { rowContent }
+        }
+        .padding(.horizontal, 9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background {
             PasketShape.control
                 .fill(Color.primary.opacity(0.055))
@@ -1894,6 +2535,7 @@ private struct PasketPickerLabel: View {
     let optionTitles: [String]
     let isExpanded: Bool
     var width: CGFloat? = nil
+    var shortcut: String? = nil
     var valueAlignment: Alignment = .leading
     @Environment(\.pasketReduceMotion) private var reduceMotion
 
@@ -1913,6 +2555,9 @@ private struct PasketPickerLabel: View {
                 Text(title)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let shortcut {
+                ShortcutKeycap(key: shortcut).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
             Image(systemName: "chevron.down")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
@@ -2088,6 +2733,6 @@ private struct VisualEffectBackground: NSViewRepresentable {
 #Preview {
     ContentView(store: ClipboardStore(), shortcuts: GlobalShortcutManager(),
                 pasteController: ClipboardPasteController(), onDismiss: {},
-                onPasteCopiedItem: {}, onOpenSettings: {})
+                onPasteCopiedItem: { _ in }, onOpenSettings: {})
         .frame(width: 800, height: 520)
 }

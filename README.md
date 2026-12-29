@@ -40,6 +40,48 @@ Open Pasket from the menu bar or your own shortcut. Start typing to search, use
 the arrow keys to choose an entry, and press **Return** to paste into the app you
 were using. **Escape** closes history and takes you back to your work.
 
+### Choose how history opens
+
+In **Settings → History panel**, choose a **Default mode** for the menu bar and
+your **Show Clipboard History** shortcut.
+
+- **Full** opens **Timeline** by default. It groups nearby copies by day and time.
+  Filter by app and type, browse image strips, or choose **Select Group** to mark
+  a batch. To keep the list and preview side by side, set **Full view** to **List**.
+- **Compact** shows a short list near the text cursor. It opens in the center when
+  cursor bounds are unavailable or **Show Compact near text cursor** is off.
+
+To open either mode directly, expand **Settings → Keyboard shortcuts → Mode shortcuts**
+and set **Show Compact**, **Show Full**, or both. Use the other mode's shortcut
+to switch while browsing. Press the current mode's shortcut again to close history.
+These shortcuts leave the default mode unchanged.
+
+In Compact and Timeline, use **+** to mark items. The numbers show paste order.
+Open **Preview** with the eye button to see details or review the whole selection.
+**Escape** closes the preview before closing history. Both modes share one history.
+Copying or reusing an item can move it to a newer group in Timeline.
+
+### Navigate with Vim keys
+
+Turn on **Settings → History panel → Vim mode** to open history in Normal mode.
+It’s off by default. With the default keys, **j** moves down and **k** moves up. **Control-D**
+moves down four entries and **Control-U** moves up four. Press **1–9** to select
+a numbered entry and **Return** to paste.
+
+The list shows up to nine complete rows. Turn the wheel slowly to move one row
+at a time or spin faster to cover more ground. The numbers follow the visible
+entries while the current selection stays put.
+
+Press **i** or click the search field to type. **Escape** keeps your search and
+returns to Normal mode. Press **Escape** again to close history.
+Keycaps show the available actions. Try **f** to filter, **o** for Options,
+or **m** for more actions. Each menu shows its own shortcuts.
+
+To change the bindings, click **Keymaps…** beside the enabled Vim mode switch.
+Click a key and press its replacement. For example, assigning **f** to Search
+swaps it with Filter by type. Choose **1–9** or **Control-1–9** for row selection.
+Click **Save** to apply your changes. Turning Vim mode off keeps your keymap.
+
 ### Keep a copy in view
 
 Select one or more entries and choose **Options → Pin** or press **Option-P**.

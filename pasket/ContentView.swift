@@ -2466,6 +2466,7 @@ struct ClipboardImagePreview: View {
 enum PasketShape {
     static let controlRadius: CGFloat = 8
     static let menuInset: CGFloat = 6
+    static let panelRadius: CGFloat = 20
 
     static var compact: RoundedRectangle {
         RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -2693,7 +2694,7 @@ struct PasketCloseButton: View {
 }
 
 struct PasketSurface: ViewModifier {
-    var cornerRadius: CGFloat = 20
+    var cornerRadius = PasketShape.panelRadius
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.pasketAppearance) private var appearance
 

@@ -191,18 +191,30 @@ final class AppBenchmark {
             try displayPanel()
         }
         try check(store.matchingCount > count / 2 && store.matchingCount < count, "Timeline search")
-        controller.hidePanel(restorePreviousApplication: false)
-        try await Task.sleep(for: .milliseconds(100))
-        try await measure("panel.timeline.after_search") {
-            controller.showPanel()
-            await store.flush()
-            try displayPanel()
-        }
-        try check(store.query.isEmpty && store.matchingCount == count, "Restoring history")
+        try await reopenAfterSearch("panel.timeline.after_search")
+
+        store.query = "zzzzzzz"
+        await store.flush()
+        try displayPanel()
+        try check(store.matchingCount == 0 && store.searchLevel == .fuzzy, "Timeline miss")
+        try await reopenAfterSearch("panel.timeline.after_miss")
+
         guard let pin = try await measure("window.pin", { await controller.benchmarkPin() }), pin.isVisible else {
             throw CocoaError(.coderValueNotFound, userInfo: [NSLocalizedDescriptionKey: "Missing pin"])
         }
         pin.close()
+    }
+
+    private func reopenAfterSearch(_ metric: String) async throws {
+        controller.hidePanel(restorePreviousApplication: false)
+        try await Task.sleep(for: .milliseconds(100))
+        try await measure(metric) {
+            controller.showPanel()
+            await store.flush()
+            try displayPanel()
+        }
+        try check(store.query.isEmpty && store.matchingCount == count && store.selectedItem != nil
+                  && store.selectedID == store.resultReferences.first?.id, "Restoring history")
     }
 
     private func windows() async throws {

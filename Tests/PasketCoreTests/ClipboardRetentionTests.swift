@@ -177,22 +177,26 @@ struct ClipboardRetentionTests {
         defer { pasteboard.releaseGlobally() }
         pasteboard.setString("Current clipboard", forType: .string)
         let changeCount = pasteboard.changeCount
-        let store = ClipboardStore(directory: fixture.directory, pasteboard: pasteboard, statisticsDefaults: fixture.defaults)
+        let store = ClipboardStore(directory: fixture.directory, pasteboard: pasteboard,
+                                   filterPreferences: ClipboardFilterPreferences(defaults: fixture.defaults),
+                                   statisticsDefaults: fixture.defaults)
         await store.start()
         defer { store.stop() }
         #expect(store.items.count == 50)
         #expect(!store.items.contains { $0.id == file.id })
         store.prepareForPresentation()
         store.filter = .text
-        store.query = "Visible"
+        store.query = "Visible 54"
         await store.flush()
+        #expect(store.matchingCount == 1)
         store.invalidatePresentation()
         await store.flush()
         #expect(store.totalCount == texts.count + 1)
         #expect(store.matchingCount == texts.count)
         #expect(store.isPaused)
         #expect(store.filter == .text)
-        #expect(store.query == "Visible")
+        #expect(store.query.isEmpty)
+        #expect(store.selectedID == texts.first?.id)
         #expect(store.storageError == nil)
         #expect(pasteboard.changeCount == changeCount)
         #expect(pasteboard.string(forType: .string) == "Current clipboard")

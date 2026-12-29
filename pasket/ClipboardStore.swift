@@ -154,7 +154,7 @@ final class ClipboardStore {
     @ObservationIgnored private var retentionTimer: Timer?
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     private(set) var isPresented = false
-    @ObservationIgnored private var lastDismissedAt: Date?
+    @ObservationIgnored private var lastDismissal: (date: Date, filter: ClipboardFilter)?
     @ObservationIgnored private var lastAutoRecycleAt: Date?
     private let autoRecycleInterval: TimeInterval = 5 * 60
     private let pageSize = ClipboardHistoryLayout.pageSize
@@ -673,16 +673,28 @@ final class ClipboardStore {
         }
     }
 
-    func prepareForPresentation(at date: Date = .now) {
-        recentSelectionIDs = nil
+    // Predict the opening filter on dismissal, then check it again on open.
+    // The interval may have expired or the preference may have changed while hidden.
+    private func resetPresentationFilters(at date: Date) -> Bool {
+        let openingFilter: ClipboardFilter
+        if let lastDismissal, filterPreferences.memory.retainsFilter(closedAt: lastDismissal.date, reopeningAt: date) {
+            openingFilter = lastDismissal.filter
+        } else {
+            openingFilter = .all
+        }
+        guard !query.isEmpty || sourceFilter != nil || filter != openingFilter else { return false }
         isPreparingPresentation = true
         sourceFilter = nil
         query = ""
-        if !filterPreferences.memory.retainsFilter(closedAt: lastDismissedAt, reopeningAt: date) {
-            filter = .all
-        }
+        filter = openingFilter
         isPreparingPresentation = false
-        lastDismissedAt = nil
+        return true
+    }
+
+    func prepareForPresentation(at date: Date = .now) {
+        recentSelectionIDs = nil
+        let filtersChanged = resetPresentationFilters(at: date)
+        lastDismissal = nil
         isPresented = true
         selectedID = filteredItems.first?.id
         copyError = nil
@@ -695,7 +707,8 @@ final class ClipboardStore {
         let status: String
         if reuseResultsForPresentation() {
             status = "reused"
-        } else if scheduleReload() {
+        } else if (!filtersChanged && isSearching) || scheduleReload() {
+            // A quick reopen can join the reset already in progress.
             // The current items may still belong to the previous search or type filter.
             selectsFirstResultOnReload = true
             status = "reload"
@@ -724,10 +737,15 @@ final class ClipboardStore {
     }
 
     func invalidatePresentation(at date: Date = .now) {
-        selectsFirstResultOnReload = false
         if isPresented {
-            lastDismissedAt = date
+            lastDismissal = (date, filter)
             isPresented = false
+            selectsFirstResultOnReload = false
+            // Restore the first page while hidden through the usual generation-checked read.
+            if !stopRequested, !isDebugMode, !isLoading, !storageBlocked,
+               resetPresentationFilters(at: date) {
+                selectsFirstResultOnReload = scheduleReload()
+            }
             autoRecycleUnavailableFilesIfNeeded(at: date)
         }
         presentationID = UUID()

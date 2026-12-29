@@ -164,3 +164,36 @@ these runs can reflect background activity or measurement noise.
 | `memory.clipboard.MiB` | 115.88 | 124.53 | +7.5% | 133.11 | 132.20 | -0.7% |
 | `memory.images.MiB` | 163.17 | 172.16 | +5.5% | 173.34 | 174.02 | +0.4% |
 | `memory.peak_rss.MiB` | 356.77 | 360.34 | +1.0% | 367.27 | 367.20 | 0.0% |
+
+## Reopening Timeline after search
+
+This follow-up compares `195e0c3` with a change to
+[ClipboardStore.swift](../pasket/ClipboardStore.swift) that starts restoring
+history when the panel closes. The store's Git blob changed from `d9808db`
+to `cd0b20d`. Both builds used the same Timeline benchmark including the new
+`after_miss` case. Only the store differed. Both ran on the same M1 Max
+on December 30, 2026 with one Release launch per size, one warm-up and
+20 measured iterations. The run stopped after the Timeline phase.
+
+Times are in milliseconds. `after_search` follows a broad hit for
+`Project note` and `after_miss` follows a completed search for `zzzzzzz`.
+Both hide the panel for 100 ms, then time reopening, waiting for the store
+and updating the display. The measurements exclude the search and the
+hidden interval, during which the optimized app can do work. The unchanged
+`reopen` case ends after updating the display without waiting for the store.
+Compare each row across builds.
+
+| Items | Scenario | Median before | After | Change | P95 before | After |
+|---:|---|---:|---:|---:|---:|---:|
+| 2,026 | `after_search` | 102.55 | 64.68 | -36.9% | 106.49 | 69.53 |
+| 2,026 | `after_miss` | 73.14 | 66.78 | -8.7% | 74.59 | 68.19 |
+| 2,026 | `reopen` | 62.23 | 64.30 | +3.3% | 64.49 | 66.51 |
+| 10,000 | `after_search` | 121.74 | 62.67 | -48.5% | 124.59 | 64.33 |
+| 10,000 | `after_miss` | 90.31 | 65.05 | -28.0% | 91.42 | 65.29 |
+| 10,000 | `reopen` | 62.23 | 63.77 | +2.5% | 62.76 | 67.40 |
+
+At 10,000 items the median wait fell by 59 ms after a hit and 25 ms after a
+miss. Ordinary reopen measured 1.5–2.1 ms slower across the two sizes in
+this run. The benchmark verifies the restored selection and item count.
+It does not measure frame presentation or total CPU time across dismissal
+and reopening. Shorter hidden intervals may leave more work pending at open.

@@ -1,7 +1,7 @@
 # Pasket app benchmarks
 
-See the [Pasket 1.4.0 baseline](BASELINE.md) and the
-[search optimization comparison](SEARCH.md) for measured results.
+See the [Pasket 1.4.0 baseline](BASELINE.md), [search optimization comparison](SEARCH.md)
+and [panel reopen measurements](SEARCH.md#reopening-timeline-after-search).
 
 Use a logged-in Mac with Xcode selected, Python 3.9 or newer and a few minutes
 of uninterrupted desktop time. Keep the display, power mode, locale and background
@@ -37,7 +37,7 @@ fails the run.
 
 ## Reproduce the search comparison
 
-From the revision containing the optimization, build a control with the
+From revision `195e0c3`, which contains the search optimization, build a control with the
 same app and benchmark code. Restore only the two search files from the
 1.4.0 release in a temporary directory. Both runs write their results under
 the original repository's `.build` directory.
@@ -68,9 +68,13 @@ python3 Benchmarks/run.py --output .build/benchmark-timeline-after.json
   return from the controller's initial show path and completion of store startup
   with history selected and the panel displayed. This models a returning user.
   It skips relaunch coordination, login-item detection and onboarding.
-- Panel reopen reuses an unchanged result revision. The search reopen clears
-  a Timeline search and waits for a new result. Movement selects the second
-  item. Window metrics include AppKit ordering, with the Management results
+- Ordinary panel reopen reuses an unchanged result revision and ends after
+  the display update. The two search reopen scenarios hide the panel for
+  100 ms after a completed hit (`after_search`) or miss (`after_miss`).
+  Both time reopening through `flush()` and the display update, excluding
+  the search and hidden interval. Both check that the full history and first
+  selection are restored. Movement selects the second item.
+  Window metrics include AppKit ordering, with the Management results
   loaded before sampling. The pin metric ends after showing a new text pin.
   Display checks use `displayIfNeeded()` and `CATransaction.flush()`. They do
   not establish first visible frame time, animation smoothness or input latency.

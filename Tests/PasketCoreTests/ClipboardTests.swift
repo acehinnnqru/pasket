@@ -928,15 +928,89 @@ struct ClipboardTests {
         await fixture.cleanUp()
     }
 
-    @Test(arguments: [false, true])
-    func reopeningPreservesUserSelectionDuringReload(usesKeyboard: Bool) async throws {
+    @Test(arguments: ["older", "zzzzzzz"])
+    func dismissingSearchRestoresHistoryForReuse(query: String) async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        await fixture.copy("Older match")
+        let latest = String(repeating: "Recent text ", count: 80)
+        await fixture.copy(latest)
+        let store = fixture.store
+        store.prepareForPresentation()
+        store.sourceFilter = HistorySourceKey(try #require(store.items.last).source)
+        store.query = query
+        await store.flush()
+        #expect(store.matchingCount == (query == "older" ? 1 : 0))
+
+        store.invalidatePresentation()
+        await store.flush()
+        #expect(!store.isPresented)
+        #expect(store.query.isEmpty && store.sourceFilter == nil)
+        #expect(store.searchLevel == .literal && store.matchingCount == 2)
+        #expect(store.selectedItem?.content == latest)
+        let revision = store.historyRevision
+        store.prepareForPresentation()
+        #expect(!store.isSearching)
+        #expect(store.selectedItem?.content == latest)
+        store.invalidatePresentation()
+        await store.flush()
+        #expect(store.historyRevision == revision)
+        await fixture.cleanUp()
+    }
+
+    @Test func copiesDuringHiddenSearchResetAppearOnReopen() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        await fixture.copy("Original")
+        let store = fixture.store
+        store.prepareForPresentation()
+        store.query = "zzzzzzz"
+        await store.flush()
+        store.invalidatePresentation()
+        await fixture.copy("Copied while hidden")
+        let revision = store.historyRevision
+        store.prepareForPresentation()
+        #expect(!store.isSearching)
+        #expect(store.matchingCount == 2)
+        #expect(store.selectedItem?.content == "Copied while hidden")
+        await store.flush()
+        #expect(store.historyRevision == revision)
+        await fixture.cleanUp()
+    }
+
+    @Test func newSearchSupersedesPendingResetOnQuickReopen() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        await fixture.copy("First note")
+        await fixture.copy("Second note")
+        let store = fixture.store
+        store.prepareForPresentation()
+        store.query = "zzzzzzz"
+        store.invalidatePresentation()
+        store.prepareForPresentation()
+        store.query = "First"
+        await store.flush()
+        #expect(!store.isSearching)
+        #expect(store.query == "First")
+        #expect(store.matchingCount == 1)
+        #expect(store.selectedItem?.content == "First note")
+        await fixture.cleanUp()
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func reopeningPreservesUserSelectionDuringReload(usesKeyboard: Bool, quickReopen: Bool) async throws {
         let fixture = try Fixture()
         await fixture.start()
         for text in ["Older match", "Newer match", "Latest entry"] { await fixture.copy(text) }
+        if quickReopen { fixture.store.prepareForPresentation() }
         fixture.store.query = "match"
         await fixture.store.flush()
         let chosenID = try #require(fixture.store.items.last?.id)
 
+        if quickReopen {
+            fixture.store.invalidatePresentation()
+            #expect(fixture.store.isSearching)
+        }
         fixture.store.prepareForPresentation()
         if usesKeyboard {
             fixture.store.moveSelection(by: 1)
@@ -947,6 +1021,35 @@ struct ClipboardTests {
 
         #expect(fixture.store.selectedID == chosenID)
         #expect(fixture.store.selectedIDs == [chosenID])
+        await fixture.cleanUp()
+    }
+
+    @Test(arguments: [false, true])
+    func reopeningRechecksThePreparedTypeFilter(changesPreference: Bool) async throws {
+        let suite = "PasketFilterTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = ClipboardFilterPreferences(defaults: defaults)
+        preferences.select(changesPreference ? .never : .oneMinute)
+        let fixture = try Fixture(filterPreferences: preferences)
+        await fixture.start()
+        await fixture.copy("https://example.com")
+        await fixture.copy("Latest text")
+        let store = fixture.store
+        store.prepareForPresentation()
+        store.filter = .links
+        store.query = "zzzzzzz"
+        await store.flush()
+        let closedAt = Date()
+        store.invalidatePresentation(at: closedAt)
+        await store.flush()
+        #expect(store.matchingCount == (changesPreference ? 2 : 1))
+        if changesPreference { preferences.select(.untilQuit) }
+
+        store.prepareForPresentation(at: closedAt.addingTimeInterval(60))
+        await store.flush()
+        #expect(store.filter == (changesPreference ? .links : .all))
+        #expect(store.selectedItem?.content == (changesPreference ? "https://example.com" : "Latest text"))
         await fixture.cleanUp()
     }
 

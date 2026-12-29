@@ -264,7 +264,8 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   after the panel closes: Never, 30 seconds, 1 minute (the default), 5 minutes, or Until Pasket quits.
   Reopening before the interval expires keeps the filter; reopening at or after expiry returns to
   All Types. The filter never resets while the panel is open. This preference saves automatically,
-  but the active filter resets when Pasket quits. Search text clears on every open.
+  but the active filter resets when Pasket quits. Every new presentation starts with an
+  empty search field and **All Apps**.
 - The history panel borrows keyboard focus without activating Pasket, preserving the previous
   application's input focus and caret when it closes.
   It opens on the current desktop, including over full-screen apps. Switching away from its Space
@@ -490,10 +491,14 @@ shared read, and results from obsolete queries or writes are discarded. Failed r
 Selection uses the full result order, so keyboard navigation and Shift-selection include unloaded
 gaps. Selected ranges load their summaries before batch actions become available; copying resolves
 all selected identities against full saved records. Reloads refresh retained summaries by identity.
-A new search or filter starts with 50 summaries. Reopening resets the viewport and starts with the
-first page, reusing the current result and its first-page summaries when they already match the
-opening query and filter and are up to date. The layout is reused across view updates while the
-ordered references and local calendar stay the same. Day labels update separately.
+A new search or filter starts with 50 summaries. On dismissal the store clears the query and
+source filter. When the opening criteria differ, it starts restoring the first page and the
+first item's detail while the panel is hidden. It remembers the type filter at dismissal so
+that reopening can recheck the current preference and elapsed time. A quick reopen can use
+the pending read if the criteria still match. New queries and writes invalidate obsolete reads.
+Reopening resets the viewport and reuses the first page when it is current. The layout is
+reused across view updates while the ordered references and local calendar stay the same.
+Day labels update separately.
 Search runs against all saved records and their complete bodies, including records outside the
 loaded pages. Whitespace separates keywords; every keyword must match, in any order, across the
 title, body, source app name, or bundle identifier. Literal matching remains Unicode-aware and
@@ -646,6 +651,7 @@ or new copy.
   Later SwiftUI rendering and asynchronous store work can continue after this interval.
 - `History Presentation Result` records the store's decision when opening. The status is
   `reused`, `reload`, `debug`, or `unavailable` while startup or storage prevents a reload.
+  A `reload` can continue a matching read started at dismissal.
 - `History Layout Build` measures the construction of scroll geometry and records the reference
   count. A view update that reuses geometry produces no build interval.
 - `History Result Snapshot` measures one database result read, including its identity/date index,

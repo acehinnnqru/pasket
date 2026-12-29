@@ -16,16 +16,21 @@ struct ContentView: View {
     var onPasteNext: (UInt32?) -> Void = { _ in }
     var onRelaunch: () -> Void = {}
     let appearance: AppearancePreferences
+    var historyWindows: HistoryWindows?
     private var layout: HistoryPanelLayout { appearance.historyLayout }
-
-    @State private var showsPreview = false
-    private var listStyle: HistoryPanelLayout { showsPreview ? .list : layout }
-    private var isTimeline: Bool { listStyle == .timeline }
-    private var hasPreview: Bool { listStyle == .list }
+    @State private var isCompactTimeline = false
+    @State private var timelinePreview = TimelinePreview()
+    @State private var hoverDetail: ClipboardItem?
+    private var isTimeline: Bool { layout == .timeline }
 
     private struct PreviewIdentity: Hashable {
         let id: UUID
         let copiedAt: Date
+        let presentation: UUID
+    }
+
+    private func identity(of item: ClipboardItem) -> PreviewIdentity {
+        PreviewIdentity(id: item.id, copiedAt: item.copiedAt, presentation: store.presentationID)
     }
 
     private struct PreviewTextSelection {
@@ -33,8 +38,24 @@ struct ContentView: View {
         let text: String
     }
 
+    private var selectionIdentity: PreviewIdentity? {
+        store.selectedItem.map(identity)
+    }
+
+    private var previewItem: ClipboardItem? {
+        guard store.isPresented else { return nil }
+        if !isTimeline { return store.selectedItem }
+        guard !isDialogPresented,
+              let id = timelinePreview.displayedID(focus: store.selectedID, pinned: appearance.keepTimelinePreviewOpen)
+        else { return nil }
+        if id == store.selectedID { return store.selectedItem }
+        guard let summary = store.filteredItems.first(where: { $0.id == id }) else { return nil }
+        if let hoverDetail, hoverDetail.id == id, hoverDetail.copiedAt == summary.copiedAt { return hoverDetail }
+        return summary
+    }
+
     private var previewIdentity: PreviewIdentity? {
-        store.selectedItem.map { PreviewIdentity(id: $0.id, copiedAt: $0.copiedAt) }
+        previewItem.map(identity)
     }
 
     private enum HistoryMenu { case filter, options, more }
@@ -176,7 +197,7 @@ struct ContentView: View {
         }
     }
 
-    private var inlineNotice: Bool { !hasPreview && shortcuts.vimModeEnabled }
+    private var inlineNotice: Bool { isTimeline && shortcuts.vimModeEnabled }
 
     private var notices: some View {
         PasketToastOverlay(center: store.toasts, showsShortcuts: isNormalMode && !isMenuPresented,
@@ -283,7 +304,10 @@ struct ContentView: View {
             }
         }
         .modifier(PasketSurface())
-        .frame(minWidth: 760, minHeight: 480)
+        .frame(minWidth: isTimeline ? TimelineFrames.minimumWidth : HistoryPanelLayout.size.width, minHeight: 480)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 760 } action: { isCompactTimeline = $0 }
+        .background { floatingPreview }
+        .modifier(HistoryResizeEdges(windows: isTimeline ? historyWindows : nil))
         .coordinateSpace(name: "clipboardPanel")
         .overlay(alignment: .bottom) {
             if !inlineNotice {
@@ -331,6 +355,7 @@ struct ContentView: View {
     }
 
     private func beginSearch() {
+        timelinePreview.cancelAutomatic()
         previewTextSelection = nil
         editingPresentation = store.presentationID
     }
@@ -341,6 +366,7 @@ struct ContentView: View {
     }
 
     private func navigate(by distance: Int, extending: Bool = false) {
+        defer { previewFocus() }
         if shortcuts.vimModeEnabled {
             let rows = rowWindow.rows(in: store.historyReferences)
             // After scrolling away from the preview, resume on the displayed rows.
@@ -363,6 +389,7 @@ struct ContentView: View {
                 retryHistoryRow(id)
             } else {
                 store.selectedID = id
+                previewFocus()
             }
             return true
         }
@@ -381,14 +408,14 @@ struct ContentView: View {
                let id = rowWindow.page(down: command == .halfPageDown, selection: store.selectedID,
                                        in: store.historyReferences), id != store.selectedID {
                 store.moveSelection(to: id)
+                previewFocus()
             }
         case .escape:
             if mode == .insert {
                 // Let the input method cancel its composition before leaving Insert mode.
                 if (event.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
                 endSearch()
-            } else if showsPreview { togglePreview() }
-            else { onDismiss() }
+            } else { onDismiss() }
         case .paste: copySelection()
         case .filter: toggleMenu(.filter)
         case .resetFilter: resetFilter()
@@ -403,7 +430,7 @@ struct ContentView: View {
                 Task { await store.loadBroaderMatches() }
             }
         case .inspect:
-            if layout == .timeline && (!showsPreview || store.selectedIDs.count < 2) { togglePreview() }
+            if isTimeline { togglePreview() }
             else if store.selectedIDs.count > 1 { isInspectingSelection.toggle() }
         case .pasteNext:
             if store.pasteQueue.isActive, !store.pasteQueue.isPasting, !store.isCopying {
@@ -421,22 +448,67 @@ struct ContentView: View {
         return true
     }
 
+    private var canPreviewAutomatically: Bool {
+        isTimeline && store.isPresented && !appearance.keepTimelinePreviewOpen
+            && !isMenuPresented && !isDialogPresented && !store.isSearching
+    }
+
+    private func previewFocus() {
+        guard canPreviewAutomatically, let id = store.selectedID else { return }
+        timelinePreview.move(to: .focus(id))
+    }
+
     private func togglePreview() {
-        guard layout == .timeline, showsPreview || store.selectedID != nil else { return }
-        showsPreview.toggle()
-        isInspectingSelection = false
+        guard isTimeline, appearance.keepTimelinePreviewOpen || store.selectedID != nil else { return }
+        timelinePreview.cancelAutomatic()
+        appearance.keepTimelinePreviewOpen.toggle()
         previewTextSelection = nil
         restoreSearchFocus()
     }
 
+    @ViewBuilder
+    private var floatingPreview: some View {
+        if let historyWindows {
+            TimelinePreviewHost(windows: historyWindows, detail: (isTimeline ? previewItem : nil).map { item in
+                itemPreview(for: item)
+                    .id(item.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .modifier(PasketSurface())
+                    .modifier(PasketAppearance(preferences: appearance))
+                    .modifier(PasketAccentColor(preferences: historyWindows.accentColor))
+                    .modifier(HistoryResizeEdges(windows: historyWindows, preview: true))
+                    .onHover { timelinePreview.hoverPreview($0) }
+                    .accessibilityIdentifier("timelinePreview")
+            })
+        }
+    }
+
     private var historyContent: some View {
         historyLayout
-        .task(id: hasPreview ? previewIdentity : nil) {
-            await store.loadPreview(for: hasPreview ? store.selectedItem : nil)
+        .task(id: timelinePreview.pending) {
+            guard let request = timelinePreview.pending else { return }
+            do {
+                try await Task.sleep(for: request.delay)
+                try Task.checkCancellation()
+                if canPreviewAutomatically { timelinePreview.complete(request) }
+            } catch {}
         }
-        .task(id: previewIdentity) { await store.loadSelection() }
+        .task(id: previewIdentity) {
+            let item = previewItem
+            hoverDetail = nil
+            await store.loadPreview(for: item)
+            if let item, item.id != store.selectedID, !item.hasImagePreview, !Task.isCancelled {
+                let detail = await store.loadHoverDetail(for: item)
+                if !Task.isCancelled { hoverDetail = detail }
+            }
+        }
+        .task(id: selectionIdentity) { if store.isPresented { await store.loadSelection() } }
+        .onChange(of: canPreviewAutomatically) {
+            if !canPreviewAutomatically { timelinePreview.cancelAutomatic() }
+        }
         .onChange(of: layout) {
-            showsPreview = false
+            timelinePreview.cancelAutomatic()
+            historyWindows?.layoutChanged()
             previewTextSelection = nil
             isInspectingSelection = false
             dismissMenus()
@@ -451,7 +523,7 @@ struct ContentView: View {
             } catch {}
         }
         .onChange(of: store.presentationID) {
-            showsPreview = false
+            timelinePreview.cancelAutomatic()
             rowWindow.reset()
             previewTextSelection = nil
             isOptionHeld = false
@@ -471,6 +543,7 @@ struct ContentView: View {
                 isShowingQueueSetup = false
             }
         }
+        .onChange(of: store.selectedID) { timelinePreview.focusChanged(to: store.selectedID) }
         .onChange(of: previewIdentity) { previewTextSelection = nil }
         .onChange(of: searchFocused) { _, focused in
             if focused { previewTextSelection = nil }
@@ -492,14 +565,17 @@ struct ContentView: View {
             }
         }
         .onChange(of: store.query) {
+            timelinePreview.cancelAutomatic()
             rowWindow.reset()
             store.reconcileSelection()
         }
         .onChange(of: store.filter) {
+            timelinePreview.cancelAutomatic()
             rowWindow.reset()
             store.reconcileSelection()
         }
         .onChange(of: store.sourceFilter) {
+            timelinePreview.cancelAutomatic()
             rowWindow.reset()
             store.reconcileSelection()
         }
@@ -516,7 +592,6 @@ struct ContentView: View {
         .onExitCommand {
             if isMenuPresented { dismissMenus() }
             else if keyboardMode == .insert { endSearch() }
-            else if showsPreview { togglePreview() }
             else { onDismiss() }
         }
         .alert("Clear Clipboard History?", isPresented: $isConfirmingClear) {
@@ -639,7 +714,7 @@ struct ContentView: View {
                         commandHint(.up)
                         Image(systemName: "arrow.up")
                     }
-                    if !pagingCommands.isEmpty {
+                    if !isCompactTimeline && !pagingCommands.isEmpty {
                         ForEach(pagingCommands, id: \.self) { commandHint($0) }
                         Text("\(HistoryRowWindow.pageStep) rows")
                     }
@@ -714,7 +789,6 @@ struct ContentView: View {
                 ForEach(HistoryPanelLayout.allCases, id: \.self) { view in
                     let active = layout == view
                     Button {
-                        if showsPreview { togglePreview() }
                         if !active {
                             store.usesTimelineOrder = view == .timeline
                             appearance.historyLayout = view
@@ -746,8 +820,8 @@ struct ContentView: View {
                 emptyState
             } else {
                 HStack(spacing: 0) {
-                    historyList.frame(width: hasPreview ? Self.listWidth : nil)
-                    if hasPreview {
+                    historyList.frame(width: isTimeline ? nil : Self.listWidth)
+                    if !isTimeline {
                         Divider().opacity(0.45)
                         preview.frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -810,7 +884,7 @@ struct ContentView: View {
                 }
             } else {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    let rows = store.historyLayout(at: context.date, style: listStyle)
+                    let rows = store.historyLayout(at: context.date, style: layout)
                     ClipboardHistoryViewport(layout: rows,
                                              selectedID: store.selectedID, revision: revision, load: load,
                                              isSearchingHistory: !store.query.isEmpty,
@@ -856,7 +930,7 @@ struct ContentView: View {
     }
 
     private func pastePositions(for marks: Set<UUID>) -> [UUID: Int] {
-        guard !hasPreview, !marks.isEmpty else { return [:] }
+        guard isTimeline, !marks.isEmpty else { return [:] }
         let selected = store.selectedIDs
         let ids = store.historyReferences.compactMap { selected.contains($0.id) ? $0.id : nil }
         var result: [UUID: Int] = [:]
@@ -873,13 +947,19 @@ struct ContentView: View {
 
     @ViewBuilder
     private func historyCell(id: UUID, item: ClipboardItem?, number: String?, order: Int?, tile: Bool = false) -> some View {
-        if hasPreview {
+        if !isTimeline {
             historyRow(id: id, item: item, number: number)
         } else {
             MarkableHistoryCell(order: order, tile: tile, hasMarks: !store.markedIDs.isEmpty,
                                 isSearching: store.isSearching, toggle: { toggleMarks([id]) }) {
                 historyRow(id: id, item: item, number: number, tile: tile)
             }
+            .onHover { hovering in
+                guard canPreviewAutomatically, item != nil else { return }
+                if hovering { timelinePreview.move(to: .hover(id)) }
+                else { timelinePreview.leave(id) }
+            }
+            .onDisappear { timelinePreview.leave(id) }
         }
     }
 
@@ -942,6 +1022,7 @@ struct ContentView: View {
         return Button {
             let flags = historyClickModifiers
             store.select(item.id, command: flags.contains(.command), shift: flags.contains(.shift))
+            previewFocus()
             restoreSearchFocus()
         } label: {
             HistoryRow(item: item, title: title, isSelected: store.selectedIDs.contains(item.id),
@@ -951,7 +1032,7 @@ struct ContentView: View {
                                && store.selectedIDs.contains(item.id)),
                        pasteFeedback: pasteFeedback, number: number, thumbnail: store.thumbnails[item.id],
                        isUnavailable: store.unavailableItems.contains(item.id),
-                       layout: listStyle, tile: tile, query: store.query)
+                       layout: layout, tile: tile, query: store.query)
         }
         .buttonStyle(HistoryRowButtonStyle())
         .focusable(false)
@@ -991,7 +1072,7 @@ struct ContentView: View {
                         }
                     }
                     .buttonStyle(PasketButtonStyle())
-                    itemPreview
+                    itemPreview(for: store.selectedItem)
                 } else {
                     Text("\(store.selectedIDs.count) Items Selected")
                         .font(.system(size: 17, weight: .semibold))
@@ -1022,13 +1103,13 @@ struct ContentView: View {
                 }
             }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
-            itemPreview
+            itemPreview(for: store.selectedItem)
         }
     }
 
     @ViewBuilder
-    private var itemPreview: some View {
-        if let item = store.selectedItem {
+    private func itemPreview(for item: ClipboardItem?) -> some View {
+        if let item {
             VStack(alignment: .leading, spacing: 16) {
                 Group {
                     switch item.kind {
@@ -1073,8 +1154,7 @@ struct ContentView: View {
     private func imagePreview(for item: ClipboardItem) -> some View {
         let isMissing = store.missingPreviews.contains(item.id)
         let showsPreview = !isMissing && store.previewID == item.id
-        let identity = PreviewIdentity(id: item.id, copiedAt: item.copiedAt)
-        let presentation = store.presentationID
+        let identity = identity(of: item)
         let isGIF = item.image?.isGIF ?? (item.imageFile?.path.lowercased().hasSuffix(".gif") == true)
         let allowsTextSelection = !isMissing && !isGIF && !store.isDebugMode && ClipboardSelectableImageCanvas.isSupported
         let unavailableMessage = store.unavailableItems.contains(item.id)
@@ -1086,7 +1166,7 @@ struct ContentView: View {
                                      resetsTextSelection: searchFocused || isMenuPresented || isDialogPresented
                                          || (isNormalMode && previewTextSelection == nil),
                                      onSelectionChange: { text in
-                                         guard store.presentationID == presentation, previewIdentity == identity else { return }
+                                         guard previewIdentity == identity else { return }
                                          if text.isEmpty {
                                              guard previewTextSelection?.preview == identity else { return }
                                              previewTextSelection = nil
@@ -1098,7 +1178,6 @@ struct ContentView: View {
                                      })
             .padding(12)
             .id(identity)
-            .id(presentation)
     }
 
     private func information(for item: ClipboardItem) -> some View {
@@ -1187,7 +1266,7 @@ struct ContentView: View {
             if store.hasRecentCopies(at: context.date) {
                 Button(action: selectRecentCopies) {
                     HStack(spacing: 8) {
-                        if !(shortcuts.vimModeEnabled && store.selectedIDs.count > 1) {
+                        if !isCompactTimeline && !(shortcuts.vimModeEnabled && store.selectedIDs.count > 1) {
                             Text("Select Recent")
                         }
                         Text("⇧Tab")
@@ -1244,7 +1323,10 @@ struct ContentView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 6) {
+        let multiple = store.selectedIDs.count > 1
+        let compactSelection = multiple && isCompactTimeline && isNormalMode
+        let pasteTitle = multiple ? (store.canCombineSelection ? "Paste Together" : "Start Paste Queue") : "Paste"
+        return HStack(spacing: 6) {
             if shortcuts.vimModeEnabled {
                 Text(isNormalMode ? "Normal" : "Insert")
                     .font(.system(size: 12, weight: .medium))
@@ -1253,11 +1335,13 @@ struct ContentView: View {
                     .accessibilityLabel(isNormalMode ? "Normal mode" : "Insert mode")
             }
             collectionControl
-            historyCount
-                .font(.system(size: 12))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .help("Change history limits in Settings → History. New text entries are limited to \(store.retentionSettings.maximumTextCharacters.formatted()) characters.")
+            if !compactSelection {
+                historyCount
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .help("Change history limits in Settings → History. New text entries are limited to \(store.retentionSettings.maximumTextCharacters.formatted()) characters.")
+            }
             Spacer()
             if keyboardMode == .standard && layout == .list {
                 ViewThatFits(in: .horizontal) {
@@ -1271,18 +1355,19 @@ struct ContentView: View {
             }
             selectRecentControl
             if layout == .timeline {
+                let pinned = appearance.keepTimelinePreviewOpen
                 Button(action: togglePreview) {
                     HStack(spacing: 6) {
-                        Image(systemName: showsPreview ? "eye.slash" : "eye")
-                        if showsPreview && !shortcuts.vimModeEnabled { Text("Close Preview") }
-                        if !showsPreview { commandHint(.inspect) }
+                        Image(systemName: pinned ? "eye.fill" : "eye")
+                        commandHint(.inspect)
                     }
                 }
-                .buttonStyle(PasketButtonStyle(isActive: showsPreview))
+                .buttonStyle(PasketButtonStyle(isActive: pinned))
                 .focusable(false).fixedSize()
-                .disabled(!showsPreview && store.selectedID == nil)
-                .help(showsPreview ? "Close Preview (Esc)" : "Preview selection")
-                .accessibilityLabel(showsPreview ? "Close Preview" : "Preview selection")
+                .disabled(!pinned && store.selectedID == nil)
+                .help(pinned ? "Return to automatic previews" : "Keep the preview open whenever you open Timeline")
+                .accessibilityLabel(pinned ? "Unpin Preview" : "Keep Preview Open")
+                .accessibilityAddTraits(pinned ? .isSelected : [])
                 .accessibilityIdentifier("toggleHistoryPreview")
             }
             if store.selectedIDs.count > 1 {
@@ -1314,7 +1399,7 @@ struct ContentView: View {
             .accessibilityLabel("Delete \(store.selectedIDs.count) selected items")
             Button(action: copySelection) {
                 HStack(spacing: 8) {
-                    Text(store.selectedIDs.count > 1 ? (store.canCombineSelection ? "Paste Together" : "Start Paste Queue") : "Paste")
+                    Text(compactSelection ? (store.canCombineSelection ? "Paste" : "Queue") : pasteTitle)
                     if isNormalMode { commandHint(.paste) }
                     else { Image(systemName: "return").foregroundStyle(.secondary) }
                 }
@@ -1325,13 +1410,14 @@ struct ContentView: View {
             .fixedSize()
             .disabled(!store.canCopySelection || store.pasteQueue.isPasting || store.isSearching)
             .help("Paste selected content into your previous app")
+            .accessibilityLabel(pasteTitle)
             .accessibilityIdentifier("copyClipboardItem")
             if !store.selectedIDs.isEmpty {
                 Button {
                     toggleMenu(.options)
                 } label: {
                     HStack(spacing: 6) {
-                        if !(isTimeline && isNormalMode) { Text("Options") }
+                        if !isTimeline || (!isNormalMode && !isCompactTimeline) { Text("Options") }
                         if isNormalMode && keymap.hint(.options) != nil { commandHint(.options) }
                         else { Text("⌥").foregroundStyle(.secondary) }
                     }
@@ -1367,6 +1453,7 @@ struct ContentView: View {
             .accessibilityLabel("More actions")
             .accessibilityIdentifier("clipboardMoreActions")
         }
+        .lineLimit(1)
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
     }
@@ -2671,8 +2758,10 @@ private struct VisualEffectBackground: NSViewRepresentable {
 }
 
 #Preview {
+    let appearance = AppearancePreferences()
     ContentView(store: ClipboardStore(), shortcuts: GlobalShortcutManager(),
                 pasteController: ClipboardPasteController(), onDismiss: {},
-                onPasteCopiedItem: { _ in }, onOpenSettings: {}, appearance: AppearancePreferences())
-        .frame(width: 800, height: 520)
+                onPasteCopiedItem: { _ in }, onOpenSettings: {}, appearance: appearance)
+        .frame(width: appearance.historyLayout == .timeline ? appearance.timelineWidth : HistoryPanelLayout.size.width,
+               height: HistoryPanelLayout.size.height)
 }

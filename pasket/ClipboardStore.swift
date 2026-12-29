@@ -160,7 +160,7 @@ final class ClipboardStore {
     @ObservationIgnored private var navigationTask: Task<Void, Never>?
     @ObservationIgnored private var retentionTimer: Timer?
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
-    private var isPresented = false
+    private(set) var isPresented = false
     @ObservationIgnored private var lastDismissedAt: Date?
     @ObservationIgnored private var lastAutoRecycleAt: Date?
     private let autoRecycleInterval: TimeInterval = 5 * 60
@@ -1260,7 +1260,18 @@ final class ClipboardStore {
         try await persistence.imageData(image)
     }
 
+    // Hovering a summary needs the untruncated content without replacing the
+    // selected detail used for paste, pin and multi-selection actions.
+    func loadHoverDetail(for item: ClipboardItem) async -> ClipboardItem? {
+        guard !isDebugMode else { return item }
+        let presentation = presentationID
+        guard let detail = try? await loadFullItem(item.id), !Task.isCancelled,
+              presentationID == presentation, detail.copiedAt == item.copiedAt else { return nil }
+        return detail
+    }
+
     func loadPreview(for item: ClipboardItem?) async {
+        guard !Task.isCancelled else { return }
         #if DEBUG
         if isDebugMode {
             clearPreview()
@@ -1280,8 +1291,9 @@ final class ClipboardStore {
         previewID = item.id
         missingPreviews.remove(item.id)
         let requestID = previewRequestID
+        let presentation = presentationID
         guard let preview = await readPreview(for: item, isCurrent: {
-            previewRequestID == requestID && selectedItem?.id == item.id
+            previewRequestID == requestID && presentationID == presentation
         }) else { return }
         previewImage = preview.image
         previewAnimatedImage = preview.animated

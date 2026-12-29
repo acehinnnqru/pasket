@@ -38,7 +38,7 @@ Recognition runs on your Mac.
 
 Open Pasket from the menu bar or your own shortcut. Start typing to search, use
 the arrow keys to choose an entry, and press **Return** to paste into the app you
-were using. **Escape** closes history and takes you back to your work.
+were using. **Escape** closes history and its floating preview together.
 
 ### Browse history
 
@@ -49,7 +49,14 @@ beside **Filter** to switch views. Pasket remembers your last choice.
 - **Timeline** opens by default. It groups nearby copies by day and time. Search
   keeps the time groups and image strips in chronological order. Click a timestamp
   to mark a group, or hover over one item and click its circle. Numbers show paste order.
-  The eye button opens a temporary preview. **Escape** returns to Timeline.
+  Hover over an entry or pause on it after navigating for one second to preview it
+  beside the timeline. Hovering leaves your paste selection alone. Use the eye button
+  or **v** in Vim Normal mode to keep the preview open as you move through entries.
+  Use either control again to return to automatic previews. Both update
+  **Settings → History panel → Keep Timeline preview open**. Pasket remembers
+  your choice the next time you open Timeline.
+  Drag either side of Timeline or its preview to adjust each width independently.
+  Pasket remembers both widths. Double-click a side to reset that window's width.
 - **List** pairs entries with a preview and sorts search results by relevance.
 
 Both views share your search, filters and selection. Press **Tab** to mark the

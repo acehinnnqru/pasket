@@ -143,7 +143,7 @@ struct ClipboardSelectableImageCanvas: NSViewRepresentable {
             overlay.isHidden = true
             addSubview(overlay)
             overlay.addTrackingArea(NSTrackingArea(rect: .zero,
-                                                  options: [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+                                                  options: [.mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
                                                   owner: self, userInfo: nil))
         }
 
@@ -177,14 +177,16 @@ struct ClipboardSelectableImageCanvas: NSViewRepresentable {
         }
 
         private func updateTextCursor(at windowPoint: CGPoint) {
-            guard visibleRect.contains(convert(windowPoint, from: nil)) else { return }
+            // Timeline's child panel leaves the keyboard with its parent.
+            guard let window, window.isKeyWindow || window.parent?.isKeyWindow == true,
+                  visibleRect.contains(convert(windowPoint, from: nil)) else { return }
             let point = overlay.convert(windowPoint, from: nil)
             let cursor: NSCursor = !overlay.isHidden && overlay.hasText(at: point) ? .iBeam : .arrow
             cursor.set()
         }
 
         private func refreshTextCursor() {
-            guard let window, window.isKeyWindow else { return }
+            guard let window else { return }
             updateTextCursor(at: window.mouseLocationOutsideOfEventStream)
         }
 

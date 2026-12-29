@@ -195,7 +195,8 @@ and preserve selection, hover, focus, keyboard navigation, and accessible labels
 History defaults to Timeline. Both views share the panel
 surface, search field, row feedback and footer actions.
 
-- Both views stay at 800 by 520 so switching preserves the panel's position.
+- Timeline starts at 680 by 520 so the default preview fits alongside a centered
+  timeline on a 1440-point display. List stays at 800 by 520.
   List pairs a 292-point list with a full preview. The shared filter menu uses a
   380-by-222 content area, 12-point padding and a 160-point type column to fit
   all six options with keycaps alongside a scrollable source list. Cap the trigger
@@ -207,7 +208,24 @@ surface, search field, row feedback and footer actions.
   the group so the panel needs only a 3-point spacer in place of a group toolbar.
   One-line rows use 36 points and a 24-point icon area without a backing tile.
   A 90-point strip holds up to three 115-point aspect-fit previews, left aligned
-  to leave small images at a glanceable size. The eye opens the split preview temporarily.
+  to leave small images at a glanceable size.
+- Timeline and its floating detail window use separate `PasketSurface` panels.
+  Both stay 520 points tall. Align their tops with a 12-point horizontal gap to keep
+  the item under the pointer stable while previewing. Reserve room on the right
+  when opening history, using the left if a resize leaves more room there.
+  Timeline has a minimum width of 600 to fit three thumbnails and the time gutter.
+  The preview starts at 360 with a minimum of 280 for the information table.
+  Each window has a 6-point drag target on either side, clear of the rounded corners.
+  Remember their widths separately. A smaller display can constrain either width
+  without changing the saved preference.
+- Below 760 points in Timeline, prioritize search and the primary footer actions.
+  Hide paging hints, shorten Select Recent and Options to their shortcuts, and in
+  Normal mode show the selection count in place of the history count when multiple
+  items are selected. Keep the full accessible action names. The active eye means
+  the preview stays open and follows focus. The eye, the Vim preview command
+  in Timeline and the History panel switch share one saved preference.
+  A temporary preview leaves the eye inactive and keeps the selected row and paste
+  order unchanged. Escape dismisses history and its preview together.
 - Timeline reserves a small button at the row end or over an image.
   Show its 18-point circle on hover or when marks exist. The filled state carries
   the paste position. Hiding the label keeps text aligned and the action accessible.
@@ -450,8 +468,10 @@ Refreshing a visible pin skips the fade. Use AppKit's utility-window dismissal f
 history actions. Order out immediately when losing focus or leaving a Space. Never wait for
 an animation before restoring focus or delivering a paste.
 
-Ease the selected row fill over 0.08 seconds. Keep the focus outline, scrolling, and
-preview changes immediate so fast keyboard navigation stays precise. After copying for
+Ease the selected row fill over 0.08 seconds. Keep the focus outline and scrolling
+immediate. Update List and pinned previews immediately during keyboard navigation.
+A temporary Timeline preview waits for a one-second pause, then uses 180 ms for
+subsequent changes and for crossing the gap between windows. After copying for
 Paste or Paste Together, briefly add a 0.12 accent fill to the selected rows and ease it
 out over 0.12 seconds. The panel may close earlier. This acknowledges the clipboard write
 without implying the destination accepted the paste.
@@ -481,6 +501,8 @@ Check Follow System with macOS Reduce Motion on and off, then Reduced with the s
 setting off. Try rapid history reopening, pasting with Return, and refreshing a translucent pin.
 For animated image previews, verify playback, transparency, and aspect-fit resizing.
 Check static thumbnails, selection changes, window dismissal, and the Reduce Motion fallback.
+Check the Timeline footer at 600 points with multiple marks in both keyboard modes.
+Verify both window widths at their minimum and after switching to List and back.
 For Live Text previews, verify the I-beam over recognized text, direct dragging and
 Command-C, aspect-fit alignment after resizing, and that clicking search or changing
 items clears the preview selection.

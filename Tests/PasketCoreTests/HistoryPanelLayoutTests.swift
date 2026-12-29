@@ -32,12 +32,97 @@ struct HistoryPanelLayoutTests {
         #expect(AppearancePreferences(defaults: defaults).historyLayout == .timeline)
     }
 
+    @Test func timelinePreviewDefaultsToAutomaticAndRemembersPreferenceAcrossLayouts() throws {
+        let name = "TimelinePreviewTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let preferences = AppearancePreferences(defaults: defaults)
+        #expect(!preferences.keepTimelinePreviewOpen)
+        preferences.keepTimelinePreviewOpen = true
+        preferences.historyLayout = .list
+        let reopened = AppearancePreferences(defaults: defaults)
+        #expect(reopened.keepTimelinePreviewOpen)
+        reopened.historyLayout = .timeline
+        #expect(reopened.keepTimelinePreviewOpen)
+        reopened.keepTimelinePreviewOpen = false
+        #expect(!AppearancePreferences(defaults: defaults).keepTimelinePreviewOpen)
+    }
+
     @Test func historyIsCenteredOnTheTargetScreen() {
         let screen = CGRect(x: -1440, y: 40, width: 1440, height: 860)
         let frame = HistoryPanelLayout.frame(in: screen)
         #expect(frame.size == CGSize(width: 800, height: 520))
         #expect(frame.midX == screen.midX)
         #expect(frame.midY == screen.midY)
+    }
+
+    @Test func remembersWidthsIndependentlyOfListAndScreenClamping() throws {
+        let name = "TimelineWidths.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let prefs = AppearancePreferences(defaults: defaults)
+        #expect(prefs.timelineWidth == 680)
+        #expect(prefs.timelinePreviewWidth == 360)
+        let laptop = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let initial = TimelineFrames(in: laptop, width: prefs.timelineWidth, previewWidth: prefs.timelinePreviewWidth)
+        #expect(initial.history.midX == laptop.midX)
+        #expect(initial.preview.width == 360)
+        #expect(laptop.contains(initial.preview))
+        prefs.timelineWidth = 700
+        prefs.timelinePreviewWidth = 480
+        prefs.historyLayout = .list
+        let reopened = AppearancePreferences(defaults: defaults)
+        #expect(reopened.timelineWidth == 700)
+        #expect(reopened.timelinePreviewWidth == 480)
+        let screen = CGRect(x: -1024, y: -42, width: 1024, height: 768)
+        let frames = TimelineFrames(in: screen, width: reopened.timelineWidth, previewWidth: reopened.timelinePreviewWidth)
+        #expect(frames.history.width == 700)
+        #expect(frames.preview.width == 312)
+        #expect(frames.preview.maxX == screen.maxX)
+        #expect(frames.history.maxY == frames.preview.maxY)
+        #expect(frames.preview.minX - frames.history.maxX == 12)
+        #expect(reopened.timelinePreviewWidth == 480)
+        #expect(HistoryPanelLayout.frame(in: screen).width == 800)
+    }
+
+    @Test func resizingKeepsAdjacentWindowsOnScreenAndAligned() {
+        let screen = CGRect(x: -1920, y: 40, width: 1920, height: 1080)
+        let start = TimelineFrames(in: screen, width: 800, previewWidth: 360)
+        #expect(start.history.midX == screen.midX)
+        let wider = start.resized(in: screen, preview: false, left: false, to: start.history.maxX + 50)
+        #expect(wider.history.minX == start.history.minX)
+        #expect(wider.preview.minX == start.preview.minX + 50)
+        #expect(wider.preview.width == 360)
+        let smaller = wider.resized(in: screen, preview: false, left: true, to: 0)
+        #expect(smaller.history.width == 600)
+        #expect(smaller.preview == wider.preview)
+        let detail = smaller.resized(in: screen, preview: true, left: true, to: smaller.preview.minX - 100)
+        #expect(detail.preview.width == 460)
+        #expect(detail.preview.maxX == smaller.preview.maxX)
+        #expect(detail.history.width == smaller.history.width)
+        #expect(detail.history.maxX + 12 == detail.preview.minX)
+        let minimum = detail.resized(in: screen, preview: true, left: false, to: -1920)
+        #expect(minimum.preview.width == 280)
+        #expect(minimum.history == detail.history)
+    }
+
+    @Test func leftFallbackAndExtremeWidthsStayVisible() {
+        let screen = CGRect(x: 0, y: 0, width: 1280, height: 800)
+        let left = TimelineFrames(in: screen, width: 720, previewWidth: 360, originX: 500)
+        #expect(left.preview.maxX + 12 == left.history.minX)
+        let larger = left.resized(in: screen, preview: true, left: false, to: left.preview.maxX + 30)
+        #expect(larger.history.minX == 530)
+        #expect(larger.preview.maxX + 12 == larger.history.minX)
+        let wide = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let centered = TimelineFrames(in: wide, width: 800, previewWidth: 360)
+        let moved = centered.resized(in: wide, preview: false, left: false, to: 1700, previewVisible: false)
+        #expect(moved.history.maxX == 1700)
+        #expect(moved.preview.maxX + 12 == moved.history.minX)
+        let maximum = TimelineFrames(in: screen, width: 2000, previewWidth: 2000)
+        #expect(maximum.history.width == 988)
+        #expect(maximum.preview.width == 280)
+        #expect(screen.contains(maximum.history))
+        #expect(screen.contains(maximum.preview))
     }
 
     @Test func timelineUsesLocalDaysGapsAndMaximumSpan() throws {

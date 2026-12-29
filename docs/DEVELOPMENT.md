@@ -538,6 +538,19 @@ Timeline and Management sort matching records by copy time, newest first, before
 pagination. Expanding a search can insert newer matches above the current selection.
 The matcher runs on existing text and stays active for the connection's lifetime.
 
+For a single keyword, a database matcher remembers up to 128 rejected lines
+of at most 2 KiB each, keyed by exact UTF-8 bytes. This avoids repeating work
+on common source metadata and text shared across records. The cache belongs
+to one query at one match level. It never includes OCR text and is discarded
+when SQLite releases the matcher. Multiple keywords can match across lines,
+so a failed row cannot exclude those lines from subsequent rows.
+
+After a literal miss, the matcher checks whether a single keyword could occur
+in order before building search fields. This shortcut only rejects ASCII
+lines with unambiguous case folding. Non-ASCII characters and locale-sensitive
+capital I defer to the full matcher. The initials pass keeps original character
+positions and skips constructing the ordinary subsequence array.
+
 Collection, deletion, copy-time updates, and settings changes update individual database records
 in serialized transactions. Retention limits apply to the complete database. File bookmarks are
 stored with their history entries; legacy folder grants are ignored and omitted when settings are
@@ -610,6 +623,14 @@ selected path and version checks together.
 
 Each signing job runs in its own hosted environment and uses a temporary
 keychain. See the [release guide](RELEASING.md) for the required signing secrets.
+
+### App benchmarks
+
+Run `python3 Benchmarks/run.py` on a logged-in Mac for an isolated Release build,
+five fresh launches per history size and twenty samples per warm workload. The
+benchmark opens real windows and takes keyboard focus. See the
+[benchmark guide](../Benchmarks/README.md) for the fixtures, measurement boundaries,
+shorter runs and interpretation of the JSON results.
 
 ### Profiling history opens
 

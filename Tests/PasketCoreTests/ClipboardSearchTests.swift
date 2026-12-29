@@ -108,4 +108,43 @@ struct ClipboardSearchTests {
         #expect(ClipboardSearch("hlo").rank(fields: ["hello", "hlo"]) == 3)
         #expect(ClipboardSearch("hlo world").rank(fields: ["hello world", "world hlo"]) == 2)
     }
+
+    @Test func repeatedMissesDoNotHideOtherLinesOrNewImageText() {
+        let matcher = ClipboardSearch.Matcher(ClipboardSearch("lp"))
+        let metadata = ["Terminal", "example.shell"]
+        #expect(matcher.rank(fields: metadata + ["Loki\nPhrase"]) == 0)
+        #expect(matcher.rank(fields: metadata + ["Loki\nlxp"]) == 1.0 / 3)
+        #expect(matcher.rank(fields: metadata + ["Loki\nLoki Phrase"]) == 1)
+        #expect(matcher.rank(fields: metadata, imageText: "Loki Phrase") == 0)
+        #expect(matcher.rank(fields: metadata, imageText: "help") == 3)
+        #expect(matcher.rank(fields: metadata + ["help"]) == 3)
+    }
+
+    @Test func aMultiKeywordMissCannotExcludeAnIndividuallyMatchingLine() {
+        let matcher = ClipboardSearch.Matcher(ClipboardSearch("lp rz"))
+        #expect(matcher.rank(fields: ["Loki Phrase", "Terminal"]) == 0)
+        #expect(matcher.rank(fields: ["Loki Phrase", "River Zone"]) == 1)
+        #expect(matcher.rank(fields: ["Loki Phrase", "rxz"]) == 1.0 / 3)
+    }
+
+    @Test func orderedByteCheckPreservesFoldedAndRepeatedCharacters() {
+        #expect(ClipboardSearch("ｌｐ").rank(fields: ["Loki Phrase"]) == 1)
+        #expect(ClipboardSearch("ec").rank(fields: ["Étage Central"]) == 1)
+        #expect(ClipboardSearch("aab").rank(fields: ["A_A_B"]) == 1)
+        #expect(ClipboardSearch("aab").rank(fields: ["A_B"]) == 0)
+        #expect(ClipboardSearch("aab").rank(fields: ["AxaB"]) == 1.0 / 3)
+        #expect(ClipboardSearch("abc").rank(fields: ["a👩‍💻bc"]) == 1.0 / 3)
+    }
+
+    @Test func databaseMatcherAgreesWithDirectRankingAcrossCacheEvictions() {
+        for level in [ClipboardSearch.Level.literal, .initials, .fuzzy] {
+            let search = ClipboardSearch("lp", level: level)
+            let matcher = ClipboardSearch.Matcher(search)
+            let samples = ["Loki Phrase", "lxp", "help", "Loki\nPhrase", "历史", "普通文本"]
+            for index in 0..<300 {
+                let fields = ["Entry \(index)", "Demo", samples[index % samples.count]]
+                #expect(matcher.rank(fields: fields) == search.rank(fields: fields))
+            }
+        }
+    }
 }

@@ -10,6 +10,10 @@ on:
         description: Existing version tag to build or retry
         type: string
         required: true
+      github_only:
+        description: Retry GitHub packaging and updates only (skip TestFlight)
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       tag:
@@ -116,6 +120,14 @@ jobs:
         env:
           SPARKLE_DIR: ${{ runner.temp }}/sparkle
         run: bash .github/scripts/prepare-sparkle.sh
+
+      # The published tag predates the XML fix. Change only the format of the
+      # verification output in the runner's copy of the packaging script.
+      - name: Read signed entitlements as XML on v1.2.3 retries
+        if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v1.2.3'
+        run: |
+          sed -i '' 's/^codesign -d --entitlements - /codesign -d --entitlements - --xml /' .github/scripts/release-macos.sh
+          grep -q '^codesign -d --entitlements - --xml ' .github/scripts/release-macos.sh
 
       - name: Derive the embedded update key
         if: needs.validate.outputs.sparkle == 'true'
@@ -250,6 +262,7 @@ jobs:
 
   testflight:
     needs: validate
+    if: github.event_name != 'workflow_dispatch' || !inputs.github_only
     uses: ./.github/workflows/testflight.yml
     with:
       tag: ${{ inputs.tag || github.ref_name }}

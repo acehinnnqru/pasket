@@ -171,15 +171,19 @@ error categories. Use the authenticated Apple tools to inspect any available
 notarization or upload diagnostics. For signing, notarization, or upload failures,
 fix the cause and rerun the failed jobs in the **Release macOS app** run. To start both distribution
 jobs again, use **Actions → Release macOS app → Run workflow**, entering the
-existing tag. This retries that version without another bump or commit. Avoid
-restarting a successful TestFlight upload; use the dedicated TestFlight workflow
-below when only that upload needs a retry. An interrupted GitHub asset upload
+existing tag. This retries that version without another bump or commit. Select
+**Retry GitHub packaging and updates only** to avoid repeating a successful
+TestFlight upload. Use the dedicated TestFlight workflow below when only that
+upload needs a retry. An interrupted GitHub asset upload
 can resume while the release is still a draft. Published releases are never
 overwritten. If a failure requires a code change, fix the code and request another
 release. For alpha/beta/rc, select the same channel to increment its sequence;
 after stable, select the desired channel and a patch bump. Keep the old tag for
 traceability. Old tags remain retryable after newer releases. A new manual run
 uses the selected branch's workflow and checks out the scripts from the tag.
+For `v1.2.3`, dispatch from `main` to apply the XML output fix to the runner's
+copy of the packaging script. The tagged application, signing and verification
+requirements stay unchanged.
 The current workflows filter old scripts' output and report an overall result
 when those scripts lack stage reporting. Rerunning an old workflow run uses its
 original workflow definition and logging behavior.

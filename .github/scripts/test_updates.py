@@ -33,6 +33,20 @@ def items(tags, expected):
 
 
 class TestFeed(unittest.TestCase):
+    @unittest.skipUnless(Path("/System/Applications/Calculator.app").exists(), "Requires a signed macOS app")
+    def test_release_entitlements_are_a_readable_plist(self):
+        script = Path(__file__).with_name("release-macos.sh").read_text()
+        command = next(line for line in script.splitlines() if line.startswith("codesign -d --entitlements "))
+        with tempfile.TemporaryDirectory() as work:
+            subprocess.run(
+                ["/bin/bash", "-euc", command],
+                env={**os.environ, "app_path": "/System/Applications/Calculator.app", "work_directory": work},
+                capture_output=True, check=True,
+            )
+            entitlements = plistlib.loads((Path(work) / "signed.plist").read_bytes())
+            self.assertIsInstance(entitlements, dict)
+            self.assertTrue(entitlements)
+
     def test_selection_does_not_regress_on_late_retries(self):
         tags = ["v1.2.0-beta.1", "v1.2.0-rc.1", "v1.1.0", "v1.2.0-alpha.1", "v1.0.0"]
         self.assertEqual(items(tags, "v1.1.0"), ["v1.2.0-rc.1", "v1.1.0"])

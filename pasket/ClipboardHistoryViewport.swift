@@ -5,6 +5,7 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
     let selectedID: UUID?
     let revision: UUID
     let load: (Range<Int>) async -> Void
+    var isSearchingHistory = false
     var canLoadBroaderMatches = false
     var isLoadingBroaderMatches = false
     var loadBroaderMatches: () async -> Void = {}
@@ -64,6 +65,10 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
         .focusable(false)
         .onChange(of: selectedID) { revealSelection() }
         .onChange(of: layout.style) { revealSelection() }
+        // A new sort order or a wider search can move the same selected item to another page.
+        .onChange(of: selectedID.flatMap { layout.entry(for: $0)?.y }) {
+            if isSearchingHistory && !isUserScrolling { revealSelection() }
+        }
         .onChange(of: viewport.height) { revealSelection() }
     }
 

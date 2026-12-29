@@ -189,7 +189,7 @@ struct HistoryKeymap: Equatable {
 extension GlobalShortcutManager {
     func reservedHistoryKeys(queueActive: Bool) -> [String: String] {
         let bindings: [(GlobalShortcut?, RecordingAction)] = [
-            (shortcut, .showHistory), (compactShortcut, .showCompact), (fullShortcut, .showFull),
+            (shortcut, .showHistory),
             (settingsShortcut, .openSettings), (deletionShortcut, .deleteSelectedItem),
             (pinShortcut, .pin), (queueActive ? pasteNextShortcut : nil, .pasteNext)
         ]

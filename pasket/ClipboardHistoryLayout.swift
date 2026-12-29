@@ -42,13 +42,14 @@ nonisolated struct ClipboardHistoryLayout {
     private let itemEntries: [UUID: Int]
 
     init(_ references: [ClipboardHistoryReference], at date: Date = .now,
-         calendar: Calendar = .current, query: String = "", style: HistoryPanelLayout = .standard) {
+         calendar: Calendar = .current, query: String = "", style: HistoryPanelLayout = .list) {
         self.init(references, at: date, calendar: calendar,
                   isSearch: !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, style: style)
     }
 
     init(_ references: [ClipboardHistoryReference], at date: Date,
-         calendar: Calendar = .current, isSearch: Bool, style: HistoryPanelLayout = .standard) {
+         calendar: Calendar = .current, isSearch: Bool, style: HistoryPanelLayout = .list,
+         management: Bool = false) {
         let signposter = HistoryPerformance.signposter
         let mode = isSearch ? "search" : "date"
         let interval = signposter.beginInterval("History Layout Build", id: signposter.makeSignpostID(),
@@ -64,14 +65,14 @@ nonisolated struct ClipboardHistoryLayout {
             y += height + Self.spacing
         }
 
-        if style == .timeline && !isSearch {
+        if style == .timeline {
             var day = Date.distantFuture
             var start = 0
             while start < references.count {
                 let first = references[start].copiedAt
                 if start == 0 || first < day {
                     let newDay = calendar.startOfDay(for: first)
-                    append(.day(newDay), height: start == 0 ? 28 : 40)
+                    append(.day(newDay), height: start == 0 ? 22 : 32)
                     day = newDay
                 }
                 var end = start + 1
@@ -82,7 +83,7 @@ nonisolated struct ClipboardHistoryLayout {
                     end += 1
                 }
                 let batch = entries.count
-                append(.batch(first, references[start..<end].map(\.id)), height: 32)
+                append(.batch(first, references[start..<end].map(\.id)), height: management ? 32 : Self.spacing)
                 while start < end {
                     if references[start].hasImagePreview {
                         var ids: [UUID] = []
@@ -92,7 +93,7 @@ nonisolated struct ClipboardHistoryLayout {
                             ids.append(references[start].id)
                             start += 1
                         }
-                        append(.images(ids), index: index, height: 144, batch: batch)
+                        append(.images(ids), index: index, height: management ? 132 : 90, batch: batch)
                     } else {
                         let id = references[start].id
                         itemEntries[id] = entries.count
@@ -104,16 +105,14 @@ nonisolated struct ClipboardHistoryLayout {
         } else {
             var previousPeriod: ClipboardHistoryPeriod?
             for (index, reference) in references.enumerated() {
-                if style != .compact {
-                    let period: ClipboardHistoryPeriod = isSearch ? .searchResults
-                        : .period(for: reference.copiedAt, at: date, calendar: calendar)
-                    if period != previousPeriod {
-                        append(.header(period), height: previousPeriod == nil ? Self.firstHeaderHeight : Self.headerHeight)
-                        previousPeriod = period
-                    }
+                let period: ClipboardHistoryPeriod = isSearch ? .searchResults
+                    : .period(for: reference.copiedAt, at: date, calendar: calendar)
+                if period != previousPeriod {
+                    append(.header(period), height: previousPeriod == nil ? Self.firstHeaderHeight : Self.headerHeight)
+                    previousPeriod = period
                 }
                 itemEntries[reference.id] = entries.count
-                append(.item(reference.id), index: index, height: style == .standard ? Self.rowHeight : 42)
+                append(.item(reference.id), index: index, height: Self.rowHeight)
             }
         }
         self.entries = entries
@@ -131,8 +130,8 @@ nonisolated struct ClipboardHistoryLayout {
 
         // The revision identifies the ordered references, independently of row summaries.
         mutating func layout(for references: [ClipboardHistoryReference], revision: UUID, at date: Date,
-                             calendar: Calendar = .current, isSearch: Bool, style: HistoryPanelLayout = .standard) -> ClipboardHistoryLayout {
-            let grouping: Grouping = isSearch ? .search : .date(day: calendar.startOfDay(for: date), calendar: calendar)
+                             calendar: Calendar = .current, isSearch: Bool, style: HistoryPanelLayout = .list) -> ClipboardHistoryLayout {
+            let grouping: Grouping = isSearch && style != .timeline ? .search : .date(day: calendar.startOfDay(for: date), calendar: calendar)
             if let cached, cached.revision == revision, cached.grouping == grouping, cached.layout.style == style { return cached.layout }
 
             let layout = ClipboardHistoryLayout(references, at: date, calendar: calendar, isSearch: isSearch, style: style)

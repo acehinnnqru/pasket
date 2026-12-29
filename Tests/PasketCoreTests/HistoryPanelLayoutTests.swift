@@ -4,58 +4,40 @@ import Testing
 
 @MainActor
 struct HistoryPanelLayoutTests {
-    @Test func directModesStayIndependentOfTheDefaultAndFullView() throws {
+    @Test func historyStartsInTimelineAndRemembersEitherView() throws {
         let name = "HistoryLayoutTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let preferences = AppearancePreferences(defaults: defaults)
-        #expect(preferences.defaultHistoryMode == .full)
-        #expect(preferences.fullHistoryView == .timeline)
-        #expect(preferences.historyLayout() == .timeline)
-        #expect(preferences.historyLayout(for: .compact) == .compact)
-        #expect(preferences.compactNearCaret)
-        preferences.defaultHistoryMode = .compact
-        preferences.compactNearCaret = false
-        let saved = AppearancePreferences(defaults: defaults)
-        #expect(saved.historyLayout() == .compact)
-        #expect(saved.historyLayout(for: .full) == .timeline)
-        #expect(!saved.compactNearCaret)
-        saved.fullHistoryView = .list
-        let reloaded = AppearancePreferences(defaults: defaults)
-        #expect(reloaded.historyLayout() == .compact)
-        #expect(reloaded.historyLayout(for: .full) == .standard)
-        reloaded.defaultHistoryMode = .full
-        #expect(reloaded.historyLayout() == .standard)
+        #expect(HistoryPanelLayout.allCases == [.timeline, .list])
+        #expect(preferences.historyLayout == .timeline)
+        preferences.historyLayout = .list
+        #expect(AppearancePreferences(defaults: defaults).historyLayout == .list)
+        preferences.historyLayout = .timeline
+        #expect(AppearancePreferences(defaults: defaults).historyLayout == .timeline)
     }
 
-    @Test(arguments: HistoryPanelLayout.allCases)
-    func existingLayoutChoiceIsRespectedUntilChanged(_ layout: HistoryPanelLayout) throws {
+    @Test(arguments: ["standard", "compact", "timeline", "unknown"])
+    func existingViewOutranksRemovedModePreferences(_ legacy: String) throws {
         let name = "HistoryLayoutTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
-        defaults.set(layout.rawValue, forKey: "historyPanelLayout")
-        let preferences = AppearancePreferences(defaults: defaults)
-        #expect(preferences.historyLayout() == layout)
-        #expect(preferences.historyLayout(for: .full) == (layout == .standard ? .standard : .timeline))
-        preferences.defaultHistoryMode = .full
-        preferences.fullHistoryView = .timeline
-        #expect(AppearancePreferences(defaults: defaults).historyLayout() == .timeline)
+        defaults.set(legacy, forKey: "historyPanelLayout")
+        defaults.set("compact", forKey: "defaultHistoryMode")
+        defaults.set(true, forKey: "compactNearCaret")
+        #expect(AppearancePreferences(defaults: defaults).historyLayout == (legacy == "standard" ? .list : .timeline))
+        defaults.set("list", forKey: "fullHistoryView")
+        #expect(AppearancePreferences(defaults: defaults).historyLayout == .list)
+        defaults.set("timeline", forKey: "fullHistoryView")
+        #expect(AppearancePreferences(defaults: defaults).historyLayout == .timeline)
     }
 
-    @Test func compactClampsToVisibleScreenAndFlipsAtBottom() {
+    @Test func historyIsCenteredOnTheTargetScreen() {
         let screen = CGRect(x: -1440, y: 40, width: 1440, height: 860)
-        let top = CGRect(x: -4, y: 829, width: 0, height: 18)
-        let bottom = CGRect(x: -1440, y: 50, width: 0, height: 18)
-        let below = HistoryPanelLayout.compact.frame(in: screen, near: top)
-        let above = HistoryPanelLayout.compact.frame(in: screen, near: bottom)
-        #expect(below.maxX == screen.maxX)
-        #expect(below.maxY < top.minY)
-        #expect(above.minX == screen.minX)
-        #expect(above.minY > bottom.maxY)
-        for layout in HistoryPanelLayout.allCases {
-            #expect(layout.frame(in: screen).midX == screen.midX)
-            #expect(layout.frame(in: screen).midY == screen.midY)
-        }
+        let frame = HistoryPanelLayout.frame(in: screen)
+        #expect(frame.size == CGSize(width: 800, height: 520))
+        #expect(frame.midX == screen.midX)
+        #expect(frame.midY == screen.midY)
     }
 
     @Test func timelineUsesLocalDaysGapsAndMaximumSpan() throws {
@@ -80,15 +62,15 @@ struct HistoryPanelLayoutTests {
             return false
         }
         #expect(days.count == 2)
-        let compact = cache.layout(for: items, revision: revision, at: now, calendar: calendar,
-                                   isSearch: false, style: .compact)
-        #expect(compact.entries.map(\.id) == items.map { .item($0.id) })
         let normal = cache.layout(for: items, revision: revision, at: now, calendar: calendar, isSearch: false)
         #expect(normal.entries.first?.id == .header(.today))
-        let search = ClipboardHistoryLayout(items.reversed(), at: now, query: "a", style: .timeline)
-        #expect(search.entries.first?.id == .header(.searchResults))
-        #expect(search.entries.count == items.count + 1)
-        #expect(search.entries.last?.id == .item(items[0].id))
+        let search = ClipboardHistoryLayout(items, at: now, calendar: calendar, query: "a", style: .timeline)
+        #expect(search.entries.map(\.id) == timeline.entries.map(\.id))
+        #expect(search.entries.map(\.height) == timeline.entries.map(\.height))
+        #expect(search.height == timeline.height)
+        let list = ClipboardHistoryLayout(items.reversed(), at: now, calendar: calendar, query: "a")
+        #expect(list.entries.first?.id == .header(.searchResults))
+        #expect(list.entries.last?.id == .item(items[0].id))
     }
 
     @Test func imageStripLoadsBothPagesAndRevealsAnyTile() throws {
@@ -98,6 +80,9 @@ struct HistoryPanelLayoutTests {
         }
         let layout = ClipboardHistoryLayout(items, style: .timeline)
         let strip = try #require(layout.entry(for: items[50].id))
+        let search = ClipboardHistoryLayout(items, query: "photo", style: .timeline)
+        #expect(search.entry(for: items[50].id)?.id == strip.id)
+        #expect(search.batch(containing: items[50].id) == items.map(\.id))
         #expect(strip.id == .images(items[49...51].map(\.id)))
         let visible = layout.visibleEntries(in: strip.y..<strip.maxY, overscan: 0)
         #expect(layout.itemRange(in: visible) == 49..<52)

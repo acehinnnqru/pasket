@@ -1,60 +1,85 @@
 import SwiftUI
 
-struct HistorySidebar: View {
+// The history panel and Management share counts and keep separate searches and filters.
+struct HistoryFilters: View {
     let store: ClipboardStore
-    var onSelect: () -> Void
+    @Binding var filter: ClipboardFilter
+    @Binding var source: HistorySourceKey?
+    var onDismiss: (() -> Void)?
     @State private var facets: HistoryFacets?
     @State private var failed = false
+    @State private var highlight: Choice?
+    @FocusState private var focused: Bool
+    @Environment(\.historyNormalMode) private var normalMode
+    @Environment(\.historyKeymap) private var keymap
+
+    private enum Choice: Hashable {
+        case type(ClipboardFilter)
+        case app(HistorySourceKey?)
+    }
+
+    private var choices: [Choice] {
+        ClipboardFilter.allCases.map(Choice.type) + [.app(nil)] + (facets?.sources ?? []).map { .app($0.id) }
+    }
+
+    private func shortcut(_ choice: Choice) -> String? {
+        guard case .type(let type) = choice, let index = ClipboardFilter.allCases.firstIndex(of: type) else { return nil }
+        return String(index + 1)
+    }
+
+    private func move(_ offset: Int) {
+        let options = choices
+        let index = options.firstIndex(of: highlight ?? .type(filter)) ?? 0
+        highlight = options[(index + offset + options.count) % options.count]
+    }
+
+    private func select(_ choice: Choice) {
+        switch choice {
+        case .type(let value): filter = value
+        case .app(let value): source = source == value ? nil : value
+        }
+        onDismiss?()
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(nsImage: PasketMenuIcon.image)
-                    .resizable().scaledToFit().frame(width: 22, height: 22)
-                Text("Timeline").font(.system(size: 15, weight: .semibold))
-            }
-            .padding(.horizontal, 9)
-            .frame(height: 54)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 3) {
-                    heading("Content")
-                    ForEach(ClipboardFilter.allCases) { filter in
-                        sidebarButton(filter.title, symbol: filter.symbol,
-                                      count: facets.map { $0.counts[filter, default: 0] },
-                                      active: store.filter == filter) {
-                            store.filter = filter
-                        }
-                        .accessibilityIdentifier("historyType-\(filter.rawValue)")
-                    }
-                    Divider().opacity(0.5).padding(.vertical, 10)
-                    heading("Source app")
-                    sidebarButton("All Apps", symbol: "square.grid.2x2", count: nil,
-                                  active: store.sourceFilter == nil) {
-                        store.sourceFilter = nil
-                    }
-                    .accessibilityIdentifier("historyAllSources")
-                    ForEach(facets?.sources ?? []) { source in
-                        sidebarButton(source.name, symbol: "app", count: source.count, source: source.id,
-                                      active: store.sourceFilter == source.id) {
-                            store.sourceFilter = store.sourceFilter == source.id ? nil : source.id
-                        }
-                    }
-                    if failed {
-                        Text("Source counts unavailable").foregroundStyle(.secondary)
-                            .font(.system(size: 11)).padding(9)
+        Group {
+            if let onDismiss {
+                HStack(alignment: .top, spacing: 8) {
+                    types.frame(width: 160)
+                    Divider()
+                    ScrollViewReader { reader in
+                        ScrollView { sources }
+                            .focusable(false)
+                            .onChange(of: highlight) { if let highlight { reader.scrollTo(highlight) } }
                     }
                 }
+                .frame(width: 380, height: 222)
+                .padding(12)
+                .controlSize(.small)
+                .focusable()
+                .focusEffectDisabled()
+                .focused($focused)
+                .onAppear { focused = true; highlight = .type(filter) }
+                .historyMenuKeys(enabled: normalMode, map: keymap, items: choices, key: shortcut, move: move, select: select)
+                .onKeyPress(.upArrow) { move(-1); return .handled }
+                .onKeyPress(.downArrow) { move(1); return .handled }
+                .onKeyPress(.rightArrow) { highlight = .app(source); return .handled }
+                .onKeyPress(.leftArrow) { highlight = .type(filter); return .handled }
+                .onKeyPress(.return) { select(highlight ?? .type(filter)); return .handled }
+                .onExitCommand(perform: onDismiss)
+            } else {
+                ScrollView {
+                    types
+                    Divider().padding(.vertical, 10)
+                    sources
+                }
             }
-            .focusable(false)
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 10)
-        .frame(width: 184)
-        .background(Color.primary.opacity(0.028))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Timeline filters")
-        .task(id: store.visibleCountsRevision) {
-            guard store.visibleCountsRevision != nil else { return }
+        .task(id: onDismiss == nil ? store.historyCountsRevision : store.visibleCountsRevision) {
+            guard !store.isLoading, !store.isStorageBlocked,
+                  onDismiss == nil || store.visibleCountsRevision != nil else { return }
             do {
                 let result = try await store.historyFacets()
                 try Task.checkCancellation()
@@ -66,23 +91,48 @@ struct HistorySidebar: View {
         }
     }
 
+    private var types: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            heading("Content")
+            ForEach(ClipboardFilter.allCases) { type in
+                sidebarButton(.type(type), type.title, symbol: type.symbol, count: facets?.counts[type, default: 0],
+                              active: filter == type)
+                    .accessibilityIdentifier("historyType-\(type.rawValue)")
+            }
+        }
+    }
+
+    private var sources: some View {
+        LazyVStack(alignment: .leading, spacing: 3) {
+            heading("Source app")
+            sidebarButton(.app(nil), "All Apps", symbol: "square.grid.2x2", count: nil, active: source == nil)
+                .accessibilityIdentifier("historyAllSources")
+            ForEach(facets?.sources ?? []) { app in
+                sidebarButton(.app(app.id), app.name, symbol: "app", count: app.count,
+                              source: app.id, active: source == app.id)
+            }
+            if failed {
+                Text("Source counts unavailable").foregroundStyle(.secondary)
+                    .font(.system(size: 11)).padding(9)
+            }
+        }
+    }
+
     private func heading(_ title: String) -> some View {
         Text(title).font(.system(size: 12, weight: .medium))
             .foregroundStyle(.secondary).padding(.horizontal, 9).padding(.bottom, 4)
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func sidebarButton(_ title: String, symbol: String, count: Int?, source: HistorySourceKey? = nil,
-                               active: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-            onSelect()
-        } label: {
+    private func sidebarButton(_ choice: Choice, _ title: String, symbol: String, count: Int?, source: HistorySourceKey? = nil,
+                               active: Bool) -> some View {
+        Button { select(choice) } label: {
             HStack(spacing: 8) {
                 HistorySourceIcon(source: source, symbol: symbol)
                     .frame(width: 16, height: 16).accessibilityHidden(true)
                 Text(title).lineLimit(1)
                 Spacer(minLength: 0)
+                if normalMode, let key = shortcut(choice) { ShortcutKeycap(key: key) }
                 if let count {
                     Text(count.formatted()).font(.system(size: 11)).monospacedDigit()
                         .foregroundStyle(.secondary).fixedSize()
@@ -90,14 +140,16 @@ struct HistorySidebar: View {
             }
             .frame(minHeight: 18)
         }
-        .buttonStyle(PasketButtonStyle(isActive: active))
-        .focusable(false)
+        .buttonStyle(PasketButtonStyle(isActive: active, hasBackground: highlight == choice))
+        .id(choice)
+        .focusable(onDismiss == nil)
+        .onHover { if $0 && onDismiss != nil { highlight = choice } }
         .accessibilityAddTraits(active ? .isSelected : [])
         .help(title)
     }
 }
 
-private struct HistorySourceIcon: View {
+struct HistorySourceIcon: View {
     let source: HistorySourceKey?
     let symbol: String
     @State private var icon: NSImage?
@@ -111,6 +163,7 @@ private struct HistorySourceIcon: View {
             }
         }
         .task(id: source) {
+            icon = nil
             guard case .bundle(let id) = source,
                   let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return }
             icon = NSWorkspace.shared.icon(forFile: url.path)
@@ -196,5 +249,131 @@ struct HistoryBatchTime: View {
             }
             .frame(width: 32)
         }
+    }
+}
+
+struct TimelineDateHeading: View {
+    let date: Date
+    let now: Date
+
+    var body: some View {
+        let calendar = Calendar.current
+        let today = calendar.isDate(date, inSameDayAs: now)
+        let yesterday = calendar.isDateInYesterday(date)
+        return HStack(spacing: 12) {
+            Text(today ? "Today" : yesterday ? "Yesterday" : date.formatted(date: .abbreviated, time: .omitted))
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                .help(date.formatted(date: .long, time: .omitted))
+            Rectangle().fill(Color.secondary.opacity(0.18)).frame(height: 1)
+        }
+        .padding(.horizontal, 9)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct TimelineStamp: ViewModifier {
+    let entry: ClipboardHistoryLayout.Entry
+    let layout: ClipboardHistoryLayout
+    let marks: Set<UUID>
+    let focus: UUID?
+    let toggle: ([UUID]) -> Void
+    @State private var hover = false
+
+    func body(content: Content) -> some View {
+        if let group = entry.batchIndex, case .batch(let date, let ids) = layout.entries[group].id {
+            let first = ids.first.flatMap { layout.entry(for: $0)?.y } == entry.y
+            let last = ids.last.flatMap { layout.entry(for: $0)?.y } == entry.y
+            let active = first && marks.isSuperset(of: ids)
+            let focused = first && (focus.map { ids.contains($0) } ?? false)
+            let label = ids.count == 1 ? (active ? "Unmark item" : "Mark for pasting")
+                                        : (active ? "Deselect Group" : "Select Group")
+            let count = ids.count == 1 ? "1 item" : "\(ids.count) items"
+            HStack(spacing: 4) {
+                ZStack(alignment: .topTrailing) {
+                    if !(first && last) {
+                        // Center the rail under the 14-point marker inside the small button's 9-point inset.
+                        Rectangle().fill(.secondary.opacity(0.22)).frame(width: 1)
+                            .padding(.top, first ? 26 : -ClipboardHistoryLayout.spacing / 2)
+                            .padding(.bottom, last ? entry.height / 2 : -ClipboardHistoryLayout.spacing / 2)
+                            .frame(width: 32)
+                    }
+                    if first {
+                        Button { toggle(ids) } label: {
+                            HStack(spacing: 8) {
+                                Text(date, format: .dateTime.hour().minute())
+                                    .monospacedDigit().lineLimit(1)
+                                ZStack {
+                                    if active || hover {
+                                        Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(Color.accentColor)
+                                    } else {
+                                        Circle().fill(focused ? Color.accentColor : Color.secondary.opacity(0.55))
+                                            .frame(width: 7, height: 7)
+                                    }
+                                }.frame(width: 14, height: 16)
+                            }
+                            .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(PasketButtonStyle(isActive: active))
+                        .frame(height: 36, alignment: .center)
+                        .controlSize(.small)
+                        .focusable(false)
+                        .onHover { hover = $0 }
+                        .accessibilityIdentifier("toggleTimelineGroup")
+                        .accessibilityLabel(label)
+                        .accessibilityValue("\(date.formatted(date: .omitted, time: .shortened)), \(count)")
+                        .help("\(label) · \(count)")
+                    }
+                }
+                .frame(width: 96, height: entry.height, alignment: .topTrailing)
+                content
+            }.padding(.trailing, 8)
+        } else { content }
+    }
+}
+
+struct MarkableHistoryCell<Row: View>: View {
+    let order: Int?
+    let tile: Bool
+    let hasMarks: Bool
+    let isSearching: Bool
+    let toggle: () -> Void
+    @ViewBuilder let row: () -> Row
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            row()
+            if !tile { mark }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if tile { mark.padding(4) }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+    }
+
+    private var mark: some View {
+        let visible = hovering || hasMarks || order != nil
+        return Button(action: toggle) {
+            ZStack {
+                if let order {
+                    Circle().fill(Color.accentColor)
+                    Text(order.formatted()).monospacedDigit().fontWeight(.semibold)
+                        .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5).padding(2)
+                } else {
+                    Circle().strokeBorder(.secondary, lineWidth: 1.25)
+                }
+            }
+            .frame(width: 18, height: 18)
+            .opacity(visible ? 1 : 0)
+        }
+        .buttonStyle(PasketButtonStyle())
+        .allowsHitTesting(visible)
+        .controlSize(.small).focusable(false)
+        .disabled(isSearching)
+        .accessibilityLabel(order == nil ? "Mark for pasting" : "Unmark item")
+        .accessibilityValue(order.map { "Paste position \($0)" } ?? "")
+        .help(order == nil ? "Mark for pasting" : "Remove from selection")
     }
 }

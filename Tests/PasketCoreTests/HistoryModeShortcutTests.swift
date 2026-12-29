@@ -115,13 +115,48 @@ struct HistoryModeShortcutTests {
         #expect(!restored.setPinShortcut(full))
     }
 
+    @Test func overrideMovesOnlyTheConflictingHistoryShortcutAndRoutesItToCompact() throws {
+        let suite = "HistoryModeTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let original = GlobalShortcut.suggestedHistory
+        defaults.set(try JSONEncoder().encode(original), forKey: "globalInvocationShortcut")
+        defaults.set(try JSONEncoder().encode(compact), forKey: "showCompactShortcut")
+        defaults.set(try JSONEncoder().encode(full), forKey: "showFullShortcut")
+        var active: [UInt32: GlobalShortcut] = [:]
+        let manager = GlobalShortcutManager(defaults: defaults, historyRegistration: { shortcut, id in
+            active[id] = shortcut
+            return noErr
+        }, historyUnregistration: { active[$0] = nil })
+        var invocations: [HistoryPanelMode?] = []
+        manager.onInvoke = { invocations.append($0) }
+
+        manager.beginRecording(.showCompact)
+        manager.stageShortcut(original)
+        #expect(manager.recordingConflict == .showHistory)
+        #expect(!manager.saveRecording())
+        #expect(manager.shortcut == original)
+        #expect(manager.compactShortcut == compact)
+        #expect(active.isEmpty)
+        #expect(manager.saveRecording(overriding: .showHistory))
+        #expect(manager.recordingConflict == nil)
+        #expect(active.count == 2)
+        let id = try #require(active.first { $0.value == original }?.key)
+        #expect(manager.handleHotKey(id: id, pressed: true))
+        #expect(invocations == [.compact])
+        let restored = GlobalShortcutManager(defaults: defaults)
+        #expect(restored.shortcut == nil)
+        #expect(restored.compactShortcut == original)
+        #expect(restored.fullShortcut == full)
+    }
+
     @Test func rejectedRegistrationKeepsTheSavedCombinationAndRecoversOnCancel() throws {
         let suite = "HistoryModeTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var active: GlobalShortcut?
         let manager = GlobalShortcutManager(defaults: defaults, historyRegistration: { candidate, _ in
-            if candidate == full { return OSStatus(eventHotKeyExistsErr) }
+            if candidate != compact { return OSStatus(eventHotKeyExistsErr) }
             active = candidate
             return noErr
         }, historyUnregistration: { _ in active = nil })
@@ -134,7 +169,15 @@ struct HistoryModeShortcutTests {
         #expect(active == nil)
         #expect(manager.pendingShortcut == full)
         #expect(manager.errorMessage?.contains("Show Compact") == true)
-        #expect(GlobalShortcutManager(defaults: defaults).compactShortcut == compact)
+        #expect(manager.recordingConflict == nil)
+        manager.stageShortcut(.defaultPin)
+        #expect(manager.recordingConflict == .pin)
+        #expect(!manager.saveRecording(overriding: .pin))
+        #expect(manager.pendingShortcut == .defaultPin)
+        #expect(manager.pinShortcut == .defaultPin)
+        let restored = GlobalShortcutManager(defaults: defaults)
+        #expect(restored.pinShortcut == .defaultPin)
+        #expect(restored.compactShortcut == compact)
         manager.cancelRecording()
         #expect(active == compact)
     }

@@ -92,6 +92,42 @@ struct ShortcutTests {
         manager.cancelRecording()
     }
 
+    @Test func queueOverrideChecksRegistrationBeforeClearingThePreviousOwner() throws {
+        let suite = "PasketShortcutTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var rejected = true
+        var activeID: UInt32?
+        let manager = GlobalShortcutManager(defaults: defaults, queueRegistration: { _, id in
+            if rejected { return OSStatus(eventHotKeyExistsErr) }
+            activeID = id
+            return noErr
+        }, queueUnregistration: { activeID = nil })
+        manager.beginPasteQueueSetup()
+        manager.stageShortcut(.defaultSettings)
+        #expect(manager.recordingConflict == .openSettings)
+        #expect(!manager.saveRecording(overriding: .openSettings))
+        #expect(manager.isConfiguringPasteQueue)
+        #expect(manager.settingsShortcut == .defaultSettings)
+        #expect(GlobalShortcutManager(defaults: defaults).settingsShortcut == .defaultSettings)
+        #expect(manager.pasteNextShortcut == nil)
+
+        rejected = false
+        #expect(manager.saveRecording(overriding: .openSettings))
+        #expect(activeID == nil)
+        let restored = GlobalShortcutManager(defaults: defaults)
+        #expect(restored.settingsShortcut == nil)
+        #expect(restored.pasteNextShortcut == .defaultSettings)
+        #expect(manager.setPasteQueueActive(true))
+        let id = try #require(activeID)
+        manager.beginRecording(.openSettings)
+        manager.stageShortcut(.defaultSettings)
+        #expect(manager.saveRecording(overriding: .pasteNext))
+        #expect(activeID == nil)
+        #expect(!manager.handleHotKey(id: id, pressed: true))
+        #expect(GlobalShortcutManager(defaults: defaults).pasteNextShortcut == nil)
+    }
+
     @Test func savedCustomQueueShortcutsArePreserved() throws {
         let suite = "PasketShortcutTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -464,6 +500,38 @@ struct ShortcutTests {
         manager.record(try keyEvent(code: kVK_Delete, modifiers: [.command, .option], characters: "\u{7f}"))
         #expect(manager.saveRecording())
         #expect(GlobalShortcutManager(defaults: defaults).deletionShortcut?.displayName == "⌥⌘⌫")
+    }
+
+    @Test func overrideRequiresTheCurrentOwnerAndKeepsClearedDefaultsDisabled() throws {
+        let suite = "PasketShortcutTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = GlobalShortcutManager(defaults: defaults)
+        let alias = GlobalShortcut(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(optionKey), keyLabel: "Other")
+        manager.beginRecording(.deleteSelectedItem)
+        manager.stageShortcut(alias)
+        #expect(manager.recordingConflict == .pin)
+        manager.stageShortcut(.defaultSettings)
+        #expect(manager.recordingConflict == .openSettings)
+        #expect(!manager.saveRecording(overriding: .pin))
+        manager.stageShortcut(nil)
+        #expect(manager.recordingConflict == nil)
+        #expect(!manager.saveRecording(overriding: .openSettings))
+        manager.cancelRecording()
+        #expect(manager.settingsShortcut == .defaultSettings)
+        #expect(manager.pinShortcut == .defaultPin)
+
+        manager.beginRecording(.deleteSelectedItem)
+        manager.stageShortcut(alias)
+        #expect(manager.saveRecording(overriding: .pin))
+        #expect(manager.deletionShortcut == alias)
+        #expect(manager.pinShortcut == nil)
+        manager.beginRecording(.deleteSelectedItem)
+        manager.stageShortcut(.defaultPin)
+        #expect(manager.recordingConflict == nil)
+        manager.cancelRecording()
+        #expect(manager.setDeletionShortcut(nil))
+        #expect(GlobalShortcutManager(defaults: defaults).pinShortcut == nil)
     }
 
     @Test func failedHistoryRegistrationDoesNotSaveOrCloseRecording() throws {

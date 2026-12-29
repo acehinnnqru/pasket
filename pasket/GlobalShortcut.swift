@@ -84,12 +84,16 @@ nonisolated struct GlobalShortcut: Codable, Equatable, Sendable {
 
 @MainActor @Observable
 final class GlobalShortcutManager {
-    enum RecordingAction {
-        case showHistory, showCompact, showFull
-        case openSettings
-        case pin
-        case deleteSelectedItem
-        case pasteNext
+    // Raw values are the existing preferences keys. Load in this order so older
+    // bindings take precedence over the Open Settings and Pin defaults.
+    enum RecordingAction: String, CaseIterable {
+        case showHistory = "globalInvocationShortcut"
+        case showCompact = "showCompactShortcut"
+        case showFull = "showFullShortcut"
+        case deleteSelectedItem = "deleteSelectedItemShortcut"
+        case openSettings = "openSettingsShortcut"
+        case pasteNext = "pasteNextShortcut"
+        case pin = "pinShortcut"
 
         var title: String {
             switch self {
@@ -113,32 +117,27 @@ final class GlobalShortcutManager {
     }
 
     // The first binding follows the preference. Direct bindings never change it.
-    private struct HistoryBinding {
-        let action: RecordingAction
-        let key: String
-        let mode: HistoryPanelMode?
-    }
-
-    private static let historyBindings = [
-        HistoryBinding(action: .showHistory, key: "globalInvocationShortcut", mode: nil),
-        HistoryBinding(action: .showCompact, key: "showCompactShortcut", mode: .compact),
-        HistoryBinding(action: .showFull, key: "showFullShortcut", mode: .full)
+    private static let historyBindings: [(action: RecordingAction, mode: HistoryPanelMode?)] = [
+        (.showHistory, nil), (.showCompact, .compact), (.showFull, .full)
     ]
 
-    private var historyShortcuts: [RecordingAction: GlobalShortcut] = [:]
-    var shortcut: GlobalShortcut? { historyShortcuts[.showHistory] }
-    var compactShortcut: GlobalShortcut? { historyShortcuts[.showCompact] }
-    var fullShortcut: GlobalShortcut? { historyShortcuts[.showFull] }
-    var hasHistoryShortcut: Bool { !historyShortcuts.isEmpty }
+    private var bindings: [RecordingAction: GlobalShortcut] = [:]
+    var shortcut: GlobalShortcut? { bindings[.showHistory] }
+    var compactShortcut: GlobalShortcut? { bindings[.showCompact] }
+    var fullShortcut: GlobalShortcut? { bindings[.showFull] }
+    var deletionShortcut: GlobalShortcut? { bindings[.deleteSelectedItem] }
+    var settingsShortcut: GlobalShortcut? { bindings[.openSettings] }
+    var pinShortcut: GlobalShortcut? { bindings[.pin] }
+    var pasteNextShortcut: GlobalShortcut? { bindings[.pasteNext] }
+    var hasHistoryShortcut: Bool { Self.historyBindings.contains { bindings[$0.action] != nil } }
 
-    private func historyOwner(of candidate: GlobalShortcut) -> RecordingAction? {
-        historyShortcuts.first { $0.value.hasSameKeys(as: candidate) }?.key
+    func shortcut(for action: RecordingAction) -> GlobalShortcut? { bindings[action] }
+
+    private func conflictingAction(for candidate: GlobalShortcut?, excluding action: RecordingAction) -> RecordingAction? {
+        guard let candidate else { return nil }
+        return bindings.first { $0.key != action && $0.value.hasSameKeys(as: candidate) }?.key
     }
 
-    private(set) var deletionShortcut: GlobalShortcut?
-    private(set) var settingsShortcut: GlobalShortcut?
-    private(set) var pinShortcut: GlobalShortcut?
-    private(set) var pasteNextShortcut: GlobalShortcut?
     var vimModeEnabled: Bool {
         didSet { defaults.set(vimModeEnabled, forKey: Self.vimModeKey) }
     }
@@ -151,6 +150,9 @@ final class GlobalShortcutManager {
     private(set) var isClearingShortcut = false
     private(set) var isConfiguringPasteQueue = false
     var canSaveRecording: Bool { pendingShortcut != nil || isClearingShortcut }
+    var recordingConflict: RecordingAction? {
+        conflictingAction(for: pendingShortcut, excluding: recordingAction)
+    }
     var onInvoke: ((HistoryPanelMode?) -> Void)?
     var onPasteNext: (() -> Void)?
 
@@ -172,10 +174,6 @@ final class GlobalShortcutManager {
     @ObservationIgnored private var handler: EventHandlerRef?
     @ObservationIgnored private var nextID: UInt32 = 1
     @ObservationIgnored private let defaults: UserDefaults
-    private static let deletionStorageKey = "deleteSelectedItemShortcut"
-    private static let settingsStorageKey = "openSettingsShortcut"
-    private static let pinStorageKey = "pinShortcut"
-    private static let pasteNextStorageKey = "pasteNextShortcut"
     private static let vimModeKey = "historyVimModeEnabled"
     private static let historyKeymapKey = "historyVimKeymap"
     private static let signature: OSType = 0x50534B54
@@ -192,41 +190,17 @@ final class GlobalShortcutManager {
         historyKeymap = HistoryKeymap(saved: defaults.dictionary(forKey: Self.historyKeymapKey) as? [String: String] ?? [:])
         self.queueRegistration = queueRegistration
         self.queueUnregistration = queueUnregistration
-        for binding in Self.historyBindings {
-            if let data = defaults.data(forKey: binding.key),
-               let saved = try? JSONDecoder().decode(GlobalShortcut.self, from: data),
-               historyOwner(of: saved) == nil {
-                historyShortcuts[binding.action] = saved
+        for action in RecordingAction.allCases {
+            let saved: GlobalShortcut?
+            if let data = defaults.data(forKey: action.rawValue) {
+                saved = (try? JSONDecoder().decode(GlobalShortcut.self, from: data)) ?? action.defaultShortcut
+            } else {
+                // A stored false means the user explicitly cleared the default.
+                saved = defaults.object(forKey: action.rawValue) == nil ? action.defaultShortcut : nil
             }
-        }
-        if let data = defaults.data(forKey: Self.deletionStorageKey),
-           let saved = try? JSONDecoder().decode(GlobalShortcut.self, from: data),
-           historyOwner(of: saved) == nil {
-            deletionShortcut = saved
-        }
-        func savedShortcut(_ key: String, fallback: GlobalShortcut) -> GlobalShortcut? {
-            if let data = defaults.data(forKey: key) {
-                return (try? JSONDecoder().decode(GlobalShortcut.self, from: data)) ?? fallback
+            if let saved, conflictingAction(for: saved, excluding: action) == nil {
+                bindings[action] = saved
             }
-            // A stored false means the user explicitly cleared the default.
-            return defaults.object(forKey: key) == nil ? fallback : nil
-        }
-        // Preserve existing history and deletion bindings when introducing the settings shortcut.
-        if let candidate = savedShortcut(Self.settingsStorageKey, fallback: .defaultSettings),
-           historyOwner(of: candidate) == nil,
-           deletionShortcut?.hasSameKeys(as: candidate) != true {
-            settingsShortcut = candidate
-        }
-        if let data = defaults.data(forKey: Self.pasteNextStorageKey),
-           let candidate = try? JSONDecoder().decode(GlobalShortcut.self, from: data),
-           historyOwner(of: candidate) == nil,
-           deletionShortcut?.hasSameKeys(as: candidate) != true,
-           settingsShortcut?.hasSameKeys(as: candidate) != true {
-            pasteNextShortcut = candidate
-        }
-        // Existing bindings take precedence over the new Pin default.
-        if let candidate = savedShortcut(Self.pinStorageKey, fallback: .defaultPin), canAssignPin(candidate) {
-            pinShortcut = candidate
         }
     }
 
@@ -338,47 +312,9 @@ final class GlobalShortcutManager {
     }
 
     @discardableResult
-    func saveRecording() -> Bool {
-        guard isRecording, canSaveRecording else { return false }
-        switch recordingAction {
-        case .pasteNext:
-            if isConfiguringPasteQueue {
-                guard let candidate = pendingShortcut else { return false }
-                if !pasteQueueIsActive {
-                    guard registerPasteNext(candidate) else { return false }
-                    unregisterPasteNext()
-                }
-            }
-            guard setPasteNextShortcut(pendingShortcut) else { return false }
-        case .pin:
-            guard setPinShortcut(pendingShortcut) else { return false }
-        case .deleteSelectedItem:
-            guard setDeletionShortcut(pendingShortcut) else { return false }
-        case .openSettings:
-            guard setSettingsShortcut(pendingShortcut) else { return false }
-        case .showHistory, .showCompact, .showFull:
-            guard let binding = Self.historyBindings.first(where: { $0.action == recordingAction }) else { return false }
-            if let candidate = pendingShortcut {
-                if let owner = historyOwner(of: candidate), owner != recordingAction {
-                    errorMessage = "This combination is assigned to \(owner.title). Choose another combination."
-                    return false
-                }
-                let otherActions: [(GlobalShortcut?, RecordingAction)] = [
-                    (settingsShortcut, .openSettings), (deletionShortcut, .deleteSelectedItem),
-                    (pasteNextShortcut, .pasteNext), (pinShortcut, .pin)
-                ]
-                if let owner = otherActions.first(where: { $0.0?.hasSameKeys(as: candidate) == true })?.1 {
-                    errorMessage = "This combination is assigned to \(owner.title). Choose another combination."
-                    return false
-                }
-                guard registerHistoryShortcut(candidate, for: recordingAction) else { return false }
-                historyShortcuts[recordingAction] = candidate
-                defaults.set(try? JSONEncoder().encode(candidate), forKey: binding.key)
-            } else {
-                historyShortcuts[recordingAction] = nil
-                defaults.removeObject(forKey: binding.key)
-            }
-        }
+    func saveRecording(overriding owner: RecordingAction? = nil) -> Bool {
+        guard isRecording, canSaveRecording, !isConfiguringPasteQueue || pendingShortcut != nil else { return false }
+        guard assign(pendingShortcut, to: recordingAction, overriding: owner) else { return false }
         finishRecording()
         return true
     }
@@ -401,7 +337,7 @@ final class GlobalShortcutManager {
         guard !isRecording, !recordingHistoryKey else { return }
         if handler != nil || historyRegistration != nil {
             for binding in Self.historyBindings {
-                if let shortcut = historyShortcuts[binding.action] {
+                if let shortcut = bindings[binding.action] {
                     _ = registerHistoryShortcut(shortcut, for: binding.action)
                 }
             }
@@ -414,106 +350,69 @@ final class GlobalShortcutManager {
 
     @discardableResult
     func setDeletionShortcut(_ candidate: GlobalShortcut?) -> Bool {
-        if let candidate, pinShortcut?.hasSameKeys(as: candidate) == true {
-            errorMessage = "This combination is assigned to Pin. Choose another combination."
-            return false
-        }
-        if let candidate, pasteNextShortcut?.hasSameKeys(as: candidate) == true {
-            errorMessage = "This combination is assigned to Paste Next. Choose another combination."
-            return false
-        }
-        if let candidate, settingsShortcut?.hasSameKeys(as: candidate) == true {
-            errorMessage = "This combination is assigned to Open Settings. Choose another combination."
-            return false
-        }
-        if let candidate, historyOwner(of: candidate) != nil {
-            errorMessage = "This combination opens clipboard history. Choose another combination."
-            return false
-        }
-        deletionShortcut = candidate
-        errorMessage = nil
-        if let candidate, let data = try? JSONEncoder().encode(candidate) {
-            defaults.set(data, forKey: Self.deletionStorageKey)
-        } else {
-            defaults.removeObject(forKey: Self.deletionStorageKey)
-        }
-        return true
+        assign(candidate, to: .deleteSelectedItem)
     }
 
     @discardableResult
     func setSettingsShortcut(_ candidate: GlobalShortcut?) -> Bool {
-        if let candidate, pinShortcut?.hasSameKeys(as: candidate) == true {
-            errorMessage = "This combination is assigned to Pin. Choose another combination."
-            return false
-        }
-        if let candidate, pasteNextShortcut?.hasSameKeys(as: candidate) == true {
-            errorMessage = "This combination is assigned to Paste Next. Choose another combination."
-            return false
-        }
-        if let candidate {
-            guard historyOwner(of: candidate) == nil else {
-                errorMessage = "This combination opens clipboard history. Choose another combination."
-                return false
-            }
-            guard deletionShortcut?.hasSameKeys(as: candidate) != true else {
-                errorMessage = "This combination is assigned to Delete Selected Item. Choose another combination."
-                return false
-            }
-        }
-        settingsShortcut = candidate
-        errorMessage = nil
-        if let candidate, let data = try? JSONEncoder().encode(candidate) {
-            defaults.set(data, forKey: Self.settingsStorageKey)
-        } else {
-            defaults.set(false, forKey: Self.settingsStorageKey)
-        }
-        return true
-    }
-
-    private func canAssignPin(_ candidate: GlobalShortcut) -> Bool {
-        historyOwner(of: candidate) == nil && ![settingsShortcut, deletionShortcut, pasteNextShortcut].contains {
-            $0?.hasSameKeys(as: candidate) == true
-        }
+        assign(candidate, to: .openSettings)
     }
 
     @discardableResult
     func setPinShortcut(_ candidate: GlobalShortcut?) -> Bool {
-        if let candidate, !canAssignPin(candidate) {
-            errorMessage = "This combination is assigned to another Pasket action. Choose another combination."
-            return false
-        }
-        pinShortcut = candidate
-        errorMessage = nil
-        if let candidate, let data = try? JSONEncoder().encode(candidate) {
-            defaults.set(data, forKey: Self.pinStorageKey)
-        } else {
-            defaults.set(false, forKey: Self.pinStorageKey)
-        }
-        return true
+        assign(candidate, to: .pin)
     }
 
     @discardableResult
     func setPasteNextShortcut(_ candidate: GlobalShortcut?) -> Bool {
-        if let candidate {
-            guard historyOwner(of: candidate) == nil,
-                  settingsShortcut?.hasSameKeys(as: candidate) != true,
-                  pinShortcut?.hasSameKeys(as: candidate) != true,
-                  deletionShortcut?.hasSameKeys(as: candidate) != true else {
-                errorMessage = "This combination is assigned to another Pasket action. Choose another combination."
-                return false
+        assign(candidate, to: .pasteNext)
+    }
+
+    private func assign(_ candidate: GlobalShortcut?, to action: RecordingAction,
+                        overriding owner: RecordingAction? = nil) -> Bool {
+        // Only displace the action the user saw in the recording dialog.
+        let conflict = conflictingAction(for: candidate, excluding: action)
+        guard conflict == owner else {
+            if let conflict {
+                errorMessage = "\(action.title) conflicts with \(conflict.title). Choose another combination."
             }
-            if pasteQueueIsActive && !pasteQueueIsSuspended {
-                guard registerPasteNext(candidate) else { return false }
-            }
-        } else {
-            unregisterPasteNext()
+            return false
         }
-        pasteNextShortcut = candidate
+
+        // Recording releases all hot keys. Check registration before changing
+        // either binding so a failed attempt can be retried or cancelled.
+        if let candidate {
+            switch action {
+            case .showHistory, .showCompact, .showFull:
+                guard registerHistoryShortcut(candidate, for: action) else { return false }
+            case .pasteNext:
+                if pasteQueueIsActive && !pasteQueueIsSuspended {
+                    guard registerPasteNext(candidate) else { return false }
+                } else if isConfiguringPasteQueue && !pasteQueueIsActive {
+                    guard registerPasteNext(candidate) else { return false }
+                    unregisterPasteNext()
+                }
+            case .openSettings, .pin, .deleteSelectedItem:
+                break
+            }
+        }
+
+        if let owner { store(nil, for: owner) }
+        store(candidate, for: action)
         errorMessage = nil
-        if let candidate, let data = try? JSONEncoder().encode(candidate) {
-            defaults.set(data, forKey: Self.pasteNextStorageKey)
-        } else { defaults.removeObject(forKey: Self.pasteNextStorageKey) }
         return true
+    }
+
+    private func store(_ shortcut: GlobalShortcut?, for action: RecordingAction) {
+        if action == .pasteNext && shortcut == nil { unregisterPasteNext() }
+        bindings[action] = shortcut
+        if let shortcut, let data = try? JSONEncoder().encode(shortcut) {
+            defaults.set(data, forKey: action.rawValue)
+        } else if action.defaultShortcut != nil {
+            defaults.set(false, forKey: action.rawValue)
+        } else {
+            defaults.removeObject(forKey: action.rawValue)
+        }
     }
 
     @discardableResult
@@ -537,13 +436,6 @@ final class GlobalShortcutManager {
     }
 
     private func registerPasteNext(_ candidate: GlobalShortcut) -> Bool {
-        guard historyOwner(of: candidate) == nil,
-              settingsShortcut?.hasSameKeys(as: candidate) != true,
-              pinShortcut?.hasSameKeys(as: candidate) != true,
-              deletionShortcut?.hasSameKeys(as: candidate) != true else {
-            errorMessage = "Paste Next conflicts with another Pasket action. Choose a different shortcut in Settings."
-            return false
-        }
         guard handler != nil || queueRegistration != nil else {
             errorMessage = "Global shortcuts are unavailable. Relaunch Pasket to try again."
             return false

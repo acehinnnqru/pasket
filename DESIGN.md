@@ -145,10 +145,12 @@ Setup and shortcut-recording panels use the same outer alignment as Settings:
 | Setup introduction, card, and supporting blocks | 16 between blocks |
 | Setup card rows | 12 on each side |
 | Recording content blocks | 12 between blocks |
-| Standalone cleanup confirmation | 18 on each side, 16 between blocks |
+| Standalone cleanup and shortcut override confirmations | 18 on each side, 16 between blocks |
 
-The cleanup confirmation has no separate header or footer bands, so its single inset
-applies to the title, explanatory content, and actions. Setup permission-row dividers
+Both confirmation panels are 420 points wide. They have no separate header or footer
+bands, so a single inset applies to the title, explanatory content, and actions.
+The shortcut override panel emphasizes **Cancel** as the safe default and keeps
+**Override** red because it clears another action's binding. Setup permission-row dividers
 start at 44 points: 12-point inset plus a 22-point number marker and a 10-point gap.
 The recording area's 64-point height remains a deliberate content presentation size.
 Setup section introductions may use 18-point headings to explain a step; they are not

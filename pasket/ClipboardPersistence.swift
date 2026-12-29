@@ -332,9 +332,10 @@ actor ClipboardPersistence {
 
     func page(query: String = "", filter: ClipboardFilter = .all, source: HistorySourceKey? = nil,
               limit: Int = 50, offset: Int = 0,
-              level: ClipboardSearch.Level = .fuzzy) throws -> ClipboardPage {
+              level: ClipboardSearch.Level = .fuzzy, chronological: Bool = false) throws -> ClipboardPage {
         let database = try openDatabase()
-        let (clause, values, ordering) = try resultQuery(query, filter: filter, source: source, level: level, in: database)
+        let (clause, values, ordering) = try resultQuery(query, filter: filter, source: source, level: level,
+                                                         chronological: chronological, in: database)
         var items: [ClipboardItem] = []
         try database.query("SELECT summary FROM items" + clause + " ORDER BY " + ordering + " LIMIT ? OFFSET ?",
                            values + [.integer(max(0, limit)), .integer(max(0, offset))]) {
@@ -348,7 +349,8 @@ actor ClipboardPersistence {
 
     // Index and summaries are read in one actor turn, using exactly the same ranking as pages.
     func resultSnapshot(query: String, filter: ClipboardFilter, source: HistorySourceKey? = nil, limit: Int,
-                        retainingIDs: Set<UUID> = [], level: ClipboardSearch.Level = .fuzzy) throws -> ClipboardResultSnapshot {
+                        retainingIDs: Set<UUID> = [], level: ClipboardSearch.Level = .fuzzy,
+                        chronological: Bool = false, since: Date? = nil) throws -> ClipboardResultSnapshot {
         let signposter = HistoryPerformance.signposter
         let interval = signposter.beginInterval("History Result Snapshot", id: signposter.makeSignpostID())
         var references: [ClipboardHistoryReference] = []
@@ -360,7 +362,8 @@ actor ClipboardPersistence {
                                    "count=\(references.count, privacy: .public) status=\(status, privacy: .public)")
         }
         let database = try openDatabase()
-        let (clause, values, ordering) = try resultQuery(query, filter: filter, source: source, level: level, in: database)
+        let (clause, values, ordering) = try resultQuery(query, filter: filter, source: source, level: level,
+                                                         chronological: chronological, since: since, in: database)
         try database.query("SELECT id, copied_at, has_image_preview FROM items" + clause + " ORDER BY " + ordering, values) { row in
             try Task.checkCancellation()
             guard let id = UUID(uuidString: ClipboardDatabase.text(row, 0)) else {
@@ -372,17 +375,7 @@ actor ClipboardPersistence {
         }
         let retained = references.filter { retainingIDs.contains($0.id) }.map(\.id)
         let requested = Array(Set(references.prefix(max(0, limit)).map(\.id) + retained))
-        var summaries: [UUID: ClipboardItem] = [:]
-        // Bound parameter counts even when a large selected range has been loaded.
-        for start in stride(from: 0, to: requested.count, by: 500) {
-            let ids = requested[start..<min(start + 500, requested.count)]
-            let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
-            try database.query("SELECT summary FROM items WHERE id IN (" + placeholders + ")",
-                               ids.map { .text($0.uuidString) }) { row in
-                let item = try JSONDecoder().decode(ClipboardItem.self, from: ClipboardDatabase.data(row, 0))
-                summaries[item.id] = item
-            }
-        }
+        let summaries = try summaries(for: requested, in: database)
         let page = ClipboardPage(items: references.compactMap { summaries[$0.id] }, matchingCount: references.count,
                                  totalCount: try database.integer("SELECT COUNT(*) FROM items"),
                                  imageBytes: try database.integer("SELECT COALESCE(SUM(image_bytes), 0) FROM items"),
@@ -391,14 +384,38 @@ actor ClipboardPersistence {
         return ClipboardResultSnapshot(references: references, page: page)
     }
 
+    func summaries(for ids: [UUID]) throws -> [UUID: ClipboardItem] {
+        try summaries(for: ids, in: openDatabase())
+    }
+
+    private func summaries(for requested: [UUID], in database: ClipboardDatabase) throws -> [UUID: ClipboardItem] {
+        var summaries: [UUID: ClipboardItem] = [:]
+        // Bound parameter counts even when a large selected range has been loaded.
+        for start in stride(from: 0, to: requested.count, by: 500) {
+            try Task.checkCancellation()
+            let ids = requested[start..<min(start + 500, requested.count)]
+            let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+            try database.query("SELECT summary FROM items WHERE id IN (" + placeholders + ")",
+                               ids.map { .text($0.uuidString) }) { row in
+                let item = try JSONDecoder().decode(ClipboardItem.self, from: ClipboardDatabase.data(row, 0))
+                summaries[item.id] = item
+            }
+        }
+        return summaries
+    }
+
     private func resultQuery(_ query: String, filter: ClipboardFilter, source: HistorySourceKey?, level: ClipboardSearch.Level,
-                             in database: ClipboardDatabase)
+                             chronological: Bool, since: Date? = nil, in database: ClipboardDatabase)
         throws -> (String, [ClipboardDatabase.Value], String) {
         let search = ClipboardSearch(query, level: level)
         var predicates: [String] = []
         var values: [ClipboardDatabase.Value] = []
         let ocrField = filter == .all || filter == .images ? "ocr_text" : "NULL"
         let rank = "pasket_search_rank(title, content, source_name, source_bundle, \(ocrField))"
+        if let since {
+            predicates.append("copied_at >= ?")
+            values.append(.real(since.timeIntervalSinceReferenceDate))
+        }
         switch source {
         case .bundle(let bundle):
             predicates.append("source_bundle = ?")
@@ -415,7 +432,7 @@ actor ClipboardPersistence {
             predicates.append(rank + " > 0")
         }
         let clause = predicates.isEmpty ? "" : " WHERE " + predicates.joined(separator: " AND ")
-        let ranking = search.isEmpty ? "" : rank + " DESC, "
+        let ranking = search.isEmpty || chronological ? "" : rank + " DESC, "
         return (clause, values, ranking + "copied_at DESC, position DESC, id")
     }
 

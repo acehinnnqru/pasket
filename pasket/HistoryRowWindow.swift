@@ -132,7 +132,6 @@ struct HistoryRowList<Row: View, Footer: View>: View {
     let revision: UUID
     @Binding var window: HistoryRowWindow
     let acceptsScroll: Bool
-    var minimumRowHeight: Double = 30
     let load: (Range<Int>) async -> Void
     let canExpand: Bool
     let expand: () async -> Void
@@ -148,7 +147,7 @@ struct HistoryRowList<Row: View, Footer: View>: View {
         let visible = window.rows(in: items)
         let spacing = ClipboardHistoryLayout.spacing
         let capacity = window.capacity
-        let minimum = minimumRowHeight
+        let minimum: Double = 30
         let pageSize = ClipboardHistoryLayout.pageSize
         // Prefetch a screen on each side, keeping the task stable within a summary page.
         let start = max(0, visible.startIndex - capacity) / pageSize

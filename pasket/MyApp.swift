@@ -50,6 +50,10 @@ struct PasketApp: App {
             .accessibilityIdentifier("debugModeToggle")
             #endif
             Divider()
+            Button("Management…") {
+                appDelegate.controller.showManagement()
+            }
+            .accessibilityIdentifier("openHistoryManagement")
             Button("Statistics…") {
                 appDelegate.controller.showStatistics()
             }

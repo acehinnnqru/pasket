@@ -16,11 +16,10 @@ struct ShortcutSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var focusedHistoryField: HistoryLimitField?
     @State private var presentedPicker: SettingsPicker?
-    @State private var modeShortcutsExpanded: Bool?
     @State private var showsKeymaps = false
 
     private enum SettingsPicker: Equatable {
-        case typeFilter, appearance, motion, defaultMode, fullHistoryView
+        case typeFilter, appearance, motion
     }
 
     var body: some View {
@@ -215,28 +214,6 @@ struct ShortcutSettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             SettingsSectionHeader(title: "History panel")
             VStack(alignment: .leading, spacing: 12) {
-                SettingsControlRow(title: "Default mode",
-                                   detail: "Used by the menu bar and Show Clipboard History shortcut.") {
-                    PasketPicker(title: "Default mode", selection: $appearance.defaultHistoryMode,
-                                 isPresented: pickerPresentation(.defaultMode),
-                                 options: HistoryPanelMode.allCases) { $0.title }
-                        .accessibilityIdentifier("historyLayout")
-                }
-                SettingsControlRow(title: "Full view") {
-                    PasketPicker(title: "Full view", selection: $appearance.fullHistoryView,
-                                 isPresented: pickerPresentation(.fullHistoryView),
-                                 options: FullHistoryView.allCases) { $0.title }
-                        .accessibilityIdentifier("fullHistoryView")
-                }
-                if appearance.defaultHistoryMode == .compact || shortcuts.compactShortcut != nil {
-                    SettingsToggleRow(
-                        title: "Show Compact near text cursor",
-                        detail: "Uses Accessibility when available. Otherwise the panel opens in the center of the screen.",
-                        isOn: $appearance.compactNearCaret,
-                        accessibilityIdentifier: "compactNearCaret"
-                    )
-                }
-                Divider().opacity(0.35)
                 SettingsToggleRow(
                     title: "Vim mode",
                     detail: "Open history in Normal mode with numbered rows and keyboard controls. Press \(shortcuts.historyKeymap[.insert]) to search and Esc to go back.",
@@ -462,12 +439,11 @@ struct ShortcutSettingsView: View {
             VStack(spacing: 0) {
                 shortcutRow(
                     title: "Show Clipboard History",
-                    description: "Global · Opens the default mode (\(appearance.defaultHistoryMode.title))",
+                    description: "Global · Opens the last used view",
                     icon: Image(nsImage: PasketMenuIcon.image),
                     shortcut: shortcuts.shortcut,
                     action: .showHistory
                 )
-                modeShortcuts
                 Divider().opacity(0.35).padding(.leading, 40)
                 shortcutRow(
                     title: "Open Settings",
@@ -508,33 +484,6 @@ struct ShortcutSettingsView: View {
                 .padding(.horizontal, 2)
             panelControls
         }
-    }
-
-    private var modeShortcuts: some View {
-        DisclosureGroup(isExpanded: Binding(
-            get: { modeShortcutsExpanded ?? (shortcuts.compactShortcut != nil || shortcuts.fullShortcut != nil) },
-            set: { modeShortcutsExpanded = $0 }
-        )) {
-            shortcutRow(
-                title: "Show Compact",
-                description: "Global · Opens the small panel",
-                icon: Image(systemName: "rectangle.compress.vertical"),
-                shortcut: shortcuts.compactShortcut,
-                action: .showCompact
-            )
-            shortcutRow(
-                title: "Show Full",
-                description: "Global · Opens the \(appearance.fullHistoryView.title) view",
-                icon: Image(systemName: "rectangle.expand.vertical"),
-                shortcut: shortcuts.fullShortcut,
-                action: .showFull
-            )
-        } label: {
-            Text("Mode shortcuts").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-        }
-        .padding(.leading, 12)
-        .padding(.bottom, 12)
-        .accessibilityIdentifier("historyModeShortcuts")
     }
 
     private func shortcutRow(

@@ -40,26 +40,31 @@ Open Pasket from the menu bar or your own shortcut. Start typing to search, use
 the arrow keys to choose an entry, and press **Return** to paste into the app you
 were using. **Escape** closes history and takes you back to your work.
 
-### Choose how history opens
+### Browse history
 
-In **Settings → History panel**, choose a **Default mode** for the menu bar and
-your **Show Clipboard History** shortcut.
+Open **Clipboard History** from the menu bar or use **Show Clipboard History**.
+Press the shortcut again to close the panel. Use the clock and list buttons
+beside **Filter** to switch views. Pasket remembers your last choice.
 
-- **Full** opens **Timeline** by default. It groups nearby copies by day and time.
-  Filter by app and type, browse image strips, or choose **Select Group** to mark
-  a batch. To keep the list and preview side by side, set **Full view** to **List**.
-- **Compact** shows a short list near the text cursor. It opens in the center when
-  cursor bounds are unavailable or **Show Compact near text cursor** is off.
+- **Timeline** opens by default. It groups nearby copies by day and time. Search
+  keeps the time groups and image strips in chronological order. Click a timestamp
+  to mark a group, or hover over one item and click its circle. Numbers show paste order.
+  The eye button opens a temporary preview. **Escape** returns to Timeline.
+- **List** pairs entries with a preview and sorts search results by relevance.
 
-To open either mode directly, expand **Settings → Keyboard shortcuts → Mode shortcuts**
-and set **Show Compact**, **Show Full**, or both. Use the other mode's shortcut
-to switch while browsing. Press the current mode's shortcut again to close history.
-These shortcuts leave the default mode unchanged.
+Both views share your search, filters and selection. Press **Tab** to mark the
+focused item. Copying or reusing an item can move it to a newer group in Timeline.
 
-In Compact and Timeline, use **+** to mark items. The numbers show paste order.
-Open **Preview** with the eye button to see details or review the whole selection.
-**Escape** closes the preview before closing history. Both modes share one history.
-Copying or reusing an item can move it to a newer group in Timeline.
+### Manage saved history
+
+Open **Management…** from the menu bar or the panel's **…** menu. The window stays
+open while you work in other apps. Filter by date, content type or source app.
+Click a row to preview it. Use checkboxes, **Select Group** or **Select All** to
+export or delete matching entries. Filtering removes hidden items from the selection.
+
+**Export…** creates a folder with `history.json` and copied images. Text follows
+your password masking setting. File entries include their paths, and the original
+files stay in place. Deletion requires confirmation and cannot be undone.
 
 ### Navigate with Vim keys
 

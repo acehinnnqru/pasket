@@ -22,7 +22,7 @@ when the change belongs to every instance; avoid copying its implementation into
 | `PasketShape` | [ContentView.swift](pasket/ContentView.swift) | Compact, control, card, and menu shapes |
 | `PasketButtonStyle` | [ContentView.swift](pasket/ContentView.swift) | Standard buttons and their interaction states |
 | `PasketPicker`, `PasketPickerOverlay` | [ContentView.swift](pasket/ContentView.swift) | Single-selection dropdowns and their window-level presentation |
-| `PasketPickerLabel`, `PasketPickerMenu` | [ContentView.swift](pasket/ContentView.swift) | Shared trigger labels and option menus for history, Settings, and statistics |
+| `PasketPickerLabel`, `PasketPickerMenu` | [ContentView.swift](pasket/ContentView.swift) | Shared trigger labels and option menus for Management, Settings, and statistics |
 | `PasketCloseButton` | [ContentView.swift](pasket/ContentView.swift) | Window and notification close controls |
 | `PasketMenuItemStyle` | [ContentView.swift](pasket/ContentView.swift) | Custom menu item geometry, colors, feedback, and selected traits |
 | `PasketAppearance` | [AppearancePreferences.swift](pasket/AppearancePreferences.swift) | Shared, persisted surface and motion preferences across windows and sheets |
@@ -104,15 +104,10 @@ An optional accessory belongs immediately before the switch in the title row.
 Use it for a secondary action that depends on the setting, such as **Keymaps…**
 when Vim mode is enabled. Keep the switch aligned with other switches.
 
-Use separate `PasketPicker` controls for **Default mode** (Full or Compact) and
-**Full view** (Timeline or List). Keep the Full view picker available even when
-Compact is the default, since a shortcut can open Full directly. Show the cursor
-position switch when Compact is the default or has a shortcut.
-
-Keep **Show Clipboard History** visible. Group the optional **Show Compact** and
-**Show Full** rows in a native **Mode shortcuts** disclosure below it. Initially
-collapse empty bindings to keep the common case short. Indent the labels and
-align the recording controls with the other shortcut rows.
+Use one **Show Clipboard History** shortcut. Keep the Timeline and List buttons
+beside the search field, where people can see the result of switching views.
+Remember the last choice so Settings needs no separate view picker.
+Management opens as a separate window from the menu bar or More actions.
 
 The Keymaps sheet uses the Settings header, content and footer insets and a
 520-by-472 frame to fit the parent Settings window and show all navigation
@@ -186,7 +181,8 @@ identities, dates and image-preview flags for the discovered search levels. A se
 initials and fuzzy results only when requested at the end; an empty level advances automatically.
 A **Find broader matches** footer uses `PasketButtonStyle` and reserves one existing 50-point row
 outside the identity index. It provides a keyboard and accessibility alternative to scrolling past
-the end, shows progress during expansion, and preserves earlier rows and selection when appended.
+the end, shows progress during expansion and preserves selection. Timeline inserts the
+additional results by time. List appends lower-ranked matches.
 The scrollbar grows when a broader level is discovered, while loading summaries within a level
 keeps its range fixed. In List, `ClipboardHistoryLayout` defines 50-point item rows, a 3-point gap, and an 8-point
 outer inset. Date headers reserve 24 points for the first group and 38 for later groups,
@@ -196,25 +192,32 @@ occupy the same space as their eventual content. Thumbnail arrival must not resi
 Only rows near the viewport are instantiated. Keep the title and metadata on one line each,
 and preserve selection, hover, focus, keyboard navigation, and accessible labels in loaded rows.
 
-History defaults to Full mode with Timeline selected. All layouts share the panel
-surface, search behavior, row feedback and footer actions.
+History defaults to Timeline. Both views share the panel
+surface, search field, row feedback and footer actions.
 
-- Full mode's List view pairs a 292-point list with the full preview in an 800-by-520 panel.
-- Compact uses a 440-by-384 panel to leave the editor visible. Six single-line 42-point
-  rows with 26-point icons fit without date headers. Use brief relative times and
-  icon actions in the footer. The multi-item options menu scrolls within 302 points
-  so its controls remain reachable above the footer. Preview opens the List
-  split view and returns to the original panel position when closed.
-- Timeline uses a 920-by-580 panel. A 184-point sidebar keeps type and app filters
-  visible alongside the timeline. Use 28 points for the first day heading and 40
-  for subsequent days, 32 for a time and its group action, and a 32-point leading
-  gutter for the time markers and line. One-line entries use 36 points and a 24-point
-  icon. A 144-point image strip holds up to three aspect-fit thumbnails with captions.
-  Search uses 42-point rows with dates in relevance order. Preview temporarily uses
-  the full panel for the list and details.
-- Compact and Timeline use the shared small button style for marking individual entries
-  and groups. Show paste positions on marked buttons. Keep Vim keycaps in the row
-  itself and show group controls inline with the timestamp in numbered Timeline rows.
+- Both views stay at 800 by 520 so switching preserves the panel's position.
+  List pairs a 292-point list with a full preview. The shared filter menu uses a
+  380-by-222 content area, 12-point padding and a 160-point type column to fit
+  all six options with keycaps alongside a scrollable source list. Cap the trigger
+  label at 168 points so a long app name leaves space for search.
+- Timeline keeps the date headers, time gutter and image strips during search.
+  Use a 22-point first day header and 32 points for later days, with a thin rule.
+  Reserve 96 points for a localized time and a 7-point marker. Center the line under
+  that marker within the button's 32-point trailing area. The timestamp selects
+  the group so the panel needs only a 3-point spacer in place of a group toolbar.
+  One-line rows use 36 points and a 24-point icon area without a backing tile.
+  A 90-point strip holds up to three 115-point aspect-fit previews, left aligned
+  to leave small images at a glanceable size. The eye opens the split preview temporarily.
+- Timeline reserves a small button at the row end or over an image.
+  Show its 18-point circle on hover or when marks exist. The filled state carries
+  the paste position. Hiding the label keeps text aligned and the action accessible.
+  Keep Vim keycaps in the row and group controls next to the time in numbered rows.
+- Management uses a native, resizable window so it can stay open alongside other apps.
+  Start at 1120 by 700 with a minimum of 940 by 520. A 196-point filter sidebar and a
+  280–420-point inspector leave room for browsing at minimum width. Reserve 42 points
+  for selection status, 32 points per group action row and 132 points per image strip
+  to fit persistent checkboxes. Use the same history rows and 32-point rail as the
+  group header, with selection and preview focus shown independently.
 
 Standard buttons use 9-point horizontal and 6-point vertical padding through
 `PasketButtonStyle`. Settings scroll content uses `.controlSize(.small)`: the shared button
@@ -245,17 +248,14 @@ Keep the preset name and selected checkmark visible so color alone never conveys
 only the outer contour of the exported PNG. Source images retain their own corner shapes.
 The exported PNG uses pixel dimensions independent of these menu measurements.
 
-Use `PasketPicker` for the statistics date range, Settings type-filter memory, and equivalent
-single-selection dropdowns. All three screens, including the history type filter, share
-`PasketPickerLabel` and `PasketPickerMenu`. Triggers use `PasketButtonStyle(isActive:)`:
-opening the menu applies the accent fill and outline and turns the chevron upward.
-The shared label uses 13-point medium text, an 8-point gap, a 10-point semibold chevron,
-5-point horizontal inset inside standard button padding, and an 18-point minimum label
-height. Optional content-type icons occupy 16 points. Reserve the longest option's width
-to prevent layout shifts. The history trigger uses a 130-point label width.
-With Vim mode enabled it reserves another 30 points for a single keycap and
-an 8-point gap, including while typing, to keep the trigger in place.
-Other selectors size to their option text.
+Use `PasketPicker` for date ranges in Statistics and Management, type-filter memory
+in Settings and equivalent single-selection dropdowns. They share `PasketPickerLabel`
+and `PasketPickerMenu`. Triggers use `PasketButtonStyle(isActive:)`. Opening the menu
+applies the accent fill and outline and turns the chevron upward. The shared label uses
+13-point medium text, an 8-point gap, a 10-point semibold chevron, a 5-point horizontal
+inset inside standard button padding and an 18-point minimum label height. Reserve the
+longest option's width to prevent layout shifts. The history panel combines content
+type and source filters in the two-column menu described above.
 Use tabular digits in selector labels. The statistics date-range selector aligns values
 to the trailing edge of the text column in both the trigger and menu. Its shared `days`
 suffix stays in one position, with 7, 30, and 90 aligned by their units digit. Other
@@ -337,8 +337,8 @@ Reserve the number column while a menu is open to keep titles stable.
 
 Vim mode uses up to nine fixed positions for the nine digit keys. The list keeps
 the existing 8-point inset and 3-point gaps. Divide the available height evenly,
-allowing at least 30 points per row for the thumbnail, or 26 in Compact for its
-smaller icon and single line. Reduce the number of positions if space is tight.
+allowing at least 30 points per row for the thumbnail. Reduce the number of
+positions if space is tight.
 Show dates in the rows so date headers never displace numbered entries. Reserve
 the search expansion control below the list while broader matches are available.
 Where the footer shows an item count, display the visible range and matching total
@@ -346,8 +346,7 @@ to indicate position without a scrollbar. On narrow footers, show the range alon
 and keep the total in the accessibility label. Keep preview scrolling independent.
 
 Use the existing 22-point keycap with regular button padding, giving these controls
-a 34-point height. The Options menu gains the same 30 points of width as the filter
-to keep labels and keycaps together. In Vim mode, center notifications over the
+a 34-point height. The Options menu gains 30 points of width to keep labels and keycaps together. In Vim mode, center notifications over the
 preview column when available. Otherwise reserve their height above the footer to
 keep the numbered rows visible.
 

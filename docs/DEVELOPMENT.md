@@ -82,12 +82,11 @@ reassign earlier counts. Missing dates display zero, and Today refreshes while t
 Repeatedly choosing Statistics brings the existing window forward. Drag its header to move it;
 use its close button, Escape, or Command-W to close it. Settings remains a separate window.
 
-- No global history shortcut is assigned by default. The **Clipboard History** menu item and
-  **Show Clipboard History** shortcut follow **Settings → History panel → Default mode**.
-  Under **Keyboard shortcuts → Mode shortcuts**, **Show Compact** and **Show Full** each open a specific mode without
-  changing that preference. Any saved history shortcut satisfies the setup check.
-  Pressing a shortcut for the visible mode closes history. Switching modes keeps the search,
-  marks and paste destination in the same panel.
+- No global history shortcut is assigned by default. **Clipboard History** in the menu bar
+  and **Show Clipboard History** open the last used view. Press the shortcut again to
+  close the panel. Keep the existing global binding on upgrade. If it is missing, use the
+  previous Show Full binding, then Show Compact as a fallback. Register only one shortcut.
+  Saving, clearing or reassigning this shortcut removes both obsolete bindings.
   Recorded combinations remain drafts until confirmed. If another Pasket action uses the
   combination, the recorder names that action and offers **Override Shortcuts** in place
   of **Save Shortcut**. The confirmation shows the keys and both actions. **Cancel**,
@@ -99,23 +98,30 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
 - By default the search field receives focus whenever the panel opens. Search the complete saved content or
   source app and filter by type. Arrow keys and row clicks change the selected entry while keeping
   the search field focused, so you can continue typing immediately.
-- **Default mode** starts at Full. **Full view** selects Timeline (the default) or List.
-  An explicit legacy Standard preference maps to Full with List. Legacy Compact or
-  Timeline keeps that presentation. These settings and cursor positioning use local
-  preferences and require no history database migration.
-  Compact checks the previous application's focused text range only
-  when Accessibility is already trusted. It tries below the range, then above,
-  and falls back to centering when placement is unavailable.
-- Compact and Timeline open without the split preview. The eye action or **v** in
+- History opens centered on the screen containing the pointer. The buttons beside
+  **Filter** switch between Timeline (the default) and List in place. Both views share
+  filters, query, marks and paste destination. The choice is saved immediately under
+  the existing `fullHistoryView` key. The older Standard layout maps to List.
+  Obsolete mode and cursor preferences are ignored. No database migration is required.
+- Timeline opens without the split preview. The eye action or **v** in
   Normal mode opens it while retaining search, filters and selection. **Escape**
   closes the preview after leaving any active menu or Insert mode. In numbered
   Timeline rows, the group control appears next to the first item's timestamp.
 - Timeline groups adjacent results within a local day, with at most one minute
   between neighbors and five minutes from first to last. The source filter resets
-  on each presentation and when leaving Timeline. Sidebar counts cover all saved items. Filtering uses the
+  on each presentation. Filter counts cover all saved items. Filtering uses the
   stored bundle identifier, falling back to name only for records without one.
   Source attribution uses the existing capture metadata. Grouping follows the
-  latest saved time for each distinct item. Search preserves the ranked order.
+  latest saved time for each distinct item. Search keeps dates, groups and image strips in Timeline.
+  Click a time to mark a whole group. Timeline shows individual circles on hover
+  and while any items are marked. Filled circles show paste order.
+- **Management…** in the menu bar and More actions opens a resizable window with its own
+  query, local-day range, focus and checkboxes. It reads from the same persistence actor,
+  including every search level in time order. The sidebar and date picker filter the results together.
+  Selection spans unloaded pages and drops IDs that no longer match. Confirmed deletion uses
+  the store's existing capture cutoffs, queue cancellation and mutation queue. Export writes
+  full text with the current masking preference, original copied images and file paths into a
+  new folder chosen via a directory picker. It excludes bookmarks and fingerprints.
 - **Settings → History panel → Vim mode** is off by default. The switch saves immediately.
   When enabled, each new presentation opens in Normal mode. Press **i** or click the search
   area to enter Insert mode. Letters and digits now edit the query. **Escape** keeps the query
@@ -149,7 +155,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   resets the speed. Precise scrolling accumulates trackpad movement into whole rows and
   stops on finger lift. If the selection is offscreen, **j** resumes on the first visible
   row and **k** on the last. Scrolling past the end can request broader search results.
-- **f** opens the type filter, **r** resets it, **o** opens Options and **m** opens More.
+- **f** opens the type and source filters, **r** resets both, **o** opens Options and **m** opens More.
   In a menu, use **j/k** and **Return** or the key shown beside an enabled action.
   Menu shortcuts temporarily take the place of the row numbers. **Escape** backs out one level.
   **Shift-D** deletes the selection, with confirmation for multiple entries. Holding it
@@ -242,9 +248,8 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   ahead or replaying it after a permission change. Opening history alone preserves the queue.
   Progress tracks paste requests sent, not confirmed insertion into the destination: macOS provides
   no general successful-paste receipt, and a pasteboard data request alone is not proof of insertion.
-- Selecting a specific content type shows a return arrow and **Reset** to the left of the type selector.
-  Click it to return to **All Types** while keeping your search text.
-  The selector and its menu keep the same width across all content types.
+- The filter button shows the selected type and source app. Click the adjacent
+  reset button to return to **All Types** and **All Apps** while keeping the search text.
 - Settings → History panel → Remember type filter controls how long a type filter is kept
   after the panel closes: Never, 30 seconds, 1 minute (the default), 5 minutes, or Until Pasket quits.
   Reopening before the interval expires keeps the filter; reopening at or after expiry returns to
@@ -459,7 +464,7 @@ the app's Application Support/Pasket directory inside its sandbox. The system SQ
 used without third-party dependencies or network services. The list initially reads an ordered
 index of IDs, dates and image-preview flags for all matches and 50 summaries, with at most
 500 characters of text per row. Timeline builds its groups in memory. A read-only aggregate
-of the existing kind, image and source columns supplies sidebar counts. Changing layouts
+of the existing kind, image and source columns supplies filter counts. Changing layouts
 requires no migration or new persisted item fields.
 `ClipboardHistoryLayout` reserves the complete document height, including date headers, before
 further summaries load. The view creates only rows near the viewport, with equal-sized placeholders
@@ -514,10 +519,11 @@ step skipping more than three characters. Counts use Unicode grapheme clusters a
 ordinary subsequences; initials retain their positions in the original line. These limits apply
 to every field and every query, including punctuation, without file-specific matching rules.
 
-Whole-query literal matches rank first, then literal keyword matches, initials, and ordinary
+In List, whole-query literal matches rank first, then literal keyword matches, initials, and ordinary
 subsequences ordered by their smallest total skipped-character count. Each keyword uses its best
 match across fields and lines; the weakest keyword determines the record's level. Equal scores
-keep newest copies first. Ranking happens before pagination. Search adds no persistent index or
+keep newest copies first. Timeline and Management use the same matching predicate with newest
+copies first across all included levels. Ordering happens before pagination. Search adds no persistent index or
 schema changes; matching runs on existing text with a matcher held for the connection's lifetime.
 
 Collection, deletion, copy-time updates, and settings changes update individual database records
@@ -791,16 +797,19 @@ For the desktop smoke test:
    while preserving the search text and caret, does not repeatedly delete when held, and does
    nothing in Settings or while a filter menu or confirmation is open. Test cancellation,
    clearing, and restoring defaults. Each change must wait for confirmation.
-   On a fresh profile, verify the menu bar opens Full with Timeline. Record the Show Clipboard
-   History combination for Show Compact. Choose Override Shortcuts and check that the
-   confirmation names both actions. Test Cancel, Return and Escape separately. Each must
-   keep both bindings and return to the same draft. Choose Override to move the combination
-   to Show Compact. Verify the change after relaunch.
-   Set all three history shortcuts. Switch between Compact and Full with a query and
-   marked entries. Verify the same mode closes the panel and the other mode preserves the
-   query and marks. Set Compact as the default and List as the Full view. Verify the menu
-   bar and Show Clipboard History use Compact, and Show Full uses List. Clear each binding
-   independently and verify menu bar access still works. Relaunch to verify persistence.
+   Record the Show Clipboard History combination for Delete Selected Item.
+   Choose Override Shortcuts and check that the confirmation names both actions.
+   Test Cancel, Return and Escape separately. Each must keep both bindings and return
+   to the same draft. Choose Override to move the combination to Delete Selected Item.
+   Verify the change after relaunch.
+   On a fresh profile, verify the menu bar opens Timeline. Set Show Clipboard History
+   and check that a second press closes the panel. Search, expand matches and verify
+   that time groups remain. Switch to List beside the search field and verify the same
+   query, filters and marks. Reopen with the shortcut and menu bar, then relaunch to
+   verify the choice persists. Clear the shortcut and check that menu bar access still works.
+   Open Management from both entry points. Check independent search, group selection,
+   date and source filters, preview and resizing. With disposable sample data, export
+   several entries, confirm deletion and verify the paste panel reflects the change.
    Press Command + comma in the history search field to open Settings. Change Open Settings,
    verify the new binding works and the previous one stops working, then test clearing, restoring
    the default, overriding a conflict, and persistence after relaunch. Recording and confirmation

@@ -32,8 +32,8 @@ when the change belongs to every instance; avoid copying its implementation into
 | `ClipboardMenuSurface` | [ContentView.swift](pasket/ContentView.swift) | Custom menu material, outline, shadow, and opening transition |
 | `SettingsToggleRow` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings switch size, alignment, title, and explanation |
 | `SettingsControlRow`, `SettingsLabel` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings title and explanation layout for switches, pickers, shortcuts, and limits |
-| `SettingsTextField` | [SettingsTextField.swift](pasket/SettingsTextField.swift) | Native numeric-input editing and focus, using the Settings window's compatible field editor |
-| `SettingsSectionHeader`, `SettingsCard` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings grouping and card appearance |
+| `SettingsTextField` | [SettingsTextField.swift](pasket/SettingsTextField.swift) | Native search and numeric-input editing and focus, using the Settings window's compatible field editor |
+| `SettingsSectionHeader`, `SettingsCard` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings headings and cards in setup and sheets |
 | `ShortcutKeycap`, `ShortcutKeycaps` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Individual keycaps and keyboard shortcut groups |
 
 Some helpers are file-private. If another screen needs one, expose or extract the shared
@@ -45,7 +45,7 @@ component instead of introducing another independent definition.
 | --- | --- | --- |
 | Compact element | 6 | `PasketShape.compact`: keycaps and small numbered markers |
 | Control or selectable item | 8 | `PasketShape.control`: buttons, input outlines, menu items, history rows, and Dock icon options |
-| Grouped content | 10 | `PasketShape.card`: Settings cards and shortcut recording area |
+| Grouped content | 10 | `PasketShape.card`: Setup and sheet cards, including the shortcut recording area |
 | Custom menu container | 14 | `PasketShape.menu`: control radius plus the 6-point `menuInset` |
 | Main panel | 20 | `PasketShape.panelRadius` for `PasketSurface` and sheet-presenting window frames |
 
@@ -80,10 +80,12 @@ new shared role here.
 Settings, Statistics, About and Management use a transparent `PasketWindow` with a single
 `PasketSurface`. The content header provides the window title, drag region and close button.
 Keep the AppKit title for window identification without adding a second visible title bar.
-Use `PasketWindowHeader` for a heading and subtitle with a 4-point gap, an 18-point leading
+Use `PasketWindowHeader` for a heading and optional subtitle with a 4-point gap, an 18-point leading
 inset, 12-point vertical insets and a 14-point trailing inset for the close button.
 Use a 16-point secondary symbol in a 20-point column, 10 points from the title.
-Keep interactive controls outside `PasketWindowDragRegion`.
+Keep interactive controls outside `PasketWindowDragRegion`. The single-line Settings header
+reserves 54 points for its drag region and expandable search field. Place header
+accessories 6 points from the close control to group the two actions.
 
 About uses the 420-point dialog width and sizes its height to the content. Its header uses
 the 64-point Dock icon preview from Settings in place of the usual symbol to show the
@@ -92,20 +94,45 @@ GitHub link. Use the same build or publication date format as the Settings foote
 
 ## Settings layout
 
-| Relationship | Spacing |
-| --- | --- |
-| Between main Settings sections | 24 |
-| Section heading to card | 10 |
-| Main scroll content inset | 18 horizontal, 16 vertical |
-| Standard card content inset | 12 on each side |
-| Between blocks inside a standard card | 12 |
-| Setting title or title row to explanation | 4 |
-| History limit row inset | 12 horizontal, 10 vertical |
-| Main Settings header and footer inset | 18 horizontal, 12 vertical; header close-control trailing inset is 14 |
+Settings uses one 600-by-520 `PasketSurface`. Keep the draggable title and
+window controls above the two columns and the contextual footer below them.
+A thin vertical divider separates the fixed category sidebar from the scrolling
+content. Flat groups with headings and subtle row dividers leave room for
+explanations and controls beside the sidebar.
 
-Align setting titles and explanations to the card's leading content edge. Align trailing
-switches to its trailing content edge. Let explanations wrap and increase the row height;
-do not truncate essential setting descriptions to force equal card heights.
+| Relationship | Points |
+| --- | --- |
+| Header | 54 high, 18 leading, 14 trailing by the close control |
+| Sidebar | 160 wide, 8 inset, 3 between category buttons |
+| Category button | 34 high, 16 icon column, 8 between icon and title |
+| Scroll content inset | 18 horizontal, 12 vertical |
+| Between sections | 24 normally, 12 between search groups with breadcrumb headings |
+| Section heading to rows | 6 |
+| Row inset | 10 vertical, 9 for shortcut rows with taller keycap buttons |
+| Setting title or title row to explanation | 4 |
+| Between supporting blocks in a row | 12 |
+| Footer | 46 high, 18 horizontal inset |
+
+Use `PasketButtonStyle(isActive:)` and the selected accessibility trait for the
+current category. General rows have a 28-point control-shaped icon tile and
+10-point gap. Start dividers under the text, inset 38 points for these rows and
+28 for shortcut rows. Align switches and controls to the trailing content edge.
+Let explanations wrap. Arrange the six Dock icon choices in three columns to
+keep 64-point previews and captions legible within this narrower content area.
+
+Keep Settings search collapsed to a magnifying glass with no resting fill or
+border. Clicking it or pressing Command-F reveals a focused 226-by-28 field
+next to the close button, leaving room for the title and drag region. Respect
+Reduce Motion when revealing the field. Collapse an empty field on focus loss.
+Reuse the same editable rows in results, with category counts in the sidebar
+and matching title text highlighted. Up and Down navigate categories, or matches
+when typing a query. Return reveals a match in its category. Escape dismisses
+a picker first, then exits search and restores the previous page and position.
+
+Keep history limit drafts at window scope. Mark unsaved changes beside History
+and its section heading. Keep Apply Limits in the fixed footer while editing
+limits so long pages never hide the action. Restore Defaults affects all limits
+and is available on the full History page. Ask before closing with edited limits.
 
 Use `SettingsToggleRow` for Start at Login, Show in Dock, automatic cleanup, and equivalent
 Settings switches. It defines:
@@ -115,7 +142,7 @@ Settings switches. It defines:
 - `.toggleStyle(.switch)`, `.controlSize(.small)`, and `.fixedSize()` on the switch.
 - A 12-point horizontal stack spacing and a spacer with a minimum length of 12.
 - An explanation below the title row, separated by 4 points.
-- A full-width layout; the containing card or row supplies the 12-point inset.
+- A full-width layout with insets supplied by the containing row or sheet card.
 
 An optional accessory belongs immediately before the switch in the title row.
 Use it for a secondary action that depends on the setting, such as **Keymaps…**
@@ -126,7 +153,7 @@ and filter controls together. With a single history view, the space previously
 used by the view switcher is available for search and navigation hints.
 Management opens as a separate window from the menu bar or More actions.
 
-The Keymaps sheet uses the Settings header, content and footer insets and a
+The Keymaps sheet uses the dialog insets below and a
 520-by-472 frame to fit the parent Settings window and show all navigation
 bindings together. Keep the action groups in a scroll view and the recording
 status, reset, cancel and save actions in the fixed footer. Use the standard
@@ -140,7 +167,7 @@ different layout role and do not need to become switches.
 Use `SettingsControlRow` for a title with a trailing control and an explanation below,
 including switches and the type-filter picker. Use `SettingsLabel` for stacked title and
 explanation text beside a shortcut or numeric input. Both use 13-point medium titles,
-11-point secondary explanations, and a 4-point gap. Additional card-wide notes remain
+11-point secondary explanations, and a 4-point gap. Additional notes remain
 separate blocks with 12-point spacing. Use `PasketPicker` for dropdown controls.
 
 When a settings title and control explain the action, omit the explanation and its gap.
@@ -151,7 +178,7 @@ and native help so the same details are available on hover and through VoiceOver
 
 ## Setup and dialog layout
 
-Setup and shortcut-recording panels use the same outer alignment as Settings:
+Setup and shortcut-recording panels share the horizontal alignment of Settings.
 
 | Region | Insets or spacing |
 | --- | --- |
@@ -270,11 +297,11 @@ with this padding. Native inline checkboxes also use the small control size; Set
 header controls retain their regular geometry.
 
 History-limit inputs are 108 by 26, with 8-point horizontal padding, regular-weight
-13-point monospaced values, and the existing 11-point units. Their compact outline reduces
-visual weight beside the two-line labels; row insets and explanation spacing stay unchanged.
+13-point monospaced values, and the existing 11-point units. Leave 8 points between the input
+and its 88-point Unlimited column. This lets the explanation wrap without shifting controls.
 Reserve the Unlimited column on the per-copy text length row to align its input with the
 retention inputs.
-Use `PasketButtonStyle(isProminent: true)` for the History Apply button, matching other
+Use `PasketButtonStyle(isProminent: true)` for the History Apply Limits button, matching other
 primary actions such as Paste. It uses the standard small sizing: minimum height 26,
 horizontal padding 9, and a 12-point regular label, matching Restore Defaults in height.
 Primary actions share a subtle accent fill and outline instead of a separate solid-fill style.
@@ -404,7 +431,7 @@ content hierarchy, red for destructive actions even at rest, and explanatory tex
 Do not rely on color alone to communicate state.
 
 Reuse `PasketSurface` for main panels and `ClipboardMenuSurface` for custom menus.
-The Appearance card groups Style and Motion using `SettingsControlRow` and `PasketPicker`.
+The Interface section in Appearance groups Style and Motion using `SettingsControlRow` and `PasketPicker`.
 Style offers Liquid Glass (the default) and Classic. Both preferences apply immediately,
 persist across launches, and are independent of each other, accent, and Dock icon colors.
 
@@ -424,7 +451,7 @@ Its custom menus use `.regularMaterial` without an additional solid color fill o
 with the existing outline and shadow. Both appearances preserve view identity when
 switching, so changing the material does not rebuild content, reset scroll positions,
 or discard input focus. Reserve accent fills for option selection and interaction feedback.
-Settings and equivalent setup cards use `SettingsCard`. In Liquid Glass, use a
+Setup and grouped content inside Settings sheets use `SettingsCard`. In Liquid Glass, use a
 primary-color fill at 0.08 opacity to separate grouped content from the glass panel.
 Classic keeps the 0.035 primary fill. Both appearances use the same card shape and
 geometry, with fill alone defining the group boundary. The shortcut-recording target
@@ -473,7 +500,7 @@ Prominent buttons use accent text, a 0.08 accent fill, and a 0.12 accent outline
 Hover increases the fill to 0.12 and the outline to 0.2; pressing increases the fill to 0.2.
 Disabled prominent and active buttons use secondary gray instead of the accent color and
 the shared 0.35 disabled opacity, with no hover or press feedback. Destructive actions
-retain their red tint. Apply is disabled until valid changes or a required history-limit
+retain their red tint. Apply Limits is disabled until valid changes or a required history-limit
 review can be saved; loading, storage restrictions, and an in-progress apply also disable it.
 Ordinary buttons retain their existing subtle fill and outline treatments. All buttons
 share hover tracking, press handling, corner geometry, and Reduce Motion behavior.
@@ -533,6 +560,9 @@ Check Follow System with macOS Reduce Motion on and off, then Reduced with the s
 setting off. Try rapid history reopening, pasting with Return, and refreshing a translucent pin.
 For animated image previews, verify playback, transparency, and aspect-fit resizing.
 Check static thumbnails, selection changes, window dismissal, and the Reduce Motion fallback.
+Check Settings with a collapsed search icon, an empty field, long queries, no matches
+and results across multiple categories. Verify field selection, picker keys, Escape,
+scroll restoration and pending History edits across searches and category changes.
 Check the Timeline footer at 600 points with multiple marks in both keyboard modes.
 Verify both window widths at their minimum and after closing and reopening history.
 Check that Management has one toolbar at minimum width with Reset visible and a selection.

@@ -7,6 +7,7 @@ struct SettingsTextField: NSViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
     var label: String
+    var searchPrompt: String? = nil
     @Environment(\.isEnabled) private var isEnabled
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -17,8 +18,15 @@ struct SettingsTextField: NSViewRepresentable {
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        field.alignment = .right
+        if let searchPrompt {
+            field.placeholderString = searchPrompt
+            field.font = .systemFont(ofSize: 13)
+            field.alignment = .left
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        } else {
+            field.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+            field.alignment = .right
+        }
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)

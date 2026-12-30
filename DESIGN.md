@@ -33,7 +33,7 @@ when the change belongs to every instance; avoid copying its implementation into
 | `SettingsToggleRow` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings switch size, alignment, title, and explanation |
 | `SettingsControlRow`, `SettingsLabel` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings title and explanation layout for switches, pickers, shortcuts, and limits |
 | `SettingsTextField` | [SettingsTextField.swift](pasket/SettingsTextField.swift) | Native search, device-name and numeric-input editing and focus, using the Settings window's compatible field editor |
-| `SettingsSectionHeader`, `SettingsCard` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings headings and cards in setup and sheets |
+| `SettingsSectionHeader`, `SettingsCard` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings headings and cards in About, setup and sheets |
 | `ShortcutKeycap`, `ShortcutKeycaps` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Individual keycaps and keyboard shortcut groups |
 
 Some helpers are file-private. If another screen needs one, expose or extract the shared
@@ -45,7 +45,7 @@ component instead of introducing another independent definition.
 | --- | --- | --- |
 | Compact element | 6 | `PasketShape.compact`: keycaps and small numbered markers |
 | Control or selectable item | 8 | `PasketShape.control`: buttons, input outlines, menu items, history rows, and Dock icon options |
-| Grouped content | 10 | `PasketShape.card`: Setup and sheet cards, including the shortcut recording area |
+| Grouped content | 10 | `PasketShape.card`: About, setup and sheet cards, including the shortcut recording area |
 | Custom menu container | 14 | `PasketShape.menu`: control radius plus the 6-point `menuInset` |
 | Main panel | 20 | `PasketShape.panelRadius` for `PasketSurface` and sheet-presenting window frames |
 
@@ -87,10 +87,13 @@ Keep interactive controls outside `PasketWindowDragRegion`. The single-line Sett
 reserves 54 points for its drag region and expandable search field. Place header
 accessories 6 points from the close control to group the two actions.
 
-About uses the 420-point dialog width and sizes its height to the content. Its header uses
-the 64-point Dock icon preview from Settings in place of the usual symbol to show the
-selected app icon. The footer pairs selectable version details with a standard prominent
-GitHub link. Use the same build or publication date format as the Settings footer.
+About uses the 420-point dialog width and sizes its height to the content. Use the
+standard information symbol in the header so its title aligns with Statistics.
+Group the 64-point Dock icon preview, selectable version details and small prominent
+GitHub link in one `SettingsCard` with 12-point padding and spacing. Use the dialog
+content insets of 18 points horizontally and 16 vertically. Let the version wrap in
+`SettingsLabel` and show the build number or release date on a second line when available.
+Omit that line and its gap when neither is available.
 
 ## Settings layout
 
@@ -454,7 +457,7 @@ Its custom menus use `.regularMaterial` without an additional solid color fill o
 with the existing outline and shadow. Both appearances preserve view identity when
 switching, so changing the material does not rebuild content, reset scroll positions,
 or discard input focus. Reserve accent fills for option selection and interaction feedback.
-Setup and grouped content inside Settings sheets use `SettingsCard`. In Liquid Glass, use a
+About, setup and grouped content inside Settings sheets use `SettingsCard`. In Liquid Glass, use a
 primary-color fill at 0.08 opacity to separate grouped content from the glass panel.
 Classic keeps the 0.035 primary fill. Both appearances use the same card shape and
 geometry, with fill alone defining the group boundary. The shortcut-recording target

@@ -2182,17 +2182,19 @@ private struct SettingsControlRow<Control: View>: View {
     }
 }
 
-private struct SettingsLabel: View {
+struct SettingsLabel: View {
     let title: String
-    let detail: String
+    let detail: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             SettingsTitle(title: title).font(.system(size: 13, weight: .medium))
-            Text(detail)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -2255,7 +2257,7 @@ private struct SettingsSectionHeader: View {
     }
 }
 
-private struct SettingsCard: ViewModifier {
+struct SettingsCard: ViewModifier {
     @Environment(\.pasketAppearance) private var appearance
 
     func body(content: Content) -> some View {

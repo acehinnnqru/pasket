@@ -92,32 +92,44 @@ extension View {
 struct AboutView: View {
     let dockIcon: DockIconPreferences
     let onClose: () -> Void
+    private let version = AppVersion.current
+
+    private var versionDetail: String? {
+        if let date = version.publishedAt {
+            return "Released \(date.formatted(date: .abbreviated, time: .omitted))"
+        }
+        return version.displayedBuild.isEmpty ? nil : "Build \(version.displayedBuild)"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            PasketWindowHeader(icon: .app(dockIcon.color), title: "About Pasket",
+            PasketWindowHeader(icon: .symbol("info.circle"), title: "About Pasket",
                                subtitle: "A little basket for everything you copy.",
                                dragIdentifier: "aboutWindowDragArea", closeLabel: "Close About Pasket", onClose: onClose)
             Divider().opacity(0.5)
             HStack(spacing: 12) {
-                Text("Version \(AppVersion.current.displayString)")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                PasketWindowIcon.app(dockIcon.color)
+                SettingsLabel(title: "Version \(version.release)", detail: versionDetail)
                     .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("aboutAppVersion")
-                Spacer(minLength: 0)
                 Link(destination: URL(string: "https://github.com/acehinnnqru/pasket")!) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 4) {
                         Text("View on GitHub")
-                        Image(systemName: "arrow.up.right").accessibilityHidden(true)
+                        Image(systemName: "arrow.up.right")
+                            .accessibilityHidden(true)
                     }
                 }
                 .buttonStyle(PasketButtonStyle(isProminent: true))
+                .controlSize(.small)
                 .fixedSize()
                 .accessibilityIdentifier("aboutGitHub")
             }
+            .padding(12)
+            .modifier(SettingsCard())
             .padding(.horizontal, 18)
-            .padding(.vertical, 12)
+            .padding(.vertical, 16)
         }
         .frame(width: 420)
         .fixedSize(horizontal: false, vertical: true)

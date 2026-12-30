@@ -13,6 +13,8 @@ enum ClipboardPin {
 final class ClipboardStore {
     let filterPreferences: ClipboardFilterPreferences
     let captureFilters: ClipboardCaptureFilters
+    let syncPreferences: ClipboardSyncPreferences
+    private(set) var syncError: String?
     let copyStatistics: HistoryStatistics
     let toasts = PasketToastCenter()
     let systemAccess = SystemAccessController()
@@ -124,6 +126,10 @@ final class ClipboardStore {
     @ObservationIgnored private let persistence: ClipboardPersistence
     @ObservationIgnored private let pasteboard: NSPasteboard
     @ObservationIgnored private let monitor: ClipboardMonitor
+    @ObservationIgnored private let syncDrive: ClipboardSyncDrive
+    @ObservationIgnored private var syncTimer: Timer?
+    @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var syncRequested = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var captureTask: Task<Void, Never>?
     @ObservationIgnored private var imageOCRTask: Task<Void, Never>?
@@ -169,9 +175,12 @@ final class ClipboardStore {
 
     init(directory: URL = ClipboardPersistence.applicationDirectory(), pasteboard: NSPasteboard = .general,
          filterPreferences: ClipboardFilterPreferences? = nil, statisticsDefaults: UserDefaults = .standard,
-         captureFilters: ClipboardCaptureFilters? = nil) {
+         captureFilters: ClipboardCaptureFilters? = nil, syncPreferences: ClipboardSyncPreferences? = nil,
+         syncDrive: ClipboardSyncDrive = ClipboardSyncDrive()) {
         self.filterPreferences = filterPreferences ?? ClipboardFilterPreferences()
         self.captureFilters = captureFilters ?? ClipboardCaptureFilters()
+        self.syncPreferences = syncPreferences ?? ClipboardSyncPreferences()
+        self.syncDrive = syncDrive
         copyStatistics = HistoryStatistics(defaults: statisticsDefaults, storageKey: "clipboardDailyCopyCounts")
         persistence = ClipboardPersistence(directory: directory)
         self.pasteboard = pasteboard
@@ -181,6 +190,12 @@ final class ClipboardStore {
             // Never replay a pending copy when a restriction is removed.
             self?.captureGeneration += 1
             self?.monitor.checkpoint()
+            self?.resetSync()
+        }
+        self.syncPreferences.onChange = { [weak self] in
+            guard let self else { return }
+            if monitor.skipsUniversalClipboard != self.syncPreferences.isEnabled { monitor.checkpoint() }
+            resetSync()
         }
         monitor.onCapture = { [weak self] capture in self?.enqueue(capture) }
         monitor.onNotice = { [weak self] message in self?.setNotice(message) }
@@ -385,6 +400,7 @@ final class ClipboardStore {
         guard !hasStarted else { return }
         hasStarted = true
         await load()
+        resetSync()
         if !stopRequested { monitor.start() }
         monitor.setPaused(shouldPauseMonitoring)
         await refreshFileAvailability()
@@ -395,6 +411,7 @@ final class ClipboardStore {
     func stop() {
         pasteQueue.cancel()
         stopRequested = true
+        resetSync()
         imageOCRTask?.cancel()
         cancelImageOCRSearchRefresh()
         monitor.stop()
@@ -406,6 +423,7 @@ final class ClipboardStore {
 
     func resumeMonitoring() {
         stopRequested = false
+        resetSync()
         monitor.start()
         monitor.setPaused(shouldPauseMonitoring)
         startRetentionChecks()
@@ -444,6 +462,7 @@ final class ClipboardStore {
     func retryStorage() async {
         if storageBlocked {
             await load()
+            resetSync()
             monitor.setPaused(shouldPauseMonitoring)
             requestImageOCRWork()
         } else {
@@ -518,7 +537,7 @@ final class ClipboardStore {
 
     private func affectsImageOCR(_ mutation: ClipboardMutation) -> Bool {
         switch mutation {
-        case .upsert(let item): item.image != nil
+        case .upsert(let item, _): item.image != nil
         case .deleteFingerprint(let fingerprint): fingerprint.hasPrefix("image:")
         case .delete, .clear, .maintenance: true
         default: false
@@ -655,6 +674,7 @@ final class ClipboardStore {
         guard canToggleCollection else { return }
         captureGeneration += 1
         isPaused = paused
+        resetSync()
         monitor.setPaused(shouldPauseMonitoring)
         setNotice(nil)
         persist([.settings(isPaused: isPaused)])
@@ -686,6 +706,7 @@ final class ClipboardStore {
             case .applied:
                 retentionSettings = settings
                 needsRetentionReview = false
+                requestSync()
                 try await refreshResults()
                 if imageOCRStatus.isEnabled { requestImageOCRWork() }
             }
@@ -810,6 +831,7 @@ final class ClipboardStore {
         captureGeneration += 1
         debugItems = enabled ? ClipboardSamples.makeItems() : []
         isDebugMode = enabled
+        resetSync()
         historyCountsRevision = UUID()
         if enabled {
             imageOCRTask?.cancel()
@@ -1426,8 +1448,68 @@ final class ClipboardStore {
         }
         if changed {
             let refreshed = items.filter { item in fileItems.contains { $0.id == item.id && $0.files != item.files } }
-            persist(refreshed.map(ClipboardMutation.upsert))
+            persist(refreshed.map { .upsert($0) })
         }
+    }
+
+    private var canSync: Bool {
+        hasStarted && !stopRequested && !isLoading && !shouldPauseMonitoring && syncPreferences.isEnabled
+    }
+
+    private var syncTarget: ClipboardSyncTarget? {
+        guard canSync, let folder = syncPreferences.folder else { return nil }
+        return ClipboardSyncTarget(folderID: folder.id, skipPasswords: captureFilters.skipPasswords)
+    }
+
+    private func resetSync() {
+        monitor.skipsUniversalClipboard = syncPreferences.isEnabled
+        syncTask?.cancel()
+        syncRequested = false
+        syncTimer?.invalidate()
+        syncTimer = nil
+        syncError = nil
+        guard canSync else { return }
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.requestSync() }
+        }
+        requestSync()
+    }
+
+    private func requestSync() {
+        guard canSync else { return }
+        syncRequested = true
+        guard syncTask == nil else { return }
+        syncTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer {
+                syncTask = nil
+                if syncRequested { requestSync() }
+            }
+            while syncRequested, !Task.isCancelled, canSync, let folder = syncPreferences.folder {
+                syncRequested = false
+                let result = await syncDrive.exchange(in: folder, persistence: persistence,
+                    device: syncPreferences.currentDevice(), skipPasswords: captureFilters.skipPasswords,
+                    excludedApps: Set(captureFilters.excludedApps.map(\.id)))
+                if !Task.isCancelled {
+                    syncPreferences.updateDevices(result.deviceNames)
+                    syncError = result.error
+                }
+                if result.changed, !stopRequested, !isDebugMode {
+                    if result.receivedPassword {
+                        captureFilters.recordPasswordDetection()
+                        presentPasswordHintIfNeeded()
+                    }
+                    historyCountsRevision = UUID()
+                    persist([])
+                    requestImageOCRWork()
+                }
+            }
+        }
+    }
+
+    func syncNow() async {
+        requestSync()
+        while let task = syncTask { await task.value }
     }
 
     private func enqueue(_ capture: ClipboardCapture) {
@@ -1436,11 +1518,12 @@ final class ClipboardStore {
         pasteQueue.cancel()
         let previous = captureTask
         let generation = captureGeneration
+        let target = syncTarget
         captureTask = Task { [weak self] in
             await previous?.value
             guard let self, generation == captureGeneration, !isPaused, !storageBlocked else { return }
             do {
-                let item: ClipboardItem
+                var item: ClipboardItem
                 switch capture {
                 case let .text(text, source, date, isConcealed):
                     var entry = ClipboardItem.text(text, source: source, at: date)
@@ -1463,14 +1546,15 @@ final class ClipboardStore {
                     setNotice(ClipboardStorageError.imageBudget.localizedDescription)
                     return
                 }
-                insert(item)
+                item.deviceID = syncPreferences.deviceID
+                insert(item, sync: target)
             } catch {
                 if generation == captureGeneration { setNotice(error.localizedDescription) }
             }
         }
     }
 
-    private func insert(_ item: ClipboardItem, isExternalCopy: Bool = true) {
+    private func insert(_ item: ClipboardItem, isExternalCopy: Bool = true, sync: ClipboardSyncTarget? = nil) {
         copyStatistics.recordEvent(at: item.copiedAt)
         var recent = item
         if let existing = items.firstIndex(where: { $0.fingerprint == item.fingerprint }) {
@@ -1497,7 +1581,8 @@ final class ClipboardStore {
             presentPasswordHintIfNeeded()
         }
         reconcileSelection()
-        persist([.upsert(recent)] + (item.image == nil ? [] : [.completeImageImport(item.id)]))
+        let target = syncPreferences.isEnabled && sync?.folderID == syncPreferences.folder?.id ? sync : nil
+        persist([.upsert(recent, sync: target)] + (item.image == nil ? [] : [.completeImageImport(item.id)]))
     }
 
     private func pruneCaches() {
@@ -1511,7 +1596,10 @@ final class ClipboardStore {
 
     private func presentPasswordHintIfNeeded() {
         guard isPresented, !isDebugMode, captureFilters.takePasswordHint() else { return }
-        toasts.show("History stores the full text on this Mac. Masking only changes what you see. You can skip future passwords in Settings → Privacy.",
+        let storage = syncPreferences.isEnabled && !captureFilters.skipPasswords
+            ? "iCloud Drive syncs the full text, even when masked."
+            : "History stores the full text on this Mac. Masking only changes what you see."
+        toasts.show("\(storage) You can skip future passwords in Settings → Privacy.",
                     source: .password, title: "Possible Password Detected", style: .warning, action: .reviewHistory)
     }
 
@@ -1548,6 +1636,7 @@ final class ClipboardStore {
                     try await persistence.apply(batch)
                     historyCountsRevision = UUID()
                     pendingMutations.removeFirst(batch.count)
+                    requestSync()
                 }
                 storageError = nil
                 if pendingMutations.isEmpty { try await refreshResults() }
@@ -1748,7 +1837,7 @@ final class ClipboardStore {
     }
 
     private func loadFullItem(_ id: UUID) async throws -> ClipboardItem? {
-        for case .upsert(let item) in pendingMutations.reversed() where item.id == id { return item }
+        for case .upsert(let item, _) in pendingMutations.reversed() where item.id == id { return item }
         return try await persistence.item(id)
     }
 

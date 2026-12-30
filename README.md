@@ -40,6 +40,34 @@ Open Pasket from the menu bar or your own shortcut. Start typing to search, use
 the arrow keys to choose an entry, and press **Return** to paste into the app you
 were using. **Escape** closes history and its floating preview together.
 
+### Sync new copies between Macs
+
+**Settings → General → iCloud → Sync Clipboard History** is off by default. Turn it on
+on each Mac and choose the same private folder in iCloud Drive. Anyone with
+access to that folder can read the copies.
+
+On other Macs, each synced copy shows the source app and device name, such as
+**Safari · Office Mac**. **Device Name** follows your Mac’s computer name by
+default. Enter a name to use just in Pasket, or clear the field to follow
+macOS again. After sync, the new name also appears on earlier copies.
+
+Pasket sends new text, links, email addresses, and images. Earlier local history
+and file references stay local. Pause collection to pause sync as well.
+
+**Skip Passwords** in **Settings → Privacy** applies separately on each Mac.
+When it’s on, that Mac skips confidential text and detected passwords when
+sending and receiving copies. Detection can miss sensitive content.
+**With Skip Passwords off (the default), iCloud Drive receives the original
+text even when Mask Passwords is on.** Masking controls how each Mac displays
+the copy. Changing these settings leaves previously synced copies in place.
+
+Incoming copies appear in history without replacing your clipboard. You can
+continue using Handoff to paste normally. While syncing, Pasket skips items
+marked as coming from Universal Clipboard, including copies from phones.
+Each Mac manages its own history. Deleting an entry on the originating Mac
+removes its sync file during sync and leaves copies already received elsewhere
+in place. Turning off sync leaves existing history and sync files intact.
+
 ### Browse history
 
 Open **Clipboard History** from the menu bar or use **Show Clipboard History**.
@@ -192,7 +220,8 @@ In **Settings → Privacy**, you can change these options independently.
 - **Mask Passwords** is on by default. History, pins, and the paste queue show
   a mask like `abc***xyz`. Pasting always uses the original text.
 - **Skip Passwords** is off by default. Turn it on to skip future matches of
-  both kinds. Detection can miss passwords or flag other text.
+  both kinds during collection and iCloud sync. Detection can miss passwords
+  or flag other text.
 - **Excluded Apps** starts empty. Pasket skips new copies when a listed app is
   in front or identifies itself as the source. It may still save items copied
   in the background by an excluded app that doesn’t identify itself. Switching

@@ -245,7 +245,7 @@ private struct HostedSettingsInputsView: View {
                         if focused { model.focus = index }
                         else if model.focus == index { model.focus = nil }
                     }),
-                    label: searchPrompt ?? "History limit \(index)", searchPrompt: searchPrompt
+                    label: searchPrompt ?? "History limit \(index)", placeholder: searchPrompt
                 )
                 .frame(width: searchPrompt == nil ? 108 : 226, height: 26)
                 .disabled(model.disabledIndex == index)

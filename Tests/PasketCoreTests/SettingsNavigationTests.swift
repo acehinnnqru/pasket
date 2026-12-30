@@ -69,6 +69,18 @@ struct SettingsNavigationTests {
         #expect(navigation.results().items == [.login])
     }
 
+    @Test(arguments: ["iCloud", "sync", "设备名", "同步", "Handoff", "device name", "Studio", "Clips"])
+    func syncControlsAreSearchableInGeneral(_ query: String) {
+        var navigation = SettingsNavigation()
+        navigation.select(.privacy)
+        navigation.search(query)
+        let results = navigation.results(syncFolderName: "Clips", deviceName: "Studio")
+        #expect(results.items == [.sync])
+        #expect(results.counts == [.general: 1])
+        navigation.search(nil)
+        #expect(navigation.results().selected == .privacy)
+    }
+
     @Test func configuredAppAndFolderNamesParticipateInLiveResults() {
         let app = ClipboardCaptureFilters.Application(name: "Atlas", bundleIdentifier: "org.example.atlas")
         var navigation = SettingsNavigation()

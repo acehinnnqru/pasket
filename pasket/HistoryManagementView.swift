@@ -251,6 +251,7 @@ private struct ManagementRow: View {
 
     var body: some View {
         let title = model.store.captureFilters.displayTitle(for: item)
+        let sourceDescription = model.store.syncPreferences.sourceDescription(for: item)
         let checked = model.checked.contains(item.id)
         let focused = model.focus == item.id
         let check = Toggle("Select \(title)", isOn: Binding(get: { checked }, set: { _ in
@@ -262,12 +263,13 @@ private struct ManagementRow: View {
                 let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
                 model.select(item.id, extend: flags.contains(.shift), toggle: flags.contains(.command))
             } label: {
-                HistoryRow(item: item, title: title, isSelected: checked || focused, isFocused: focused,
+                HistoryRow(item: item, title: title, sourceDescription: sourceDescription,
+                           isSelected: checked || focused, isFocused: focused,
                            isMarked: checked, pasteFeedback: 0, number: nil, thumbnail: thumbnail,
                            isUnavailable: unavailable, tile: tile ? .management : nil, query: model.query)
             }
             .buttonStyle(HistoryRowButtonStyle())
-            .accessibilityLabel("\(title), \(item.source.name)")
+            .accessibilityLabel("\(title), \(sourceDescription)")
             .accessibilityAddTraits(checked ? .isSelected : [])
             if !tile { check }
         }
@@ -297,10 +299,12 @@ private struct ManagementPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let item {
+                let sourceDescription = store.syncPreferences.sourceDescription(for: item)
                 HStack(spacing: 8) {
                     HistorySourceIcon(source: HistorySourceKey(item.source), symbol: "app")
                         .frame(width: 18, height: 18)
-                    Text(item.source.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    Text(sourceDescription).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        .help(sourceDescription)
                     Spacer()
                     Text(item.kind.title).font(.system(size: 11)).foregroundStyle(.secondary)
                 }

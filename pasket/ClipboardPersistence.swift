@@ -5,7 +5,7 @@ import OSLog
 import UniformTypeIdentifiers
 
 nonisolated enum ClipboardMutation: Sendable {
-    case upsert(ClipboardItem)
+    case upsert(ClipboardItem, sync: ClipboardSyncTarget? = nil)
     case touch(UUID, Date)
     case delete(UUID)
     case deleteFingerprint(String)
@@ -145,7 +145,7 @@ actor ClipboardPersistence {
         try database.transaction {
             for mutation in mutations {
                 switch mutation {
-                case .upsert(let item): try upsert(item, in: database, isCapture: true)
+                case .upsert(let item, let sync): try upsert(item, in: database, isCapture: true, sync: sync)
                 case .touch(let id, let date):
                     if var item = try item(id, in: database) {
                         item.copiedAt = date
@@ -174,7 +174,7 @@ actor ClipboardPersistence {
         for mutation in mutations {
             switch mutation {
             case .completeImageImport(let id): pendingImages[id] = nil
-            case .upsert(let item): pendingImages[item.id] = nil
+            case .upsert(let item, _): pendingImages[item.id] = nil
             default: break
             }
         }
@@ -521,7 +521,7 @@ actor ClipboardPersistence {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let database = try ClipboardDatabase(url: databaseURL)
         let version = try database.integer("PRAGMA user_version")
-        guard version <= 2 else { throw ClipboardStorageError.unsupportedVersion }
+        guard version <= 3 else { throw ClipboardStorageError.unsupportedVersion }
         guard version >= 0 else { throw ClipboardStorageError.invalidHistory }
         if version == 0 {
             guard try database.integer("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'") == 0 else {
@@ -555,6 +555,20 @@ actor ClipboardPersistence {
             try database.transaction {
                 try addImageOCRSchema(in: database)
                 try database.execute("PRAGMA user_version = 2")
+            }
+        }
+        if version < 3 {
+            try database.transaction {
+                // Only IDs survive consumption. A local edit or deletion must never
+                // cause an older iCloud file to be imported again.
+                try database.execute("""
+                    CREATE TABLE IF NOT EXISTS sync_events (
+                        id TEXT PRIMARY KEY, folder TEXT, item_id TEXT UNIQUE,
+                        copied_at REAL, uploaded INTEGER NOT NULL DEFAULT 0
+                    )
+                    """)
+                try database.execute("CREATE INDEX IF NOT EXISTS sync_folder ON sync_events(folder) WHERE folder IS NOT NULL")
+                try database.execute("PRAGMA user_version = 3")
             }
         }
         // Only collect media after the schema and any legacy import have committed.
@@ -609,7 +623,9 @@ actor ClipboardPersistence {
         return item
     }
 
-    private func upsert(_ incoming: ClipboardItem, in database: ClipboardDatabase, isCapture: Bool = false) throws {
+    @discardableResult
+    private func upsert(_ incoming: ClipboardItem, in database: ClipboardDatabase, isCapture: Bool = false,
+                        sync: ClipboardSyncTarget? = nil, skipIncomingPasswords: Bool = false) throws -> ClipboardItem? {
         var item = incoming
         try database.query("SELECT id, summary FROM items WHERE fingerprint = ?", [.text(item.fingerprint)]) {
             guard let id = UUID(uuidString: ClipboardDatabase.text($0, 0)) else { throw ClipboardStorageError.invalidHistory }
@@ -620,6 +636,8 @@ actor ClipboardPersistence {
                 item.isConcealed = true
             }
         }
+        // Check after merging the marker, including for duplicates outside the loaded page.
+        guard !skipIncomingPasswords || item.passwordMask == nil else { return nil }
         try validate(ClipboardHistory(items: [item]))
         if item.id != incoming.id {
             // Refreshed bookmarks can make two previously distinct paths converge.
@@ -661,6 +679,18 @@ actor ClipboardPersistence {
                   .blob(try encoder.encode(summary)), .blob(try encoder.encode(item)),
                   .integer(queuesOCR ? OCRState.new.rawValue : OCRState.unindexed.rawValue),
                   .text(queuesOCR ? UUID().uuidString : "")])
+        if isCapture {
+            // A fresh capture supersedes the previous copy. A local paste (.touch)
+            // only changes recency and must not publish anything.
+            try database.execute("UPDATE sync_events SET item_id = NULL WHERE item_id = ?", [.text(item.id.uuidString)])
+            if let sync, ClipboardSyncRecord.canSend(item, skipPasswords: sync.skipPasswords) {
+                try database.execute("""
+                    INSERT INTO sync_events(id, folder, item_id, copied_at) VALUES(?, ?, ?, ?)
+                    """, [.text(UUID().uuidString), .text(sync.folderID.uuidString), .text(item.id.uuidString),
+                          .real(item.copiedAt.timeIntervalSinceReferenceDate)])
+            }
+        }
+        return item
     }
 
     private func enforceLimits(in database: ClipboardDatabase) throws {
@@ -1004,5 +1034,128 @@ actor ClipboardPersistence {
 
     private func isManagedImageName(_ name: String) -> Bool {
         name.range(of: #"\A[a-f0-9]{64}\.(?:gif|png|thumb\.png)\z"#, options: .regularExpression) != nil
+    }
+}
+
+extension ClipboardPersistence {
+    struct SyncPlan: Sendable {
+        var uploads = [UUID]()
+        var removals = [UUID]()
+        var downloads = Set<UUID>()
+    }
+
+    func syncPlan(in folder: UUID, candidates: [UUID] = []) throws -> SyncPlan {
+        var plan = SyncPlan()
+        let database = try openDatabase()
+        try database.query("""
+            SELECT e.id, i.id IS NULL
+            FROM sync_events e LEFT JOIN items i ON e.item_id = i.id
+            WHERE e.folder = ? AND (e.uploaded = 0 OR i.id IS NULL)
+            """, [.text(folder.uuidString)]) { row in
+            guard let id = UUID(uuidString: ClipboardDatabase.text(row, 0)) else { return }
+            if ClipboardDatabase.int(row, 1) != 0 { plan.removals.append(id) }
+            else { plan.uploads.append(id) }
+        }
+        // Only look up files still present, regardless of how many events were
+        // previously consumed, removed by retention, or seen in other folders.
+        plan.downloads = Set(candidates)
+        for start in stride(from: 0, to: candidates.count, by: 500) {
+            try Task.checkCancellation()
+            let ids = candidates[start..<min(start + 500, candidates.count)]
+            let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+            try database.query("SELECT id FROM sync_events WHERE id IN (" + placeholders + ")",
+                               ids.map { .text($0.uuidString) }) { row in
+                if let id = UUID(uuidString: ClipboardDatabase.text(row, 0)) { plan.downloads.remove(id) }
+            }
+        }
+        return plan
+    }
+
+    func outgoingRecord(_ id: UUID, deviceID: UUID, skipPasswords: Bool) throws -> ClipboardSyncRecord? {
+        var result: ClipboardSyncRecord?
+        var skipped = false
+        try openDatabase().query("""
+            SELECT i.payload, e.copied_at FROM sync_events e
+            JOIN items i ON i.id = e.item_id WHERE e.id = ? AND e.uploaded = 0
+            """, [.text(id.uuidString)]) { row in
+            let item = try JSONDecoder().decode(ClipboardItem.self, from: ClipboardDatabase.data(row, 0))
+            guard ClipboardSyncRecord.canSend(item, skipPasswords: skipPasswords) else {
+                skipped = true
+                return
+            }
+            result = ClipboardSyncRecord(
+                copiedAt: Date(timeIntervalSinceReferenceDate: ClipboardDatabase.real(row, 1)),
+                source: item.source, deviceID: deviceID,
+                text: item.image == nil ? item.content : nil, image: try item.image.map { try imageData($0) },
+                isConcealed: item.isConcealed)
+        }
+        // If filtering changed while offline, never replay a skipped upload later.
+        if skipped { try didRemoveUpload(id) }
+        return result
+    }
+
+    func didUpload(_ id: UUID) throws {
+        try openDatabase().execute("""
+            UPDATE sync_events SET uploaded = 1, copied_at = NULL WHERE id = ?
+            """, [.text(id.uuidString)])
+    }
+
+    func didRemoveUpload(_ id: UUID) throws {
+        try openDatabase().execute("""
+            UPDATE sync_events SET folder = NULL, item_id = NULL, copied_at = NULL WHERE id = ?
+            """, [.text(id.uuidString)])
+    }
+
+    // Import through the same image validation, deduplication, OCR and retention paths
+    // as local copies. No pasteboard write, local copy event or new upload is generated.
+    func receive(_ record: ClipboardSyncRecord, id: UUID, skipPasswords: Bool, excludedApps: Set<String>) throws -> ClipboardItem? {
+        let database = try openDatabase()
+        let key = [ClipboardDatabase.Value.text(id.uuidString)]
+        try Task.checkCancellation()
+        guard try database.integer("SELECT COUNT(*) FROM sync_events WHERE id = ?", key) == 0 else { return nil }
+        let history = try settings(in: database)
+        guard !history.isPaused else { return nil }
+        let limits = history.retention ?? .default
+        var importedImage: ClipboardItem?
+        defer {
+            if let importedImage {
+                pendingImages[importedImage.id] = nil
+                try? cleanImages()
+            }
+        }
+        var saved: ClipboardItem?
+        try database.transaction {
+            try database.execute("INSERT INTO sync_events(id) VALUES(?)", key)
+            guard record.source.name.utf8.count <= 1_024, (record.source.bundleIdentifier?.utf8.count ?? 0) <= 1_024,
+                  record.copiedAt.timeIntervalSinceNow <= 300,
+                  record.copiedAt >= Date.distantPast,
+                  !excludedApps.contains(record.source.bundleIdentifier?.lowercased() ?? "") else { return }
+            if let days = limits.maximumAgeDays, record.copiedAt.timeIntervalSinceNow < -Double(days) * 86_400 { return }
+            var item: ClipboardItem
+            switch (record.text, record.image) {
+            case (let text?, nil):
+                guard text.utf8.count <= ClipboardLimits.imageBytes, text.dropFirst(limits.maximumTextCharacters).isEmpty,
+                      text.utf8.count <= (limits.maximumTextBytes ?? Int.max),
+                      text.contains(where: { !$0.isWhitespace }) else { return }
+                item = ClipboardItem.text(text, source: record.source, at: record.copiedAt)
+                item.isConcealed = record.isConcealed
+            case (nil, let data?):
+                guard record.isConcealed != true else { return }
+                do {
+                    item = try importImage(data, source: record.source, at: record.copiedAt)
+                    importedImage = item
+                } catch ClipboardStorageError.imageBudget { return }
+            default: throw ClipboardSyncError.invalidRecord
+            }
+            guard try database.integer("SELECT COUNT(*) FROM items WHERE fingerprint = ? AND copied_at >= ?",
+                                       [.text(item.fingerprint), .real(item.copiedAt.timeIntervalSinceReferenceDate)]) == 0
+            else { return }
+            item.deviceID = record.deviceID
+            try Task.checkCancellation()
+            saved = try upsert(item, in: database, isCapture: true, skipIncomingPasswords: skipPasswords)
+            if saved != nil { try enforceLimits(in: database) }
+        }
+        if saved != nil { try didCommit(in: database) }
+        return saved
     }
 }

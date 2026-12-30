@@ -11,6 +11,7 @@ struct ShortcutSettingsView: View {
     @Bindable var loginItem: LoginItemPreferences
     @Bindable var imageSavePreferences: ClipboardImageSavePreferences
     var onChooseImageSaveFolder: () -> Void = {}
+    var onChooseSyncFolder: () -> Void = {}
     var onChooseExcludedApps: () -> Void = {}
     var onClose: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -28,6 +29,7 @@ struct ShortcutSettingsView: View {
     // Keep edits and deletion confirmations alive when a search hides the corresponding rows.
     @State private var draft = HistoryRetentionDraft(.default)
     @State private var focusedField: SettingsItem?
+    @State private var deviceNameDraft: String?
     @State private var confirmation: ClipboardRetentionPlan?
     @State private var impactChanged = false
 
@@ -38,7 +40,9 @@ struct ShortcutSettingsView: View {
     var body: some View {
         let results = navigation.results(
             excludedApps: store.captureFilters.excludedApps,
-            folderName: navigation.isSearching ? imageSavePreferences.directoryURL?.lastPathComponent : nil
+            folderName: navigation.isSearching ? imageSavePreferences.directoryURL?.lastPathComponent : nil,
+            syncFolderName: store.syncPreferences.folder?.name,
+            deviceName: store.syncPreferences.isEnabled ? store.syncPreferences.displayName : nil
         )
         let showsImageSearch = results.sections.contains { $0.id == .imageSearch }
         VStack(spacing: 0) {
@@ -84,7 +88,9 @@ struct ShortcutSettingsView: View {
         }
         .onKeyPress(.upArrow) { moveCategory(-1, results: results) }
         .onKeyPress(.downArrow) { moveCategory(1, results: results) }
-        .onChange(of: focusedField) {
+        .onDisappear { saveDeviceName() }
+        .onChange(of: focusedField) { previous, _ in
+            if previous == .sync { saveDeviceName() }
             if focusedField != nil { searchFocused = false }
         }
         .onChange(of: searchFocused) {
@@ -127,6 +133,7 @@ struct ShortcutSettingsView: View {
     }
 
     private func requestClose() {
+        saveDeviceName()
         if !store.isLoading && draft.settings != store.retentionSettings {
             showsDiscardConfirmation = true
         } else {
@@ -171,7 +178,7 @@ struct ShortcutSettingsView: View {
                     presentedPicker = nil
                     navigation.search(text)
                 }
-            ), isFocused: $searchFocused, label: "Search settings", searchPrompt: "Search settings…")
+            ), isFocused: $searchFocused, label: "Search settings", placeholder: "Search settings…")
             .accessibilityIdentifier("settingsSearch")
             if navigation.query?.isEmpty == false {
                 Button {
@@ -404,7 +411,7 @@ struct ShortcutSettingsView: View {
     @ViewBuilder
     private func settingRow(_ item: SettingsItem) -> some View {
         switch item {
-        case .login, .preview, .filter, .folder:
+        case .login, .sync, .preview, .filter, .folder:
             generalRow(item)
         #if PASKET_DIRECT
         case .updates:
@@ -483,6 +490,7 @@ struct ShortcutSettingsView: View {
     private func generalRow(_ item: SettingsItem) -> some View {
         let symbol = switch item {
         case .login: "power"
+        case .sync: "icloud"
         case .preview: "rectangle.split.2x1"
         case .filter: "line.3.horizontal.decrease"
         default: "folder"
@@ -521,6 +529,8 @@ struct ShortcutSettingsView: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("startAtLoginError")
                     }
+                case .sync:
+                    syncControls
                 case .preview:
                     SettingsToggleRow(
                         title: item.rawValue,
@@ -544,6 +554,66 @@ struct ShortcutSettingsView: View {
                 default: EmptyView()
                 }
             }
+        }
+    }
+
+    private func saveDeviceName() {
+        guard let deviceNameDraft else { return }
+        store.syncPreferences.setCustomDeviceName(deviceNameDraft)
+        self.deviceNameDraft = nil
+    }
+
+    @ViewBuilder
+    private var syncControls: some View {
+        let sync = store.syncPreferences
+        let passwordDetail = store.captureFilters.skipPasswords
+            ? "Skip Passwords is on. This Mac skips confidential text and detected passwords in both directions."
+            : "Skip Passwords is off. Confidential text and detected passwords sync in full, even when masked."
+        SettingsToggleRow(
+            title: SettingsItem.sync.rawValue,
+            detail: "Sync new text, links, email addresses, and images through a private iCloud Drive folder. \(passwordDetail)",
+            isOn: Binding(get: { sync.isEnabled }, set: { enabled in
+                if enabled && sync.folder == nil { onChooseSyncFolder() }
+                else { sync.setEnabled(enabled) }
+            }),
+            accessibilityIdentifier: "iCloudSync"
+        )
+        if sync.isEnabled {
+            SettingsControlRow(title: "iCloud Drive Folder", detail: sync.folder?.name) {
+                Button("Change…", action: onChooseSyncFolder)
+                    .buttonStyle(PasketButtonStyle())
+                    .accessibilityLabel("Change iCloud Drive folder")
+                    .accessibilityIdentifier("chooseSyncFolder")
+            }
+            if store.isPaused {
+                Text("Sync resumes when you resume collection.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            } else if let error = store.syncError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("iCloudSyncError")
+                Button("Retry") { Task { await store.syncNow() } }
+                    .buttonStyle(PasketButtonStyle())
+                    .accessibilityIdentifier("retrySync")
+            }
+            Divider().opacity(0.35)
+            SettingsControlRow(title: "Device Name",
+                               detail: "Other Macs show this name on new and past copies. Clear it to use this Mac’s computer name.") {
+                SettingsTextField(text: Binding(
+                    get: { deviceNameDraft ?? sync.customDeviceName },
+                    set: { deviceNameDraft = $0 }
+                ), isFocused: fieldFocus(.sync), label: "Device Name",
+                   placeholder: sync.systemDeviceName)
+                    .accessibilityIdentifier("iCloudSyncDeviceName")
+                    .settingsInput(isFocused: focusedField == .sync) { focusedField = .sync }
+            }
+            Text("Synced copies appear in history and leave your clipboard unchanged. Pasket skips copies marked as coming from Universal Clipboard.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -592,14 +662,14 @@ struct ShortcutSettingsView: View {
             case .mask:
                 SettingsToggleRow(
                     title: item.rawValue,
-                    detail: "Show passwords as abc***xyz in history, pins, and the paste queue. Pasket stores the full text on this Mac and pastes it unchanged.",
+                    detail: "Show passwords as abc***xyz in history, pins, and the paste queue. Masking only changes what you see. Pasting and iCloud sync use the original text.",
                     isOn: $filters.maskPasswords,
                     accessibilityIdentifier: "maskPasswords"
                 )
             case .skip:
                 SettingsToggleRow(
                     title: item.rawValue,
-                    detail: "Skip new text marked as confidential or detected as a possible password. Existing entries stay in history.",
+                    detail: "Skip new confidential text and detected passwords when collecting, sending, or receiving copies. Existing entries stay in history and iCloud Drive.",
                     isOn: $filters.skipPasswords,
                     accessibilityIdentifier: "skipLikelyPasswords"
                 )
@@ -1016,6 +1086,13 @@ struct ShortcutSettingsView: View {
         return "\(mib.formatted(.number.precision(.fractionLength(0...1)))) MiB"
     }
 
+    private func fieldFocus(_ field: SettingsItem) -> Binding<Bool> {
+        Binding(get: { focusedField == field }, set: { focused in
+            if focused { focusedField = field }
+            else if focusedField == field { focusedField = nil }
+        })
+    }
+
     private func limitRow(_ field: SettingsItem, detail: String, value: Binding<HistoryLimitDraft>,
                           unit: String, allowsUnlimited: Bool = true) -> some View {
         let title = field.rawValue
@@ -1024,13 +1101,7 @@ struct ShortcutSettingsView: View {
             SettingsLabel(title: title, detail: detail)
             Spacer(minLength: 0)
             HStack(spacing: 6) {
-                SettingsTextField(text: value.number, isFocused: Binding(
-                    get: { focusedField == field },
-                    set: { focused in
-                        if focused { focusedField = field }
-                        else if focusedField == field { focusedField = nil }
-                    }
-                ), label: title)
+                SettingsTextField(text: value.number, isFocused: fieldFocus(field), label: title)
                 Button { focusedField = field } label: {
                     Text(unit)
                         .font(.system(size: 11))
@@ -1043,21 +1114,7 @@ struct ShortcutSettingsView: View {
                 .focusable(false)
                 .accessibilityLabel("Edit \(title.lowercased())")
             }
-            .padding(.horizontal, 8)
-            .frame(width: 108, height: 26)
-            .background {
-                Button { focusedField = field } label: {
-                    PasketShape.control.fill(.primary.opacity(0.035))
-                }
-                .buttonStyle(.plain)
-                .focusable(false)
-                .accessibilityHidden(true)
-            }
-            .overlay {
-                PasketShape.control
-                    .strokeBorder(isFocused ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.1))
-                    .allowsHitTesting(false)
-            }
+            .settingsInput(isFocused: isFocused, width: 108) { focusedField = field }
             .opacity(value.wrappedValue.unlimited ? 0.35 : 1)
             .disabled(value.wrappedValue.unlimited)
             HStack {
@@ -1881,6 +1938,26 @@ private struct AccentColorSwatchButtonStyle: ButtonStyle {
             .onHover { isHovered = $0 }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isInteracting)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
+private extension View {
+    func settingsInput(isFocused: Bool, width: CGFloat? = nil, focus: @escaping () -> Void) -> some View {
+        padding(.horizontal, 8)
+            .frame(width: width, height: 26)
+            .background {
+                Button(action: focus) {
+                    PasketShape.control.fill(.primary.opacity(0.035))
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .accessibilityHidden(true)
+            }
+            .overlay {
+                PasketShape.control
+                    .strokeBorder(isFocused ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.1))
+                    .allowsHitTesting(false)
+            }
     }
 }
 

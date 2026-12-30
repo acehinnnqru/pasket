@@ -5,6 +5,7 @@ extension NSPasteboard.PasteboardType {
     static let gifImage = Self(UTType.gif.identifier)
     static let concealed = Self("org.nspasteboard.ConcealedType")
     fileprivate static let sourceApp = Self("org.nspasteboard.source")
+    fileprivate static let remoteClipboard = Self("com.apple.is-remote-clipboard")
 }
 
 private extension ClipboardSource {
@@ -36,6 +37,7 @@ final class ClipboardMonitor {
     var onCapture: ((ClipboardCapture) -> Void)?
     var onNotice: ((String) -> Void)?
     var onAccessChange: ((Bool) -> Void)?
+    var skipsUniversalClipboard = false
     var maximumTextCharacters = ClipboardRetention.defaultMaximumTextCharacters
     private let pasteboard: NSPasteboard
     private let filters: ClipboardCaptureFilters
@@ -107,6 +109,9 @@ final class ClipboardMonitor {
         let source = lastExternalSource
         guard !wasExcluded, !filters.excludesApp(source.bundleIdentifier),
               let types = pasteboard.types, Self.excludedTypes.isDisjoint(with: types) else { return }
+        // Check before requesting any promised data. Reading it can initiate a Handoff transfer
+        // and attribute the other device's copy to the foreground app on this Mac.
+        guard !skipsUniversalClipboard || !types.contains(.remoteClipboard) else { return }
         let isConcealed = !Self.concealedTypes.isDisjoint(with: types)
         // Only text can be masked. Never fall through to an unmasked image or file representation.
         if isConcealed {

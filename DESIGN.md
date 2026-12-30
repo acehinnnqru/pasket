@@ -32,7 +32,7 @@ when the change belongs to every instance; avoid copying its implementation into
 | `ClipboardMenuSurface` | [ContentView.swift](pasket/ContentView.swift) | Custom menu material, outline, shadow, and opening transition |
 | `SettingsToggleRow` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings switch size, alignment, title, and explanation |
 | `SettingsControlRow`, `SettingsLabel` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings title and explanation layout for switches, pickers, shortcuts, and limits |
-| `SettingsTextField` | [SettingsTextField.swift](pasket/SettingsTextField.swift) | Native search and numeric-input editing and focus, using the Settings window's compatible field editor |
+| `SettingsTextField` | [SettingsTextField.swift](pasket/SettingsTextField.swift) | Native search, device-name and numeric-input editing and focus, using the Settings window's compatible field editor |
 | `SettingsSectionHeader`, `SettingsCard` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Settings headings and cards in setup and sheets |
 | `ShortcutKeycap`, `ShortcutKeycaps` | [ShortcutSettingsView.swift](pasket/ShortcutSettingsView.swift) | Individual keycaps and keyboard shortcut groups |
 
@@ -296,8 +296,11 @@ reducing label sizes. Shortcut buttons retain their 22-point keycaps and grow to
 with this padding. Native inline checkboxes also use the small control size; Settings
 header controls retain their regular geometry.
 
-History-limit inputs are 108 by 26, with 8-point horizontal padding, regular-weight
-13-point monospaced values, and the existing 11-point units. Leave 8 points between the input
+Device names and history limits share the `settingsInput` outline, 26-point height
+and 8-point horizontal padding. The device name uses the available width and the
+same 13-point system font and left alignment as search to accommodate longer names.
+History-limit inputs are 108 points wide, with regular-weight
+13-point monospaced values and the existing 11-point units. Leave 8 points between the input
 and its 88-point Unlimited column. This lets the explanation wrap without shifting controls.
 Reserve the Unlimited column on the per-copy text length row to align its input with the
 retention inputs.

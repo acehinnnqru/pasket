@@ -158,6 +158,40 @@ struct SettingsFieldEditorTests {
         #expect(orderedFields[2].currentEditor() == nil)
     }
 
+    @Test func searchUsesTheSharedEditorAndKeepsItsFieldWidth() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 226, height: 28),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let delegate = EditorWindowDelegate()
+        window.delegate = delegate
+        let model = HostedSettingsInputs()
+        model.values = [""]
+        let hosting = NSHostingView(rootView: HostedSettingsInputsView(model: model, searchPrompt: "Search settings…"))
+        window.contentView = hosting
+        await settle(hosting)
+        let field = try #require(editableFields(in: hosting).first)
+        #expect(field.alignment == .left)
+        #expect(field.placeholderString == "Search settings…")
+        #expect(!field.isBordered && !field.drawsBackground)
+        model.focus = 0
+        await settle(hosting)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        #expect(editor.textLayoutManager == nil)
+        let emptyWidth = field.frame.width
+        let query = String(repeating: "图片 image ", count: 12)
+        editor.string = query
+        editor.didChangeText()
+        await settle(hosting)
+        #expect(model.values[0] == query)
+        #expect(field.frame.width == emptyWidth)
+        model.values[0] = ""
+        await settle(hosting)
+        #expect(editor.string.isEmpty)
+        #expect(field.currentEditor() === editor)
+    }
+
     private func editableFields(in view: NSView) -> [NSTextField] {
         let fields = view.subviews.flatMap { editableFields(in: $0) }
         guard let field = view as? NSTextField, field.isEditable else { return fields }
@@ -200,6 +234,7 @@ struct SettingsFieldEditorTests {
 
 private struct HostedSettingsInputsView: View {
     let model: HostedSettingsInputs
+    var searchPrompt: String?
 
     var body: some View {
         VStack {
@@ -210,9 +245,9 @@ private struct HostedSettingsInputsView: View {
                         if focused { model.focus = index }
                         else if model.focus == index { model.focus = nil }
                     }),
-                    label: "History limit \(index)"
+                    label: searchPrompt ?? "History limit \(index)", searchPrompt: searchPrompt
                 )
-                .frame(width: 108, height: 26)
+                .frame(width: searchPrompt == nil ? 108 : 226, height: 26)
                 .disabled(model.disabledIndex == index)
             }
         }

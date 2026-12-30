@@ -23,13 +23,25 @@ enum PasketWindowIcon: View {
     }
 }
 
-struct PasketWindowHeader: View {
+struct PasketWindowHeader<Accessory: View>: View {
     let icon: PasketWindowIcon
     let title: String
-    let subtitle: String
+    let subtitle: String?
     let dragIdentifier: String
     let closeLabel: String
     let onClose: () -> Void
+    let accessory: Accessory
+
+    init(icon: PasketWindowIcon, title: String, subtitle: String? = nil, dragIdentifier: String,
+         closeLabel: String, onClose: @escaping () -> Void, @ViewBuilder accessory: () -> Accessory = { EmptyView() }) {
+        self.icon = icon
+        self.title = title
+        self.subtitle = subtitle
+        self.dragIdentifier = dragIdentifier
+        self.closeLabel = closeLabel
+        self.onClose = onClose
+        self.accessory = accessory()
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -38,19 +50,25 @@ struct PasketWindowHeader: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
                         .font(.system(size: 16, weight: .medium))
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: 0)
             }
             .padding(.leading, 18)
             .padding(.vertical, 12)
+            .frame(height: subtitle == nil ? 54 : nil)
             .overlay { PasketWindowDragRegion() }
             .help("Drag the header to move \(title)")
             .accessibilityIdentifier(dragIdentifier)
-            PasketCloseButton(title: closeLabel, help: "Close \(title) (Esc)", action: onClose)
-                .keyboardShortcut("w", modifiers: .command)
+            HStack(spacing: 6) {
+                accessory
+                PasketCloseButton(title: closeLabel, help: "Close \(title) (Esc)", action: onClose)
+                    .keyboardShortcut("w", modifiers: .command)
+            }
         }
         .padding(.trailing, 14)
     }

@@ -1446,7 +1446,7 @@ final class ClipboardStore {
 
     private func presentPasswordHintIfNeeded() {
         guard isPresented, !isDebugMode, captureFilters.takePasswordHint() else { return }
-        toasts.show("History stores the full text on this Mac. Masking only changes what you see. You can skip future passwords in Filter Settings.",
+        toasts.show("History stores the full text on this Mac. Masking only changes what you see. You can skip future passwords in Settings → Privacy.",
                     source: .password, title: "Possible Password Detected", style: .warning, action: .reviewHistory)
     }
 

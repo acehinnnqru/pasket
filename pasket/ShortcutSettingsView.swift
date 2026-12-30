@@ -14,73 +14,98 @@ struct ShortcutSettingsView: View {
     var onChooseExcludedApps: () -> Void = {}
     var onClose: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @State private var focusedHistoryField: HistoryLimitField?
+    @Environment(\.pasketReduceMotion) private var reduceMotion
+    @State private var navigation = SettingsNavigation()
+    @State private var searchFocused = false
+    @State private var highlightedResult: SettingsItem?
     @State private var presentedPicker: SettingsPicker?
     @State private var showsKeymaps = false
+    @State private var showsDiscardConfirmation = false
+    #if PASKET_DIRECT
+    @State private var showsUpdates = false
+    #endif
+
+    // Keep edits and deletion confirmations alive when a search hides the corresponding rows.
+    @State private var draft = HistoryRetentionDraft(.default)
+    @State private var focusedField: SettingsItem?
+    @State private var confirmation: ClipboardRetentionPlan?
+    @State private var impactChanged = false
 
     private enum SettingsPicker: Equatable {
         case typeFilter, appearance, motion
     }
 
     var body: some View {
+        let results = navigation.results(
+            excludedApps: store.captureFilters.excludedApps,
+            folderName: navigation.isSearching ? imageSavePreferences.directoryURL?.lastPathComponent : nil
+        )
+        let showsImageSearch = results.sections.contains { $0.id == .imageSearch }
         VStack(spacing: 0) {
             header
-            Divider().opacity(0.5)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    generalSection
-                    filterSettingsSection
-                    keyboardShortcutsSection
-                    historyPanelSection
-                    ImageTextSearchSettingsView(store: store)
-                    HistoryRetentionSettingsView(store: store, focusedField: $focusedHistoryField)
-
-                    if let error = shortcuts.errorMessage {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("shortcutSettingsError")
-                    }
-
-                    appearanceSection
-                    accentColorSection
-                    dockIconSection
-                    #if PASKET_DIRECT
-                    UpdateSettingsView(updates: .shared)
-                    #endif
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 16)
-                .controlSize(.small)
+            HStack(spacing: 0) {
+                sidebar(results)
+                Divider().opacity(0.5)
+                settingsContent(results)
             }
-            Divider().opacity(0.5)
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle")
-                Text("Shortcuts save only after confirmation.")
-                Spacer()
-                Text("Pasket \(AppVersion.current.displayString)")
-                    .accessibilityLabel("Pasket version \(AppVersion.current.displayString)")
-                    .accessibilityIdentifier("settingsAppVersion")
-            }
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
+            footer(results)
         }
         .frame(width: 600, height: 520)
         .modifier(PasketSurface())
         .modifier(PasketPickerOverlay())
         .onAppear { loginItem.refresh() }
+        .task(id: showsImageSearch) {
+            if showsImageSearch { await store.refreshImageOCRStatus() }
+        }
+        .task(id: highlightedResult) {
+            guard !navigation.isSearching, highlightedResult != nil else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { highlightedResult = nil }
+        }
+        .onChange(of: store.isLoading, initial: true) {
+            if !store.isLoading { draft = HistoryRetentionDraft(store.retentionSettings) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginItem.refresh()
         }
         .background {
-            SettingsFocusDismissal { focusedHistoryField = nil }
+            SettingsFocusDismissal {
+                focusedField = nil
+                searchFocused = false
+            }
         }
-        .onWindowEscape(enabled: !shortcuts.isRecording) {
+        .onWindowEscape(enabled: !shortcuts.isRecording && !showsDiscardConfirmation) {
             if presentedPicker != nil { presentedPicker = nil }
-            else { onClose() }
+            else if navigation.query != nil { exitSearch() }
+            else { requestClose() }
+        }
+        .background {
+            ShortcutEventMonitor { handleKey($0, results: results) }
+        }
+        .onKeyPress(.upArrow) { moveCategory(-1, results: results) }
+        .onKeyPress(.downArrow) { moveCategory(1, results: results) }
+        .onChange(of: focusedField) {
+            if focusedField != nil { searchFocused = false }
+        }
+        .onChange(of: searchFocused) {
+            if searchFocused {
+                focusedField = nil
+            } else if navigation.query != nil {
+                highlightedResult = nil
+                if !navigation.isSearching { navigation.search(nil) }
+            }
+        }
+        .alert("Discard changes to history limits?", isPresented: $showsDiscardConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Discard", role: .destructive, action: onClose)
+        } message: {
+            Text("Your saved limits will stay in effect.")
+        }
+        .sheet(isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })) {
+            if let plan = confirmation {
+                confirmationSheet(plan)
+                    .presentationBackground(.clear)
+            }
         }
         .sheet(isPresented: $showsKeymaps) {
             HistoryKeymapView(shortcuts: shortcuts)
@@ -93,63 +118,487 @@ struct ShortcutSettingsView: View {
             ShortcutRecordingView(shortcuts: shortcuts)
                 .presentationBackground(.clear)
         }
+        #if PASKET_DIRECT
+        .sheet(isPresented: $showsUpdates) {
+            UpdateSettingsView(updates: .shared)
+                .presentationBackground(.clear)
+        }
+        #endif
+    }
+
+    private func requestClose() {
+        if !store.isLoading && draft.settings != store.retentionSettings {
+            showsDiscardConfirmation = true
+        } else {
+            onClose()
+        }
     }
 
     private var header: some View {
         PasketWindowHeader(icon: .symbol("gearshape"), title: "Settings",
-                           subtitle: "Make Pasket feel like second nature.",
-                           dragIdentifier: "settingsWindowDragArea", closeLabel: "Close settings", onClose: onClose)
-    }
-
-    private var generalSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SettingsSectionHeader(title: "General")
-            VStack(alignment: .leading, spacing: 12) {
-                SettingsToggleRow(
-                    title: "Start at Login",
-                    detail: "Automatically start Pasket when you log in to your Mac.",
-                    isOn: Binding(
-                        get: { loginItem.isEnabled },
-                        set: { loginItem.setEnabled($0) }
-                    ),
-                    accessibilityIdentifier: "startAtLogin"
-                )
-                if loginItem.requiresApproval {
-                    Text("Allow Pasket in System Settings to enable Start at Login.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Open System Settings…") { loginItem.openSystemSettings() }
-                        .buttonStyle(PasketButtonStyle())
-                }
-                if let error = loginItem.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("startAtLoginError")
+                           dragIdentifier: "settingsWindowDragArea", closeLabel: "Close settings", onClose: requestClose) {
+            ZStack(alignment: .trailing) {
+                if navigation.query == nil {
+                    Button(action: openSearch) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14, weight: .medium))
+                            .frame(width: 14, height: 16)
+                    }
+                    .buttonStyle(PasketButtonStyle())
+                    .accessibilityLabel("Search settings")
+                    .accessibilityIdentifier("openSettingsSearch")
+                    .help("Search settings (⌘F)")
+                } else {
+                    searchField
+                        .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .modifier(SettingsCard())
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: navigation.query != nil)
         }
     }
 
-    private var filterSettingsSection: some View {
-        @Bindable var filters = store.captureFilters
-        return VStack(alignment: .leading, spacing: 10) {
-            SettingsSectionHeader(title: "Filter Settings")
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13))
+                .foregroundStyle(searchFocused ? Color.accentColor : .secondary)
+                .accessibilityHidden(true)
+            SettingsTextField(text: Binding(
+                get: { navigation.query ?? "" },
+                set: { text in
+                    guard navigation.query != nil, text != navigation.query else { return }
+                    highlightedResult = nil
+                    presentedPicker = nil
+                    navigation.search(text)
+                }
+            ), isFocused: $searchFocused, label: "Search settings", searchPrompt: "Search settings…")
+            .accessibilityIdentifier("settingsSearch")
+            if navigation.query?.isEmpty == false {
+                Button {
+                    highlightedResult = nil
+                    navigation.search("")
+                    searchFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(PasketButtonStyle())
+                .controlSize(.small)
+                .accessibilityLabel("Clear search")
+                .accessibilityIdentifier("clearSettingsSearch")
+            }
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, navigation.query?.isEmpty == true ? 9 : 0)
+        .frame(width: 226, height: 28)
+        .background(PasketShape.control.fill(.primary.opacity(0.05)))
+        .overlay {
+            PasketShape.control.strokeBorder(searchFocused ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.1))
+                .allowsHitTesting(false)
+        }
+        .padding(.trailing, 4)
+    }
+
+    private func openSearch() {
+        presentedPicker = nil
+        focusedField = nil
+        if navigation.query == nil { navigation.search("") }
+        searchFocused = true
+    }
+
+    private func exitSearch() {
+        searchFocused = false
+        focusedField = nil
+        highlightedResult = nil
+        navigation.search(nil)
+    }
+
+    private func handleKey(_ event: NSEvent, results: SettingsNavigation.Results) -> Bool {
+        guard !shortcuts.isRecording, !showsDiscardConfirmation else { return false }
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let editor = event.window?.firstResponder as? NSTextView
+        if editor?.hasMarkedText() == true { return false }
+        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
+            if searchFocused { editor?.selectAll(nil) }
+            else { openSearch() }
+            return true
+        }
+        guard flags.isEmpty else { return false }
+        guard presentedPicker == nil, focusedField == nil else { return false }
+        if searchFocused, event.keyCode == kVK_Return, let item = highlightedResult ?? results.items.first,
+           navigation.isSearching {
+            // Reveal the full group when the user wants to see a match in context.
+            if let group = results.sections.first(where: { $0.items.contains(item) }) {
+                exitSearch()
+                navigation.select(group.id.category)
+                highlightedResult = item
+            }
+            return true
+        }
+        guard event.keyCode == kVK_UpArrow || event.keyCode == kVK_DownArrow else { return false }
+        let step = event.keyCode == kVK_DownArrow ? 1 : -1
+        if searchFocused && navigation.isSearching {
+            let items = results.items
+            guard !items.isEmpty else { return true }
+            let index = highlightedResult.flatMap { items.firstIndex(of: $0) } ?? (step == 1 ? -1 : 0)
+            highlightedResult = items[(index + step + items.count) % items.count]
+            return true
+        }
+        // A focused SwiftUI control gets first refusal (Down opens a picker).
+        // Handle the unfocused window and the native search editor here.
+        guard searchFocused || !(event.window?.firstResponder is NSView) else { return false }
+        return moveCategory(step, results: results) == .handled
+    }
+
+    private func moveCategory(_ step: Int, results: SettingsNavigation.Results) -> KeyPress.Result {
+        guard presentedPicker == nil, focusedField == nil, !shortcuts.isRecording else { return .ignored }
+        let choices: [SettingsCategory?] = navigation.isSearching
+            ? [nil] + SettingsCategory.allCases.filter { results.counts[$0] != nil }
+            : SettingsCategory.allCases
+        let index = choices.firstIndex(of: results.selected) ?? 0
+        select(choices[(index + step + choices.count) % choices.count])
+        return .handled
+    }
+
+    private func select(_ category: SettingsCategory?) {
+        focusedField = nil
+        searchFocused = false
+        highlightedResult = nil
+        presentedPicker = nil
+        navigation.select(category)
+    }
+
+    private func sidebar(_ results: SettingsNavigation.Results) -> some View {
+        VStack(spacing: 3) {
+            if navigation.isSearching {
+                categoryButton(nil, selected: results.selected == nil, count: results.total)
+                Divider().opacity(0.5).padding(.horizontal, 9).padding(.vertical, 3)
+            }
+            ForEach(SettingsCategory.allCases, id: \.self) { category in
+                categoryButton(category, selected: results.selected == category,
+                               count: navigation.isSearching ? results.counts[category, default: 0] : nil)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(8)
+        .frame(width: 160)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Settings categories")
+    }
+
+    private func categoryButton(_ category: SettingsCategory?, selected: Bool, count: Int?) -> some View {
+        let title = category?.rawValue ?? "All Results"
+        let unsaved = category == .history && hasChanges
+        return Button { select(category) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: category?.symbol ?? "list.bullet")
+                    .font(.system(size: 14))
+                    .frame(width: 16)
+                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+                Text(title).font(.system(size: 13, weight: selected ? .medium : .regular))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if unsaved {
+                    Circle().fill(.orange).frame(width: 6, height: 6)
+                }
+                if let count {
+                    Text(count.formatted()).font(.system(size: 11)).monospacedDigit()
+                        .foregroundStyle(selected ? Color.accentColor : .secondary)
+                }
+            }
+            .frame(minHeight: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PasketButtonStyle(isActive: selected))
+        .disabled(category != nil && count == 0)
+        .accessibilityLabel(title)
+        .accessibilityValue([count.map { "\($0) matches" }, unsaved ? "Unsaved changes" : nil]
+            .compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityIdentifier("settingsCategory\(category?.rawValue ?? "All")")
+    }
+
+    private func settingsContent(_ results: SettingsNavigation.Results) -> some View {
+        SettingsScrollView(category: navigation.category, terms: navigation.terms, scope: results.selected,
+                           highlighted: highlightedResult) {
+            VStack(alignment: .leading, spacing: navigation.isSearching ? 12 : 24) {
+                ForEach(results.sections) { section in
+                    settingsSection(section, showCategory: results.selected == nil)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if results.sections.isEmpty {
+                ContentUnavailableView("No settings found", systemImage: "magnifyingglass",
+                                       description: Text("Try a different search term."))
+            }
+        }
+        .controlSize(.small)
+        .environment(\.settingsSearchTerms, navigation.terms)
+    }
+
+    private func settingsSection(_ section: SettingsNavigation.Section, showCategory: Bool) -> some View {
+        let group = section.id
+        return VStack(alignment: .leading, spacing: 0) {
+            SettingsSectionHeader(title: group.rawValue, category: showCategory ? group.category : nil,
+                                  showsUnsavedChanges: group == .limits && hasChanges)
+                .padding(.bottom, 6)
+
+            if group == .limits, store.needsRetentionReview {
+                Label("Review and apply your history limits to enable automatic cleanup. Existing history has been kept.",
+                      systemImage: "info.circle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(section.items, id: \.self) { item in
+                if item != section.items.first {
+                    Divider().opacity(0.35)
+                        .padding(.leading, group == .panel ? 38 : group == .shortcuts ? 28 : 0)
+                }
+                settingRow(item)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, group == .shortcuts ? 9 : 10)
+                    .background {
+                        if highlightedResult == item {
+                            PasketShape.control.fill(Color.accentColor.opacity(0.08))
+                                .padding(.horizontal, -8)
+                        }
+                    }
+                    .disabled((group == .limits && limitsDisabled) || (group == .imageSearch && imageSearchDisabled))
+                    .id(item)
+            }
+            sectionNotes(group)
+        }
+    }
+
+    @ViewBuilder
+    private func sectionNotes(_ group: SettingsGroup) -> some View {
+        switch group {
+        case .shortcuts:
+            if let error = shortcuts.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("shortcutSettingsError")
+            }
+        case .navigation:
+            if !navigation.isSearching { panelControls.padding(.top, 10) }
+        case .limits:
+            limitNotes
+        case .imageSearch:
+            if let error = store.imageOCRError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("imageTextSearchError")
+            }
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func settingRow(_ item: SettingsItem) -> some View {
+        switch item {
+        case .login, .preview, .filter, .folder:
+            generalRow(item)
+        #if PASKET_DIRECT
+        case .updates:
+            SettingsControlRow(title: item.rawValue, detail: "Automatic checks, installation and beta updates.") {
+                updatesButton
+            }
+        #endif
+        case .showHistory:
+            shortcutRow(.showHistory, description: "Global · Opens Timeline",
+                        icon: Image(nsImage: PasketMenuIcon.image))
+        case .openSettings:
+            shortcutRow(.openSettings, description: "History panel only", icon: Image(systemName: "gearshape"))
+        case .pin:
+            shortcutRow(.pin, description: "Keep selected items on screen", icon: Image(systemName: "pin"))
+        case .delete:
+            shortcutRow(.deleteSelectedItem, description: "History panel only · Optional", icon: Image(systemName: "trash"))
+        case .pasteNext:
+            shortcutRow(.pasteNext, description: "Paste one queued item · Optional", icon: Image(systemName: "text.insert"))
+        case .vim: vimRow
+        case .days, .items, .textCharacters, .text, .images, .recycle:
+            retentionRow(item)
+        case .ocr, .index: imageSearchRow(item)
+        case .mask, .skip, .excludedApps: privacyRow(item)
+        case .style, .motion, .accent, .showInDock, .dockColor: appearanceRow(item)
+        }
+    }
+
+    private func footer(_ results: SettingsNavigation.Results) -> some View {
+        HStack(spacing: 10) {
+            if navigation.isSearching {
+                let count = results.items.count
+                Text(count == 1 ? "1 setting" : "\(count) settings").monospacedDigit()
+                    .accessibilityIdentifier("settingsResultCount")
+            } else {
+                Text("Pasket \(AppVersion.current.displayString)")
+                    .accessibilityLabel("Pasket version \(AppVersion.current.displayString)")
+                    .accessibilityIdentifier("settingsAppVersion")
+            }
+            Spacer()
+            if results.showsLimits && (!navigation.isSearching || hasChanges) {
+                limitActions
+            } else if navigation.isSearching {
+                Button(action: exitSearch) {
+                    HStack(spacing: 6) {
+                        ShortcutKeycap(key: "esc")
+                        Text("Exit search")
+                    }
+                }
+                .buttonStyle(PasketButtonStyle())
+            } else if navigation.category == .shortcuts {
+                Text("Shortcuts save only after confirmation.")
+            } else {
+                Text("↑ ↓  Navigate").font(.system(size: 11))
+                #if PASKET_DIRECT
+                updatesButton
+                #endif
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .controlSize(.small)
+        .frame(height: 46)
+        .padding(.horizontal, 18)
+    }
+
+    #if PASKET_DIRECT
+    private var updatesButton: some View {
+        Button { showsUpdates = true } label: {
+            Label("Updates…", systemImage: "arrow.triangle.2.circlepath")
+        }
+        .buttonStyle(PasketButtonStyle())
+        .accessibilityIdentifier("openUpdateSettings")
+    }
+    #endif
+
+    private func generalRow(_ item: SettingsItem) -> some View {
+        let symbol = switch item {
+        case .login: "power"
+        case .preview: "rectangle.split.2x1"
+        case .filter: "line.3.horizontal.decrease"
+        default: "folder"
+        }
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .background(.primary.opacity(0.05), in: PasketShape.control)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 12) {
+                switch item {
+                case .login:
+                    SettingsToggleRow(
+                        title: item.rawValue,
+                        detail: "Open Pasket automatically when you log in.",
+                        isOn: Binding(
+                            get: { loginItem.isEnabled },
+                            set: { loginItem.setEnabled($0) }
+                        ),
+                        accessibilityIdentifier: "startAtLogin"
+                    )
+                    if loginItem.requiresApproval {
+                        Text("Allow Pasket in System Settings to enable Start at Login.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Open System Settings…") { loginItem.openSystemSettings() }
+                            .buttonStyle(PasketButtonStyle())
+                    }
+                    if let error = loginItem.errorMessage {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("startAtLoginError")
+                    }
+                case .preview:
+                    SettingsToggleRow(
+                        title: item.rawValue,
+                        detail: "Show a separate preview window when Timeline opens.",
+                        isOn: $appearance.keepTimelinePreviewOpen,
+                        accessibilityIdentifier: "keepTimelinePreviewOpen"
+                    )
+                case .filter:
+                    let detail = store.filterPreferences.memory.explanation
+                    SettingsControlRow(title: item.rawValue, detail: "\(detail) Search text clears each time you open history.") {
+                        PasketPicker(title: item.rawValue, selection: Binding<ClipboardFilterMemory>(
+                            get: { store.filterPreferences.memory },
+                            set: { store.filterPreferences.select($0) }
+                        ), isPresented: pickerPresentation(.typeFilter), options: ClipboardFilterMemory.allCases) { memory in
+                            memory.title
+                        }
+                        .accessibilityIdentifier("clipboardFilterMemory")
+                    }
+                case .folder:
+                    imageSaveFolderRow
+                default: EmptyView()
+                }
+            }
+        }
+    }
+
+    private var imageSaveFolderRow: some View {
+        let hasFolder = imageSavePreferences.hasSavedDirectory
+        let detail: String
+        if let directory = imageSavePreferences.directoryURL {
+            detail = "Save Image opens in \(directory.lastPathComponent)."
+        } else if hasFolder {
+            detail = "The saved folder is unavailable. Choose where Save Image opens."
+        } else {
+            detail = "Choose where Save Image opens."
+        }
+        return SettingsControlRow(title: SettingsItem.folder.rawValue, detail: detail) {
+            HStack(spacing: 6) {
+                if hasFolder {
+                    Button("Clear", action: imageSavePreferences.clearDirectory)
+                        .accessibilityLabel("Clear default image save folder")
+                        .accessibilityIdentifier("clearImageSaveFolder")
+                }
+                Button(action: onChooseImageSaveFolder) {
+                    Label(hasFolder ? "Change…" : "Choose Folder…", systemImage: "folder")
+                }
+                .buttonStyle(PasketButtonStyle(hasBackground: true))
+                .accessibilityLabel("Choose default image save folder")
+                .accessibilityIdentifier("chooseImageSaveFolder")
+            }
+            .buttonStyle(PasketButtonStyle())
+        }
+    }
+
+    private func pickerPresentation(_ picker: SettingsPicker) -> Binding<Bool> {
+        Binding(
+            get: { presentedPicker == picker },
+            set: { isPresented in
+                if isPresented { presentedPicker = picker }
+                else if presentedPicker == picker { presentedPicker = nil }
+            }
+        )
+    }
+
+    private func privacyRow(_ item: SettingsItem) -> some View {
+        @Bindable var filters = store.captureFilters
+        return VStack(alignment: .leading, spacing: 12) {
+            switch item {
+            case .mask:
                 SettingsToggleRow(
-                    title: "Mask Passwords",
+                    title: item.rawValue,
                     detail: "Show passwords as abc***xyz in history, pins, and the paste queue. Pasket stores the full text on this Mac and pastes it unchanged.",
                     isOn: $filters.maskPasswords,
                     accessibilityIdentifier: "maskPasswords"
                 )
-                Divider().opacity(0.35)
+            case .skip:
                 SettingsToggleRow(
-                    title: "Skip Passwords",
+                    title: item.rawValue,
                     detail: "Skip new text marked as confidential or detected as a possible password. Existing entries stay in history.",
                     isOn: $filters.skipPasswords,
                     accessibilityIdentifier: "skipLikelyPasswords"
@@ -158,9 +607,9 @@ struct ShortcutSettingsView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Divider().opacity(0.35)
+            case .excludedApps:
                 SettingsControlRow(
-                    title: "Excluded Apps",
+                    title: item.rawValue,
                     warning: "Pasket may still save items copied by excluded apps in the background. If you switch apps quickly, it may skip items from other apps. Choose Pause Collection before copying sensitive content."
                 ) {
                     Button("Add Apps…", action: onChooseExcludedApps)
@@ -177,300 +626,172 @@ struct ShortcutSettingsView: View {
                             .accessibilityIdentifier("removeExcludedApp.\(app.id)")
                     }
                 }
+            default: EmptyView()
             }
-            .padding(12)
-            .modifier(SettingsCard())
         }
     }
 
-    private var historyPanelSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SettingsSectionHeader(title: "History panel")
-            VStack(alignment: .leading, spacing: 12) {
-                SettingsToggleRow(
-                    title: "Vim mode",
-                    detail: "Open history in Normal mode with numbered rows and keyboard controls. Press \(shortcuts.historyKeymap[.insert]) to search and Esc to go back.",
-                    isOn: $shortcuts.vimModeEnabled,
-                    accessibilityIdentifier: "historyVimMode"
-                ) {
-                    if shortcuts.vimModeEnabled {
-                        Button {
-                            focusedHistoryField = nil
-                            showsKeymaps = true
-                        } label: {
-                            Label("Keymaps…", systemImage: "keyboard")
-                        }
-                        .buttonStyle(PasketButtonStyle(hasBackground: true))
-                        .accessibilityIdentifier("historyVimKeymaps")
-                        .help("Customize Vim mode shortcuts")
-                    }
+    @ViewBuilder
+    private func appearanceRow(_ item: SettingsItem) -> some View {
+        switch item {
+        case .style:
+            SettingsControlRow(title: item.rawValue, detail: appearance.appearance.explanation) {
+                PasketPicker(title: "Appearance", selection: Binding<AppearanceOption>(
+                    get: { appearance.appearance },
+                    set: { appearance.select($0) }
+                ), isPresented: pickerPresentation(.appearance), options: AppearanceOption.allCases) { option in
+                    option.title
                 }
-                Divider().opacity(0.35)
-                SettingsToggleRow(
-                    title: "Keep Timeline preview open",
-                    detail: "Show the selected item in a separate preview window whenever you open Timeline.",
-                    isOn: $appearance.keepTimelinePreviewOpen,
-                    accessibilityIdentifier: "keepTimelinePreviewOpen"
-                )
-                Divider().opacity(0.35)
-                SettingsControlRow(title: "Remember type filter", detail: store.filterPreferences.memory.explanation) {
-                    PasketPicker(title: "Remember type filter", selection: Binding<ClipboardFilterMemory>(
-                        get: { store.filterPreferences.memory },
-                        set: { store.filterPreferences.select($0) }
-                    ), isPresented: pickerPresentation(.typeFilter), options: ClipboardFilterMemory.allCases) { memory in
-                        memory.title
-                    }
-                    .accessibilityIdentifier("clipboardFilterMemory")
+                .accessibilityIdentifier("appearanceStyle")
+            }
+        case .motion:
+            SettingsControlRow(title: item.rawValue,
+                               detail: appearance.motion.explanation(systemReduceMotion: systemReduceMotion)) {
+                PasketPicker(title: "Motion", selection: Binding(
+                    get: { appearance.motion },
+                    set: { appearance.selectMotion($0) }
+                ), isPresented: pickerPresentation(.motion), options: MotionOption.allCases) { option in
+                    option.title
                 }
-                Text("Default: 1 minute. Search text clears on each open. The type filter resets when Pasket quits.")
-                    .font(.system(size: 11))
+                .accessibilityIdentifier("appearanceMotion")
+            }
+        case .accent:
+            accentColors
+        case .showInDock:
+            SettingsToggleRow(
+                title: item.rawValue,
+                detail: "Show Pasket in the Dock, even when Settings is closed. Changes take effect immediately.",
+                isOn: Binding(
+                    get: { dockIcon.showInDock },
+                    set: { dockIcon.setShowInDock($0) }
+                ),
+                accessibilityIdentifier: "showInDock"
+            )
+        case .dockColor:
+            dockColors
+        default: EmptyView()
+        }
+    }
+
+    private var accentColors: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Color")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                Text(accentColor.color.title)
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Divider().opacity(0.35)
-                imageSaveFolderRow
             }
-            .padding(12)
-            .modifier(SettingsCard())
-        }
-    }
-
-    private var imageSaveFolderRow: some View {
-        let hasFolder = imageSavePreferences.hasSavedDirectory
-        let detail: String
-        if let directory = imageSavePreferences.directoryURL {
-            detail = "Save Image opens in \(directory.lastPathComponent)."
-        } else if hasFolder {
-            detail = "The saved folder is unavailable. Choose where Save Image opens."
-        } else {
-            detail = "Choose where Save Image opens."
-        }
-        return SettingsControlRow(title: "Default Image Save Folder", detail: detail) {
-            HStack(spacing: 6) {
-                if hasFolder {
-                    Button("Clear", action: imageSavePreferences.clearDirectory)
-                        .accessibilityLabel("Clear default image save folder")
-                        .accessibilityIdentifier("clearImageSaveFolder")
-                }
-                Button(hasFolder ? "Change…" : "Choose Folder…", action: onChooseImageSaveFolder)
-                    .accessibilityLabel("Choose default image save folder")
-                    .accessibilityIdentifier("chooseImageSaveFolder")
-            }
-            .buttonStyle(PasketButtonStyle())
-        }
-    }
-
-    private func pickerPresentation(_ picker: SettingsPicker) -> Binding<Bool> {
-        Binding(
-            get: { presentedPicker == picker },
-            set: { isPresented in
-                if isPresented { presentedPicker = picker }
-                else if presentedPicker == picker { presentedPicker = nil }
-            }
-        )
-    }
-
-    private var appearanceSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SettingsSectionHeader(title: "Appearance")
-            VStack(alignment: .leading, spacing: 12) {
-                SettingsControlRow(title: "Style", detail: appearance.appearance.explanation) {
-                    PasketPicker(title: "Appearance", selection: Binding<AppearanceOption>(
-                        get: { appearance.appearance },
-                        set: { appearance.select($0) }
-                    ), isPresented: pickerPresentation(.appearance), options: AppearanceOption.allCases) { option in
-                        option.title
-                    }
-                    .accessibilityIdentifier("appearanceStyle")
-                }
-                Divider().opacity(0.35)
-                SettingsControlRow(title: "Motion",
-                                   detail: appearance.motion.explanation(systemReduceMotion: systemReduceMotion)) {
-                    PasketPicker(title: "Motion", selection: Binding(
-                        get: { appearance.motion },
-                        set: { appearance.selectMotion($0) }
-                    ), isPresented: pickerPresentation(.motion), options: MotionOption.allCases) { option in
-                        option.title
-                    }
-                    .accessibilityIdentifier("appearanceMotion")
-                }
-            }
-            .padding(12)
-            .modifier(SettingsCard())
-        }
-    }
-
-    private var accentColorSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SettingsSectionHeader(title: "Accent color")
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("Color")
-                        .font(.system(size: 13, weight: .medium))
-                    Spacer()
-                    Text(accentColor.color.title)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                HStack(spacing: 0) {
-                    ForEach(AccentColorOption.allCases) { color in
-                        Button { accentColor.select(color) } label: {
-                            Circle()
-                                .fill(color.tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(
-                                    AngularGradient(colors: [.blue, .purple, .pink, .red, .orange, .yellow, .green, .blue],
-                                                    center: .center)
-                                ))
-                                .frame(width: 24, height: 24)
-                                .overlay {
-                                    Circle().strokeBorder(.primary.opacity(0.12))
-                                }
-                                .padding(5)
-                                .overlay {
-                                    Circle().strokeBorder(accentColor.color == color ? Color.primary : .clear,
-                                                          lineWidth: 2)
-                                }
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(AccentColorSwatchButtonStyle(isSelected: accentColor.color == color))
-                        .help(color == .system ? "Follow the macOS accent color" : "Use \(color.title) accent color")
-                        .accessibilityLabel("\(color.title) accent color")
-                        .accessibilityAddTraits(accentColor.color == color ? [.isSelected] : [])
-                        .accessibilityIdentifier("accentColor\(color.rawValue.capitalized)")
-                        if color != AccentColorOption.allCases.last {
-                            Spacer(minLength: 12)
-                        }
-                    }
-                }
-                Text("Used for selections, buttons, and the collection indicator. System follows your macOS accent color.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(12)
-            .modifier(SettingsCard())
-        }
-    }
-
-    private var dockIconSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SettingsSectionHeader(title: "Dock icon")
-            VStack(alignment: .leading, spacing: 12) {
-                SettingsToggleRow(
-                    title: "Show in Dock",
-                    detail: "Show Pasket in the Dock, even when Settings is closed. Changes take effect immediately.",
-                    isOn: Binding(
-                        get: { dockIcon.showInDock },
-                        set: { dockIcon.setShowInDock($0) }
-                    ),
-                    accessibilityIdentifier: "showInDock"
-                )
-                Divider().opacity(0.35)
-                HStack {
-                    Text("Color")
-                        .font(.system(size: 13, weight: .medium))
-                    Spacer()
-                    Text(dockIcon.color.title)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 8) {
-                    ForEach(DockIconColor.allCases) { color in
-                        Button { dockIcon.select(color) } label: {
-                            VStack(spacing: 6) {
-                                Image(color.assetName)
-                                    .resizable()
-                                    .interpolation(.high)
-                                    .scaledToFit()
-                                    .frame(width: 64, height: 64)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 4)
-                                    .overlay {
-                                        PasketShape.control
-                                            .strokeBorder(dockIcon.color == color ? Color.accentColor : .clear,
-                                                          lineWidth: 2)
-                                    }
-                                Text(color.title)
-                                    .font(.system(size: 10, weight: dockIcon.color == color ? .medium : .regular))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                                    .foregroundStyle(dockIcon.color == color ? .primary : .secondary)
+            HStack(spacing: 0) {
+                ForEach(AccentColorOption.allCases) { color in
+                    Button { accentColor.select(color) } label: {
+                        Circle()
+                            .fill(color.tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(
+                                AngularGradient(colors: [.blue, .purple, .pink, .red, .orange, .yellow, .green, .blue],
+                                                center: .center)
+                            ))
+                            .frame(width: 24, height: 24)
+                            .overlay {
+                                Circle().strokeBorder(.primary.opacity(0.12))
                             }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(DockIconOptionButtonStyle())
-                        .help("Use \(color.title) Dock icon")
-                        .accessibilityLabel("\(color.title) Dock icon")
-                        .accessibilityAddTraits(dockIcon.color == color ? [.isSelected] : [])
-                        .accessibilityIdentifier("dockIcon\(color.rawValue.capitalized)")
+                            .padding(5)
+                            .overlay {
+                                Circle().strokeBorder(accentColor.color == color ? Color.primary : .clear,
+                                                      lineWidth: 2)
+                            }
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(AccentColorSwatchButtonStyle(isSelected: accentColor.color == color))
+                    .help(color == .system ? "Follow the macOS accent color" : "Use \(color.title) accent color")
+                    .accessibilityLabel("\(color.title) accent color")
+                    .accessibilityAddTraits(accentColor.color == color ? [.isSelected] : [])
+                    .accessibilityIdentifier("accentColor\(color.rawValue.capitalized)")
+                    if color != AccentColorOption.allCases.last {
+                        Spacer(minLength: 4)
                     }
                 }
-                Text("The selected color is used when Show in Dock is enabled. The menu bar icon stays monochrome.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(12)
-            .modifier(SettingsCard())
-        }
-    }
-
-    private var keyboardShortcutsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SettingsSectionHeader(title: "Keyboard shortcuts")
-            VStack(spacing: 0) {
-                shortcutRow(
-                    title: "Show Clipboard History",
-                    description: "Global · Opens the last used view",
-                    icon: Image(nsImage: PasketMenuIcon.image),
-                    shortcut: shortcuts.shortcut,
-                    action: .showHistory
-                )
-                Divider().opacity(0.35).padding(.leading, 40)
-                shortcutRow(
-                    title: "Open Settings",
-                    description: "History panel only",
-                    icon: Image(systemName: "gearshape"),
-                    shortcut: shortcuts.settingsShortcut,
-                    action: .openSettings
-                )
-                Divider().opacity(0.35).padding(.leading, 40)
-                shortcutRow(
-                    title: "Pin",
-                    description: "History panel only · Keep each selected item on screen",
-                    icon: Image(systemName: "pin"),
-                    shortcut: shortcuts.pinShortcut,
-                    action: .pin
-                )
-                Divider().opacity(0.35).padding(.leading, 40)
-                shortcutRow(
-                    title: "Delete Selected Item",
-                    description: "History panel only · Optional",
-                    icon: Image(systemName: "trash"),
-                    shortcut: shortcuts.deletionShortcut,
-                    action: .deleteSelectedItem
-                )
-                Divider().opacity(0.35).padding(.leading, 40)
-                shortcutRow(
-                    title: "Paste Next",
-                    description: "Paste one queued item when pressed · Optional",
-                    icon: Image(systemName: "text.insert"),
-                    shortcut: shortcuts.pasteNextShortcut,
-                    action: .pasteNext
-                )
-            }
-            .modifier(SettingsCard())
-            Text("Click a shortcut to change it.")
+            Text("Used for selections, buttons, and the collection indicator. System follows your macOS accent color.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 2)
-            panelControls
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func shortcutRow(
-        title: String, description: String, icon: Image,
-        shortcut: GlobalShortcut?, action: GlobalShortcutManager.RecordingAction
-    ) -> some View {
-        HStack(spacing: 8) {
+    private var dockColors: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Color")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                Text(dockIcon.color.title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(DockIconColor.allCases) { color in
+                    Button { dockIcon.select(color) } label: {
+                        VStack(spacing: 6) {
+                            Image(color.assetName)
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFit()
+                                .frame(width: 64, height: 64)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 4)
+                                .overlay {
+                                    PasketShape.control
+                                        .strokeBorder(dockIcon.color == color ? Color.accentColor : .clear,
+                                                      lineWidth: 2)
+                                }
+                            Text(color.title)
+                                .font(.system(size: 10, weight: dockIcon.color == color ? .medium : .regular))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .foregroundStyle(dockIcon.color == color ? .primary : .secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(DockIconOptionButtonStyle())
+                    .help("Use \(color.title) Dock icon")
+                    .accessibilityLabel("\(color.title) Dock icon")
+                    .accessibilityAddTraits(dockIcon.color == color ? [.isSelected] : [])
+                    .accessibilityIdentifier("dockIcon\(color.rawValue.capitalized)")
+                }
+            }
+            Text("The selected color is used when Show in Dock is enabled. The menu bar icon stays monochrome.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var vimRow: some View {
+        SettingsToggleRow(
+            title: SettingsItem.vim.rawValue,
+            detail: "Open history in Normal mode with numbered rows and keyboard controls. Press \(shortcuts.historyKeymap[.insert]) to search and Esc to go back.",
+            isOn: $shortcuts.vimModeEnabled,
+            accessibilityIdentifier: "historyVimMode"
+        ) {
+            if shortcuts.vimModeEnabled {
+                Button {
+                    focusedField = nil
+                    showsKeymaps = true
+                } label: {
+                    Label("Keymaps…", systemImage: "keyboard")
+                }
+                .buttonStyle(PasketButtonStyle(hasBackground: true))
+                .accessibilityIdentifier("historyVimKeymaps")
+                .help("Customize Vim mode shortcuts")
+            }
+        }
+    }
+
+    private func shortcutRow(_ action: GlobalShortcutManager.RecordingAction, description: String, icon: Image) -> some View {
+        let title = action.title
+        let shortcut = shortcuts.shortcut(for: action)
+        return HStack(spacing: 8) {
             icon
                 .resizable()
                 .scaledToFit()
@@ -516,19 +837,15 @@ struct ShortcutSettingsView: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(12)
     }
 
     private var panelControls: some View {
         HStack(spacing: 12) {
-            Text("In history:")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
             let map = shortcuts.historyKeymap
             panelControl(keys: shortcuts.vimModeEnabled ? "\(map[.down]) \(map[.up])" : "↑ ↓", title: "Navigate")
             if shortcuts.vimModeEnabled { panelControl(keys: map[.insert], title: "Search") }
-            panelControl(keys: "↩", title: "Paste & return")
-            panelControl(keys: "esc", title: shortcuts.vimModeEnabled ? "Back / Dismiss" : "Dismiss")
+            panelControl(keys: "↩", title: "Paste")
+            panelControl(keys: "esc", title: shortcuts.vimModeEnabled ? "Back" : "Dismiss")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 2)
@@ -543,6 +860,310 @@ struct ShortcutSettingsView: View {
         }
     }
 
+    private var imageSearchDisabled: Bool {
+        store.isDebugMode || store.isStorageBlocked || store.isLoading || store.isUpdatingImageOCRSettings
+    }
+
+    @ViewBuilder
+    private func imageSearchRow(_ item: SettingsItem) -> some View {
+        if item == .ocr {
+            SettingsToggleRow(
+                title: item.rawValue,
+                detail: "Recognize text in newly saved images on this Mac. Turning this off clears the image text index.",
+                isOn: Binding(
+                    get: { store.imageOCRStatus.isEnabled },
+                    set: { enabled in Task { await store.setImageOCREnabled(enabled) } }
+                ),
+                accessibilityIdentifier: "searchTextInImages"
+            )
+        } else {
+            let status = store.imageOCRStatus
+            let hasPendingBatch = status.backfillRemaining > 0
+            let actionTitle = hasPendingBatch ? (status.isBackfillPaused ? "Resume Indexing" : "Pause Indexing") : "Index Existing Images"
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsControlRow(title: item.rawValue, detail: backfillDetail(status)) {
+                    Button(actionTitle) {
+                        Task {
+                            if hasPendingBatch {
+                                await store.setImageOCRBackfillPaused(!status.isBackfillPaused)
+                            } else {
+                                await store.startImageOCRBackfill()
+                            }
+                        }
+                    }
+                    .buttonStyle(PasketButtonStyle())
+                    .disabled(!status.isEnabled || (!hasPendingBatch && status.unindexedCount == 0))
+                    .accessibilityIdentifier("existingImageIndexingAction")
+                }
+                if status.isEnabled, status.backfillTotal > 0 {
+                    backfillProgress(status)
+                }
+            }
+        }
+    }
+
+    private func backfillDetail(_ status: ClipboardOCRStatus) -> String {
+        if !status.isEnabled { return "Turn on image text search to index older images." }
+        if status.backfillRemaining > 0 { return "Older images become searchable as they’re processed." }
+        let count = status.unindexedCount
+        if count == 0 { return "Existing images are up to date." }
+        return count == 1 ? "1 older image is ready to index." : "\(count.formatted()) older images are ready to index."
+    }
+
+    private func backfillProgress(_ status: ClipboardOCRStatus) -> some View {
+        let processed = status.backfillTotal - status.backfillRemaining
+        let counts = "\(processed.formatted()) of \(status.backfillTotal.formatted()) processed"
+        let detail = status.backfillRemaining == 0 ? "Indexing complete" : (status.isBackfillPaused ? "Paused · \(counts)" : counts)
+        return VStack(alignment: .leading, spacing: 4) {
+            ProgressView(value: Double(processed), total: Double(status.backfillTotal))
+                .accessibilityLabel("Existing image indexing progress")
+                .accessibilityValue(detail)
+                .accessibilityIdentifier("existingImageIndexingProgress")
+            Text(detail)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var limitsDisabled: Bool {
+        store.isDebugMode || store.isStorageBlocked || store.isLoading || store.isApplyingRetention
+    }
+
+    private var hasChanges: Bool {
+        !store.isLoading && (store.needsRetentionReview || draft.settings != store.retentionSettings)
+    }
+
+    @ViewBuilder
+    private func retentionRow(_ item: SettingsItem) -> some View {
+        switch item {
+        case .days:
+            limitRow(item, detail: "Since the last copy", value: $draft.days, unit: "days")
+        case .items:
+            limitRow(item, detail: "\(store.totalCount.formatted()) entries stored",
+                     value: $draft.items, unit: "entries")
+        case .textCharacters:
+            let length = ClipboardRetention.defaultMaximumTextCharacters.formatted()
+            limitRow(item, detail: "Longer copies are skipped. Default: \(length) characters.",
+                     value: $draft.textCharacters, unit: "chars", allowsUnlimited: false)
+        case .text:
+            limitRow(item, detail: "\(Self.formatBytes(store.textStorageBytes)) used · includes links and email",
+                     value: $draft.text, unit: "MiB")
+        case .images:
+            limitRow(item, detail: "\(Self.formatBytes(store.imageStorageBytes)) used · includes thumbnails",
+                     value: $draft.images, unit: "MiB")
+        case .recycle:
+            SettingsToggleRow(
+                title: item.rawValue,
+                detail: "Remove unavailable file entries when history closes, at most once every 5 minutes. Original files are kept.",
+                isOn: $draft.autoRecycleUnavailableFiles,
+                accessibilityIdentifier: "autoRecycleUnavailableFiles"
+            )
+        default: EmptyView()
+        }
+    }
+
+    private var limitNotes: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !navigation.isSearching {
+                Text("Choose Apply Limits to save. History limits are checked at startup, after writes, every hour, and after waking from sleep. Original files stay untouched.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let settings = draft.settings, settings.maximumItems == nil, settings.maximumTextBytes == nil,
+               settings.maximumImageBytes == nil, settings.maximumAgeDays == nil {
+                Text("All retention limits are Unlimited. History may continue to grow.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.orange)
+            }
+            if draft.settings == nil {
+                Text("Enter positive whole numbers, or choose Unlimited.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.orange)
+            }
+            if let error = store.retentionError {
+                Text(error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var limitActions: some View {
+        HStack(spacing: 10) {
+            if !navigation.isSearching {
+                Button("Restore Defaults") {
+                    focusedField = nil
+                    draft = HistoryRetentionDraft(.default)
+                }
+                .buttonStyle(PasketButtonStyle())
+            }
+            if store.isApplyingRetention { ProgressView().controlSize(.small) }
+            Button("Apply Limits") { apply() }
+                .buttonStyle(PasketButtonStyle(isProminent: true))
+                .disabled(!hasChanges || draft.settings == nil)
+                .accessibilityIdentifier("applyHistoryLimits")
+        }
+        .disabled(limitsDisabled)
+    }
+
+    nonisolated private static func formatBytes(_ bytes: Int) -> String {
+        let mib = Double(bytes) / Double(ClipboardRetention.mebibyte)
+        if bytes > 0, mib < 0.1 { return "\(bytes.formatted()) B" }
+        return "\(mib.formatted(.number.precision(.fractionLength(0...1)))) MiB"
+    }
+
+    private func limitRow(_ field: SettingsItem, detail: String, value: Binding<HistoryLimitDraft>,
+                          unit: String, allowsUnlimited: Bool = true) -> some View {
+        let title = field.rawValue
+        let isFocused = focusedField == field
+        return HStack(spacing: 8) {
+            SettingsLabel(title: title, detail: detail)
+            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                SettingsTextField(text: value.number, isFocused: Binding(
+                    get: { focusedField == field },
+                    set: { focused in
+                        if focused { focusedField = field }
+                        else if focusedField == field { focusedField = nil }
+                    }
+                ), label: title)
+                Button { focusedField = field } label: {
+                    Text(unit)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 38, alignment: .leading)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .accessibilityLabel("Edit \(title.lowercased())")
+            }
+            .padding(.horizontal, 8)
+            .frame(width: 108, height: 26)
+            .background {
+                Button { focusedField = field } label: {
+                    PasketShape.control.fill(.primary.opacity(0.035))
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .accessibilityHidden(true)
+            }
+            .overlay {
+                PasketShape.control
+                    .strokeBorder(isFocused ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.1))
+                    .allowsHitTesting(false)
+            }
+            .opacity(value.wrappedValue.unlimited ? 0.35 : 1)
+            .disabled(value.wrappedValue.unlimited)
+            HStack {
+                if allowsUnlimited {
+                    Toggle("Unlimited", isOn: value.unlimited)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 11))
+                        .accessibilityLabel("Unlimited \(title.lowercased())")
+                        .onChange(of: value.wrappedValue.unlimited) {
+                            if focusedField == field { focusedField = nil }
+                        }
+                }
+            }
+            .frame(width: 88, alignment: .leading)
+        }
+    }
+
+    private func confirmationSheet(_ plan: ClipboardRetentionPlan) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Apply history limits?", systemImage: "trash")
+                .font(.system(size: 16, weight: .medium))
+            if impactChanged {
+                Text("History changed while this confirmation was open. Review the updated cleanup before applying.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.orange)
+            }
+            Text("These settings will delete \(Text(plan.count.formatted()).bold().foregroundStyle(Color.accentColor)) history \(plan.count == 1 ? "entry" : "entries") and free approximately \(Text(Self.formatBytes(plan.estimatedBytes)).bold().foregroundStyle(Color.accentColor)) of storage.")
+                .font(.system(size: 14))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("historyCleanupImpact")
+            Text("This cannot be undone. Original files and your current clipboard will remain untouched. Space is estimated from saved records and images; database overhead may differ.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let error = store.retentionError {
+                Text(error).font(.system(size: 12)).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { confirmation = nil }
+                    .keyboardShortcut(.cancelAction)
+                Button("Apply and Delete", role: .destructive) { apply(confirmed: plan) }
+                    .accessibilityIdentifier("confirmHistoryCleanup")
+            }
+            .buttonStyle(PasketButtonStyle())
+            .disabled(store.isApplyingRetention)
+        }
+        .padding(18)
+        .frame(width: 420)
+        .modifier(PasketSurface())
+        .interactiveDismissDisabled()
+    }
+
+    private func apply(confirmed: ClipboardRetentionPlan? = nil) {
+        guard let settings = draft.settings else { return }
+        focusedField = nil
+        Task {
+            if let plan = await store.applyRetention(settings, confirmed: confirmed) {
+                impactChanged = confirmed != nil
+                confirmation = plan
+            } else if store.retentionError == nil {
+                confirmation = nil
+                draft = HistoryRetentionDraft(store.retentionSettings)
+            }
+        }
+    }
+}
+
+// Keep the last reading position in each category independent of temporary search results.
+private struct SettingsScrollView<Content: View>: View {
+    let category: SettingsCategory
+    let terms: [String]
+    let scope: SettingsCategory?
+    let highlighted: SettingsItem?
+    @ViewBuilder var content: () -> Content
+    @State private var offsets: [SettingsCategory: CGFloat] = [:]
+
+    var body: some View {
+        let offset = terms.isEmpty ? offsets[category, default: 0] : 0
+        Page(position: ScrollPosition(y: offset), highlighted: highlighted, content: content)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+            } action: { _, offset in
+                if terms.isEmpty { offsets[category] = offset }
+            }
+            .id(scope)
+            .id(terms)
+    }
+
+    // Initialize the scroll position before the new page's first layout.
+    private struct Page: View {
+        @State var position: ScrollPosition
+        let highlighted: SettingsItem?
+        let content: () -> Content
+
+        var body: some View {
+            ScrollViewReader { proxy in
+                ScrollView { content() }
+                    .scrollPosition($position)
+                    .onChange(of: highlighted, initial: true) {
+                        if let highlighted { proxy.scrollTo(highlighted, anchor: .center) }
+                    }
+            }
+        }
+    }
 }
 
 struct PasketSetupView: View {
@@ -1263,311 +1884,6 @@ private struct AccentColorSwatchButtonStyle: ButtonStyle {
     }
 }
 
-private struct ImageTextSearchSettingsView: View {
-    let store: ClipboardStore
-
-    var body: some View {
-        let status = store.imageOCRStatus
-        let hasPendingBatch = status.backfillRemaining > 0
-        let actionTitle = hasPendingBatch ? (status.isBackfillPaused ? "Resume Indexing" : "Pause Indexing") : "Index Existing Images"
-
-        VStack(alignment: .leading, spacing: 10) {
-            SettingsSectionHeader(title: "Image Text Search")
-            VStack(alignment: .leading, spacing: 12) {
-                SettingsToggleRow(
-                    title: "Search Text in Images",
-                    detail: "Recognize text in newly saved images on this Mac. Turning this off clears the image text index.",
-                    isOn: Binding(
-                        get: { store.imageOCRStatus.isEnabled },
-                        set: { enabled in Task { await store.setImageOCREnabled(enabled) } }
-                    ),
-                    accessibilityIdentifier: "searchTextInImages"
-                )
-                Divider().opacity(0.35)
-                SettingsControlRow(title: "Existing Images", detail: backfillDetail(status)) {
-                    Button(actionTitle) {
-                        Task {
-                            if hasPendingBatch {
-                                await store.setImageOCRBackfillPaused(!status.isBackfillPaused)
-                            } else {
-                                await store.startImageOCRBackfill()
-                            }
-                        }
-                    }
-                    .buttonStyle(PasketButtonStyle())
-                    .disabled(!status.isEnabled || (!hasPendingBatch && status.unindexedCount == 0))
-                    .accessibilityIdentifier("existingImageIndexingAction")
-                }
-                if status.isEnabled, status.backfillTotal > 0 {
-                    backfillProgress(status)
-                }
-                if let error = store.imageOCRError {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("imageTextSearchError")
-                }
-            }
-            .padding(12)
-            .modifier(SettingsCard())
-        }
-        .disabled(store.isDebugMode || store.isStorageBlocked || store.isLoading || store.isUpdatingImageOCRSettings)
-        .task { await store.refreshImageOCRStatus() }
-    }
-
-    private func backfillDetail(_ status: ClipboardOCRStatus) -> String {
-        if !status.isEnabled { return "Turn on image text search to index older images." }
-        if status.backfillRemaining > 0 { return "Older images become searchable as they’re processed." }
-        let count = status.unindexedCount
-        if count == 0 { return "Existing images are up to date." }
-        return count == 1 ? "1 older image is ready to index." : "\(count.formatted()) older images are ready to index."
-    }
-
-    private func backfillProgress(_ status: ClipboardOCRStatus) -> some View {
-        let processed = status.backfillTotal - status.backfillRemaining
-        let counts = "\(processed.formatted()) of \(status.backfillTotal.formatted()) processed"
-        let detail = status.backfillRemaining == 0 ? "Indexing complete" : (status.isBackfillPaused ? "Paused · \(counts)" : counts)
-        return VStack(alignment: .leading, spacing: 4) {
-            ProgressView(value: Double(processed), total: Double(status.backfillTotal))
-                .accessibilityLabel("Existing image indexing progress")
-                .accessibilityValue(detail)
-                .accessibilityIdentifier("existingImageIndexingProgress")
-            Text(detail)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .accessibilityHidden(true)
-        }
-    }
-}
-
-private struct HistoryRetentionSettingsView: View {
-    @Bindable var store: ClipboardStore
-    @Binding var focusedField: HistoryLimitField?
-    @State private var draft = HistoryRetentionDraft(.default)
-    @State private var confirmation: ClipboardRetentionPlan?
-    @State private var impactChanged = false
-
-    private var canApply: Bool {
-        guard let settings = draft.settings else { return false }
-        return store.needsRetentionReview || settings != store.retentionSettings
-    }
-
-    private var hasChanges: Bool {
-        store.needsRetentionReview || draft.settings != store.retentionSettings
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SettingsSectionHeader(title: "History", showsUnsavedChanges: hasChanges)
-            VStack(alignment: .leading, spacing: 0) {
-                if store.needsRetentionReview {
-                    Label("Review and apply your history limits to enable automatic cleanup. Existing history has been kept.",
-                          systemImage: "info.circle")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(12)
-                    Divider().opacity(0.35).padding(.horizontal, 12)
-                }
-                limitRow("Keep history for", detail: "Since the last copy", value: $draft.days, unit: "days", field: .days)
-                Divider().opacity(0.35).padding(.horizontal, 12)
-                limitRow("Maximum records", detail: "\(store.totalCount.formatted()) entries stored",
-                         value: $draft.items, unit: "entries", field: .items)
-                Divider().opacity(0.35).padding(.horizontal, 12)
-                limitRow("Maximum text length", detail: "Longer copies are skipped. Default: \(ClipboardRetention.defaultMaximumTextCharacters.formatted()) characters.",
-                         value: $draft.textCharacters, unit: "chars", field: .textCharacters, allowsUnlimited: false)
-                Divider().opacity(0.35).padding(.horizontal, 12)
-                limitRow("Text storage", detail: "\(Self.formatBytes(store.textStorageBytes)) used · includes links and email",
-                         value: $draft.text, unit: "MiB", field: .text)
-                Divider().opacity(0.35).padding(.horizontal, 12)
-                limitRow("Image storage", detail: "\(Self.formatBytes(store.imageStorageBytes)) used · includes thumbnails",
-                         value: $draft.images, unit: "MiB", field: .images)
-                Divider().opacity(0.35).padding(.horizontal, 12)
-                SettingsToggleRow(
-                    title: "Auto Recycle Unavailable Items",
-                    detail: "Remove unavailable file entries when history closes, at most once every 5 minutes. Original files are kept.",
-                    isOn: $draft.autoRecycleUnavailableFiles,
-                    accessibilityIdentifier: "autoRecycleUnavailableFiles"
-                )
-                .padding(12)
-                Divider().opacity(0.35)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Apply to save these settings. History limits are checked at startup, after writes, every hour, and after waking from sleep. Original files stay untouched.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let settings = draft.settings, settings.maximumItems == nil, settings.maximumTextBytes == nil,
-                       settings.maximumImageBytes == nil, settings.maximumAgeDays == nil {
-                        Text("All retention limits are Unlimited. History may continue to grow.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.orange)
-                    }
-                    if draft.settings == nil {
-                        Text("Enter positive whole numbers, or choose Unlimited.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.orange)
-                    }
-                    if let error = store.retentionError {
-                        Text(error)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack {
-                        Button("Restore Defaults") {
-                            focusedField = nil
-                            draft = HistoryRetentionDraft(.default)
-                        }
-                            .buttonStyle(PasketButtonStyle())
-                        Spacer()
-                        if store.isApplyingRetention { ProgressView().controlSize(.small) }
-                        Button("Apply") { apply() }
-                            .buttonStyle(PasketButtonStyle(isProminent: true))
-                            .disabled(!canApply)
-                            .accessibilityIdentifier("applyHistoryLimits")
-                    }
-                }
-                .padding(12)
-            }
-            .modifier(SettingsCard())
-        }
-        .disabled(store.isDebugMode || store.isStorageBlocked || store.isLoading || store.isApplyingRetention)
-        .onAppear { draft = HistoryRetentionDraft(store.retentionSettings) }
-        .onChange(of: store.isLoading) {
-            if !store.isLoading { draft = HistoryRetentionDraft(store.retentionSettings) }
-        }
-        .sheet(isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })) {
-            if let plan = confirmation {
-                confirmationSheet(plan)
-                    .presentationBackground(.clear)
-            }
-        }
-    }
-
-    nonisolated private static func formatBytes(_ bytes: Int) -> String {
-        let mib = Double(bytes) / Double(ClipboardRetention.mebibyte)
-        if bytes > 0, mib < 0.1 { return "\(bytes.formatted()) B" }
-        return "\(mib.formatted(.number.precision(.fractionLength(0...1)))) MiB"
-    }
-
-    private func limitRow(_ title: String, detail: String, value: Binding<HistoryLimitDraft>,
-                          unit: String, field: HistoryLimitField, allowsUnlimited: Bool = true) -> some View {
-        let isFocused = focusedField == field
-        return HStack(spacing: 12) {
-            SettingsLabel(title: title, detail: detail)
-            Spacer(minLength: 4)
-            HStack(spacing: 6) {
-                SettingsTextField(text: value.number, isFocused: Binding(
-                    get: { focusedField == field },
-                    set: { focused in
-                        if focused { focusedField = field }
-                        else if focusedField == field { focusedField = nil }
-                    }
-                ), label: title)
-                Button { focusedField = field } label: {
-                    Text(unit)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 38, alignment: .leading)
-                        .frame(maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .focusable(false)
-                .accessibilityLabel("Edit \(title.lowercased())")
-            }
-            .padding(.horizontal, 8)
-            .frame(width: 108, height: 26)
-            .background {
-                Button { focusedField = field } label: {
-                    PasketShape.control.fill(.primary.opacity(0.035))
-                }
-                .buttonStyle(.plain)
-                .focusable(false)
-                .accessibilityHidden(true)
-            }
-            .overlay {
-                PasketShape.control
-                    .strokeBorder(isFocused ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.1))
-                    .allowsHitTesting(false)
-            }
-            .opacity(value.wrappedValue.unlimited ? 0.35 : 1)
-            .disabled(value.wrappedValue.unlimited)
-            HStack {
-                if allowsUnlimited {
-                    Toggle("Unlimited", isOn: value.unlimited)
-                        .toggleStyle(.checkbox)
-                        .font(.system(size: 11))
-                        .accessibilityLabel("Unlimited \(title.lowercased())")
-                        .onChange(of: value.wrappedValue.unlimited) {
-                            if focusedField == field { focusedField = nil }
-                        }
-                }
-            }
-            .frame(width: 88, alignment: .leading)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-    }
-
-    private func confirmationSheet(_ plan: ClipboardRetentionPlan) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Label("Apply history limits?", systemImage: "trash")
-                .font(.system(size: 16, weight: .medium))
-            if impactChanged {
-                Text("History changed while this confirmation was open. Review the updated cleanup before applying.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.orange)
-            }
-            Text("These settings will delete \(Text(plan.count.formatted()).bold().foregroundStyle(Color.accentColor)) history \(plan.count == 1 ? "entry" : "entries") and free approximately \(Text(Self.formatBytes(plan.estimatedBytes)).bold().foregroundStyle(Color.accentColor)) of storage.")
-                .font(.system(size: 14))
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("historyCleanupImpact")
-            Text("This cannot be undone. Original files and your current clipboard will remain untouched. Space is estimated from saved records and images; database overhead may differ.")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let error = store.retentionError {
-                Text(error).font(.system(size: 12)).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { confirmation = nil }
-                    .keyboardShortcut(.cancelAction)
-                Button("Apply and Delete", role: .destructive) { apply(confirmed: plan) }
-                    .accessibilityIdentifier("confirmHistoryCleanup")
-            }
-            .buttonStyle(PasketButtonStyle())
-            .disabled(store.isApplyingRetention)
-        }
-        .padding(18)
-        .frame(width: 420)
-        .modifier(PasketSurface())
-        .interactiveDismissDisabled()
-    }
-
-    private func apply(confirmed: ClipboardRetentionPlan? = nil) {
-        guard let settings = draft.settings else { return }
-        focusedField = nil
-        Task {
-            if let plan = await store.applyRetention(settings, confirmed: confirmed) {
-                impactChanged = confirmed != nil
-                confirmation = plan
-            } else if store.retentionError == nil {
-                confirmation = nil
-                draft = HistoryRetentionDraft(store.retentionSettings)
-            }
-        }
-    }
-}
-
-private enum HistoryLimitField: Hashable {
-    case days, items, textCharacters, text, images
-}
-
 // Observe mouse clicks without consuming them or interfering with selection inside an input.
 private struct SettingsFocusDismissal: NSViewRepresentable {
     var onDismiss: () -> Void
@@ -1667,6 +1983,7 @@ private struct HistoryRetentionDraft {
 #if PASKET_DIRECT
 struct UpdateSettingsView: View {
     @ObservedObject var updates: AppUpdates
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1706,7 +2023,17 @@ struct UpdateSettingsView: View {
             }
             .padding(12)
             .modifier(SettingsCard())
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .buttonStyle(PasketButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+            }
         }
+        .padding(18)
+        .frame(width: 520)
+        .controlSize(.small)
+        .modifier(PasketSurface())
     }
 }
 #endif
@@ -1752,7 +2079,7 @@ private struct SettingsControlRow<Control: View>: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 12) {
                 HStack(spacing: 0) {
-                    Text(title)
+                    SettingsTitle(title: title)
                     if let warning {
                         Image(systemName: "exclamationmark.circle")
                             .foregroundStyle(.secondary)
@@ -1784,7 +2111,7 @@ private struct SettingsLabel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 13, weight: .medium))
+            SettingsTitle(title: title).font(.system(size: 13, weight: .medium))
             Text(detail)
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
@@ -1793,15 +2120,49 @@ private struct SettingsLabel: View {
     }
 }
 
+private extension EnvironmentValues {
+    @Entry var settingsSearchTerms: [String] = []
+}
+
+private struct SettingsTitle: View {
+    let title: String
+    @Environment(\.settingsSearchTerms) private var terms
+
+    var body: some View {
+        if terms.isEmpty {
+            Text(title)
+        } else {
+            Text(highlightedTitle)
+        }
+    }
+
+    private var highlightedTitle: AttributedString {
+        var text = AttributedString(title)
+        for term in terms {
+            var start = text.startIndex
+            while let range = text[start...].range(of: term, options: [.caseInsensitive, .diacriticInsensitive]),
+                  range.upperBound > start {
+                text[range].backgroundColor = Color.accentColor.opacity(0.18)
+                start = range.upperBound
+            }
+        }
+        return text
+    }
+}
+
 private struct SettingsSectionHeader: View {
     let title: String
+    var category: SettingsCategory?
     var showsUnsavedChanges = false
 
     var body: some View {
-        HStack {
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+        HStack(spacing: 4) {
+            if let category {
+                Text(category.rawValue)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .medium))
+                    .accessibilityHidden(true)
+            }
+            SettingsTitle(title: title)
             Spacer()
             if showsUnsavedChanges {
                 Text("Unsaved changes")
@@ -1810,7 +2171,9 @@ private struct SettingsSectionHeader: View {
                     .accessibilityIdentifier("historyLimitsUnsaved")
             }
         }
-        .padding(.horizontal, 2)
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
 }

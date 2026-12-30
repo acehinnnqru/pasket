@@ -32,7 +32,7 @@ matches stay within a line with limited character gaps. Filter by content type, 
 date, and preview text and images before choosing what to paste.
 
 On Macs that support Live Text, drag over words in a static image preview to copy
-them as text. Turn on **Search Text in Images** in Settings to find newly saved
+them as text. Turn on **Search Text in Images** in Settings → History to find newly saved
 images by their text. Choose **Index Existing Images** to search older images too.
 Recognition runs on your Mac.
 
@@ -55,7 +55,7 @@ Hover over another entry or use the arrow keys to preview it. Hovering leaves
 your paste selection alone. Use the eye button or **v** in Vim Normal mode
 to keep the preview open as you move through entries.
 Use either control again to return to automatic previews. Both update
-**Settings → History panel → Keep Timeline preview open**.
+**Settings → General → Keep Timeline preview open**.
 
 Drag either side of the timeline or its preview to resize that window. Pasket
 remembers both widths. Double-click a side to reset that window's width.
@@ -73,7 +73,7 @@ files stay in place. Deletion requires confirmation and cannot be undone.
 
 ### Navigate with Vim keys
 
-Turn on **Settings → History panel → Vim mode** to open history in Normal mode.
+Turn on **Settings → Shortcuts → Vim mode** to open history in Normal mode.
 It’s off by default. With the default keys, **j** moves down and **k** moves up. **Control-D**
 moves down four entries and **Control-U** moves up four. Press **1–9** to select
 a numbered entry and **Return** to paste.
@@ -146,6 +146,13 @@ Copying something new cancels the queue.
 
 ![Pasket showing the next item and remaining count in a paste queue](docs/images/paste-queue.png)
 
+### Find a setting
+
+Open **Settings** and click the magnifying glass or press **Command + F**.
+Search in English or Chinese, then choose a category to narrow the results.
+You can edit a setting directly or use the arrow keys and **Return** to
+open its category. Press **Esc** to leave search and return to your previous view.
+
 ### Choose your appearance
 
 **Liquid Glass**, the default, uses native macOS glass and follows the system's
@@ -180,7 +187,7 @@ like a password. The first match triggers a one-time notice in history.
 **The full text stays searchable in the local SQLite database.** Pasket skips
 transient and automatically generated copies.
 
-In **Settings → Filter Settings**, you can change these options independently.
+In **Settings → Privacy**, you can change these options independently.
 
 - **Mask Passwords** is on by default. History, pins, and the paste queue show
   a mask like `abc***xyz`. Pasting always uses the original text.
@@ -231,13 +238,13 @@ Choose one way to install Pasket on your Mac.
    **Return** on an entry to paste it.
 
 Choose **About Pasket** from the menu bar to see your installed version or open
-the GitHub repository. The version also appears at the bottom right of **Settings**.
+the GitHub repository. The version also appears at the bottom left of **Settings**.
 GitHub builds show the release date when available from an update check.
 TestFlight builds include the build number.
 
 ### Updates for GitHub downloads
 
-Choose **Check for Updates…** from the menu bar, or open **Settings → Updates**
+Choose **Check for Updates…** from the menu bar, or choose **Updates…** in the footer of **Settings → General**
 to manage automatic checks and installation. If your version has no update controls,
 install a newer GitHub release manually once to get them.
 

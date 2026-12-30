@@ -12,7 +12,7 @@ permissions before opening history. Missing access is explained in a setup windo
 permission button to open System Settings. Clipboard collection needs Always Allow for
 Paste from Other Apps, and automatic paste needs Accessibility access. The window rechecks
 permissions in place as access is granted. Collection starts after setup finishes.
-The setup window uses the same borderless material, cards, and buttons as Settings; drag its
+The setup window uses the same borderless material and buttons as Settings. Drag its
 header to move it. Clipboard instructions use two short steps and retain a Check Again action.
 The window follows the height of the visible sections, keeping its top edge in place as content
 changes. Scrolling is enabled only when the guide content exceeds the available body height.
@@ -31,14 +31,14 @@ suppresses future shortcut reminders when confirmed with Continue. Skipping with
 only dismisses the current launch; the next launch offers setup again if no shortcut is saved.
 Every relaunch rechecks both permissions and the saved shortcut. Opting out never suppresses
 missing permission sections, and existing saved shortcuts skip unnecessary shortcut guidance.
-Its menu bar icon is a fixed monochrome basket with a P monogram. Settings → Dock icon → Show in Dock
+Its menu bar icon is a fixed monochrome basket with a P monogram. Settings → Appearance → Show in Dock
 controls whether Pasket appears in the Dock, including while Settings is open. It is off by default,
 applies immediately, and persists across relaunch. Clicking the Dock icon opens history or brings
 an open Settings window forward. The Dock icon color options
 are Space Silver (the default), Orange, Mint, Blue, Lavender, and Graphite. Selecting a color
 updates the running app's Dock icon immediately and saves it for the next launch. The bundled
 Finder icon stays Space Silver; the menu bar glyph stays monochrome.
-Settings → Accent color independently controls interface selections, buttons, and the collection
+Settings → Appearance → Accent color independently controls interface selections, buttons, and the collection
 indicator. Choose System (the default) to follow the macOS accent color, or Blue, Purple, Pink,
 Red, Orange, Yellow, Green, or Graphite. Changes apply immediately to history and Settings and
 save automatically for the next launch.
@@ -83,7 +83,7 @@ Repeatedly choosing Statistics brings the existing window forward. Drag its head
 use its close button, Escape, or Command-W to close it. Settings remains a separate window.
 
 - No global history shortcut is assigned by default. **Clipboard History** in the menu bar
-  and **Show Clipboard History** open the last used view. Press the shortcut again to
+  and **Show Clipboard History** open Timeline. Press the shortcut again to
   close the panel. Keep the existing global binding on upgrade. If it is missing, use the
   previous Show Full binding, then Show Compact as a fallback. Register only one shortcut.
   Saving, clearing or reassigning this shortcut removes both obsolete bindings.
@@ -116,7 +116,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
 - The eye or **v** in Normal mode immediately pins the preview to the focused row
   and follows subsequent selection changes, including within a marked group.
   Repeat to unpin and return to automatic previews. Both controls update
-  **Settings → History panel → Keep Timeline preview open** immediately. The setting
+  **Settings → General → Keep Timeline preview open** immediately. The setting
   defaults to off and persists across panel openings and app restarts.
   **Escape** dismisses history and its preview
   together after leaving any active menu, text selection or Insert mode. In numbered
@@ -136,7 +136,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   the store's existing capture cutoffs, queue cancellation and mutation queue. Export writes
   full text with the current masking preference, original copied images and file paths into a
   new folder chosen via a directory picker. It excludes bookmarks and fingerprints.
-- **Settings → History panel → Vim mode** is off by default. The switch saves immediately.
+- **Settings → Shortcuts → Vim mode** is off by default. The switch saves immediately.
   When enabled, each new presentation opens in Normal mode. Press **i** or click the search
   area to enter Insert mode. Letters and digits now edit the query. **Escape** keeps the query
   and returns to Normal mode. **Escape** then dismisses history and its preview together.
@@ -241,7 +241,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   the registration check succeeds.
   **Skip for Now** starts with no shortcut; **Cancel** keeps the selection without starting or pasting.
   Move the caret to the next destination, then use **Paste Next** to paste each remaining item.
-  Settings → **Paste Next** provides an optional shortcut with no default binding. Existing custom
+  Settings → Shortcuts → **Paste Next** provides an optional shortcut with no default binding. Existing custom
   shortcuts skip the prompt. Clearing the shortcut leaves the menu and panel controls available
   and shows the prompt again the next time you start a queue. It does not assign Command-V
   or inspect the destination app's Paste menu.
@@ -260,7 +260,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   no general successful-paste receipt, and a pasteboard data request alone is not proof of insertion.
 - The filter button shows the selected type and source app. Click the adjacent
   reset button to return to **All Types** and **All Apps** while keeping the search text.
-- Settings → History panel → Remember type filter controls how long a type filter is kept
+- Settings → General → Remember type filter controls how long a type filter is kept
   after the panel closes: Never, 30 seconds, 1 minute (the default), 5 minutes, or Until Pasket quits.
   Reopening before the interval expires keeps the filter; reopening at or after expiry returns to
   All Types. The filter never resets while the panel is open. This preference saves automatically,
@@ -306,6 +306,11 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
 - The detail preview shows only content. Images fit the available space without scrolling;
   metadata and file access controls sit in the table below, which scrolls independently when needed.
   Long table values are truncated; hover to see the complete value.
+- Settings groups preferences under General, Shortcuts, History, Privacy, and Appearance.
+  Click the header magnifier or press Command-F to search across groups. The sidebar
+  shows counts and can narrow the results. Edit matching controls in place, or press
+  Up or Down and Return in the search field to reveal a setting in its category.
+  Escape exits search and restores the previous category and scroll position.
 - Move Settings by dragging its header title or empty header space. Dragging starts after
   8 points of movement; clicking entries, selecting text, and dragging other content do not
   move the window.
@@ -354,7 +359,7 @@ Pasket never changes your system privacy settings.
   between checks can be missed. Starting or resuming collection does not import the existing
   clipboard or replay copies made while paused. The pause state survives relaunch.
   Filtering individual copies leaves collection running.
-- **Settings → Filter Settings → Mask Passwords** is on by default. Pasket saves text with
+- **Settings → Privacy → Mask Passwords** is on by default. Pasket saves text with
   the `org.nspasteboard.ConcealedType` or legacy `com.agilebits.onepassword` marker and
   text that resembles a password. History shows a one-time notice on the first match,
   deferred until the next presentation if the panel is hidden. Masking changes only the
@@ -367,7 +372,7 @@ Pasket never changes your system privacy settings.
   or a symbol. HTTP(S) links and email addresses recognized by the history classifier
   are exempt. Short codes and passphrases can be missed. Other strings may match.
   The filter runs before enqueueing and does not change saved content or inspect images.
-- **Settings → Filter Settings → Excluded Apps** accepts one or more application bundles. The list
+- **Settings → Privacy → Excluded Apps** accepts one or more application bundles. The list
   starts empty. UserDefaults stores app names and bundle IDs.
   Matching uses the complete bundle ID, ignoring case. Exclusions apply to new copies only.
   Leaving an excluded app or editing the list skips any unpolled change, so a quick app
@@ -379,7 +384,7 @@ Pasket never changes your system privacy settings.
   image recognition, or copy counts.
 - Text is saved verbatim, including whitespace and line breaks, up to **2,000 Unicode characters**
   (extended grapheme clusters) by default. Change **Maximum text length** in Settings → History
-  and click **Apply**. The limit applies to new clipboard captures, including text, links, and email.
+  and click **Apply Limits**. The limit applies to new clipboard captures, including text, links, and email.
   Longer copies are skipped with a visible message. Existing entries keep their full contents.
   Unmasked row titles show up to 120 characters. The unmasked detail view displays the complete saved text,
   with scrolling for longer entries. Search and copying also use the complete saved text.
@@ -402,8 +407,8 @@ Pasket never changes your system privacy settings.
   saved original, limited to 1,600 pixels on its longest side; only the current preview is retained.
   Copying restores the saved image data.
 - **Save Image…** in the image row's context menu and the More Actions menu exports one captured
-  image as its full-size PNG or original GIF. **Default Image Save Folder** in Settings → History
-  panel sets the save dialog's starting directory, and each export uses the destination confirmed
+  image as its full-size PNG or original GIF. **Default Image Save Folder** in Settings → General
+  sets the save dialog's starting directory, and each export uses the destination confirmed
   in that dialog.
 - A single copied image file, including a screenshot tool's temporary file, remains a file reference.
   Its thumbnail and detail preview are generated in memory from the original while access is available;
@@ -415,7 +420,7 @@ Pasket never changes your system privacy settings.
   missing or inaccessible, while keeping original files, readable file entries, text, and saved images.
 - **Auto Recycle Unavailable Items** in Settings → History performs the same check when you close
   the history window, at most once every **5 minutes** during an app session. It is off by default, including for existing
-  installations. Toggle it and choose **Apply** to save; the first check runs on the next close.
+  installations. Toggle it and choose **Apply Limits** to save; the first check runs on the next close.
   Copying, startup, and hourly or wake maintenance do not trigger this file scan. Checks cover the
   entire history, regardless of search or filter. Manual **Delete Unavailable Files** remains available
   during the cooldown. History age, count, and storage limits keep their existing cleanup schedule.
@@ -440,7 +445,7 @@ Pasket never changes your system privacy settings.
   numbers and units in fixed columns. Click anywhere in the input surface, including its unit label
   and padding, to start editing.
   Clicking outside an input or pressing Return dismisses input focus. Unsaved edits are labeled,
-  and Apply uses a solid accent background whenever valid changes are ready to save.
+  and Apply Limits uses the shared accent fill when valid changes are ready to save.
   Text storage includes text, links, and email bodies. File groups count as one entry; their original
   file sizes are excluded. Single-entry collection limits still apply.
 - Cleanup first removes expired entries, then the oldest text entries when text storage is over its
@@ -449,12 +454,13 @@ Pasket never changes your system privacy settings.
   copying an entry renews its age, while searching or viewing it does not. Days are elapsed 24-hour
   periods. An incoming image that cannot fit its entire image budget, including its thumbnail, is
   skipped with a notice without evicting existing history.
-- History limit edits remain drafts until **Apply**. If applying would delete anything, a second
+- History limit edits remain drafts until **Apply Limits**, even across category changes and searches.
+  Closing Settings with an edited draft asks for confirmation. If applying would delete anything, a second
   confirmation shows the number of entries and estimated storage to release, with both numbers in
   bold accent color. **Cancel** keeps the draft and leaves saved settings and history unchanged;
   **Apply and Delete** saves the settings and deletes the confirmed entries in one transaction.
   If the affected entries or storage estimate change before confirmation, review and confirm the
-  updated impact again. Restore Defaults only changes the draft and also requires Apply.
+  updated impact again. Restore Defaults only changes the draft and also requires Apply Limits.
 - Cleanup runs at startup, after history writes, when limits are applied, every hour while running,
   and after waking from sleep, including while collection is paused. Upgrades without saved history
   limits keep existing entries and ask for review in Settings if adopting the defaults would delete
@@ -642,7 +648,7 @@ Retention coverage includes category-specific eviction, overlapping limits, unli
 confirmation previews, changed victims with identical counts and sizes, expiry during confirmation,
 copy renewal, upgrade review, paused maintenance, and rollback that preserves settings and images.
 Settings input tests repeatedly switch and edit four fields in isolated AppKit and SwiftUI-hosted
-windows. History limits use `SettingsTextField`, a native text field bridged into SwiftUI, so the
+windows. Search and history limits use `SettingsTextField`, a native text field bridged into SwiftUI, so the
 Settings window's shared TextKit 1 field editor handles editing. SwiftUI's `TextField` bypasses
 the window's editor delegate and uses TextKit 2, where mouse selection while switching numeric
 inputs has caused a main-thread hang. Other windows and secure text fields retain their normal editors.
@@ -689,7 +695,7 @@ For the desktop smoke test:
   With clipboard collection denied, verify opening history remains quiet and the collection control
   or **Allow Clipboard Access…** menu action opens the permission dialog. Background polling must
   not reopen it after Cancel. Retry a failed history save and confirm its toast clears when storage recovers.
-- In Settings → Accent color, select each swatch and verify selections, buttons, the Dock icon
+- In Settings → Appearance → Accent color, select each swatch and verify selections, buttons, the Dock icon
   preview outline, and the history collection indicator use that color. Reopen history and Settings,
   then relaunch to check persistence. Select System to restore the macOS accent and check light
   and dark appearance. Changing the accent must preserve the selected Dock icon.
@@ -836,9 +842,13 @@ For the desktop smoke test:
    verify the new binding works and the previous one stops working, then test clearing, restoring
    the default, overriding a conflict, and persistence after relaunch. Recording and confirmation
    dialogs must not invoke the settings shortcut.
-   Press Escape in Settings with different controls focused and after reopening the window;
-   it must close Settings. While recording a shortcut, Escape must cancel only recording and leave
-   Settings open.
+   Check that the search icon has no resting frame. Click it or press Command-F, then
+   click outside the empty field to collapse it. Search for **图片** and verify that General
+   has one match and History has three. Filter the results, clear the query and try a term
+   with no matches. Use Up, Down and Return to reveal a match. Verify that Escape
+   dismisses an open picker before exiting search and restores the earlier scroll position.
+   Escape closes Settings when there is no search, picker or pending edit. While recording
+   a shortcut, Escape must cancel only recording and leave Settings open.
    Close Settings with its × button, move the pointer away, and reopen it with Command + comma.
    The close button must not flash or retain its previous hover highlight. Repeat by hovering
    another button and closing with Escape or Command + W; only the control currently under the
@@ -871,19 +881,20 @@ For the desktop smoke test:
     picker or restore-access prompt appears.
 12. In Settings → History, verify the four retention limits are visible with their default values (2,026 entries,
     50 MiB text, 500 MiB images, 60 days), independent Unlimited controls, and active usage. Enter
-    zero, a negative number, a fraction, or an overflowing value and verify Apply is disabled.
-    Reduce a limit enough to delete history and click Apply: verify the confirmation displays the
+    zero, a negative number, a fraction, or an overflowing value and verify Apply Limits is disabled.
+    Reduce a limit enough to delete history and click Apply Limits. Verify the confirmation displays the
     entry count and estimated storage in bold accent color. Cancel with both the button and Escape;
     saved limits and history must stay unchanged, with the draft still present. Confirm with Apply
     and Delete, verify matching cleanup and persistence after relaunch, and test Restore Defaults.
     While confirmation is open, copy content that changes which entries would be deleted; the next
     confirmation must show the updated impact before anything is deleted under the new limits.
-    Click inside each input and edit a value: valid changes must immediately highlight Apply with
-    a solid accent background and show Unsaved changes, without requiring focus to leave the input.
-    Click blank space inside the card, between cards, and in the header/footer; the input must lose
+    Edit a value and verify that valid changes immediately highlight Apply Limits and show
+    Unsaved changes. Search and switch categories, then return and check that the draft
+    remains. Cancel the discard prompt and verify that no changes were lost.
+    Click blank space between rows or in the header or footer. The input must lose
     its caret and focus border. Clicking another input must transfer focus normally, and clicking
     within an input must still support caret placement and text selection. Return dismisses input
-    focus without applying changes. Restore Defaults remains a draft until Apply is clicked.
+    focus without applying changes. Restore Defaults remains a draft until Apply Limits is clicked.
     Verify that numbers line up across the inputs despite their different units. Clicking a
     unit label or input padding must focus that row's input; disabled Unlimited inputs stay inactive.
     Repeatedly switch directly between the inputs, select and drag over digits, and click their
@@ -920,5 +931,5 @@ the updated desktop checks above have not yet been reported.
 - `ClipboardPersistence.swift`: SQLite history, migration, paged queries, image normalization, thumbnails, and cleanup.
 - `ClipboardDatabase.swift`: system SQLite connection, bound statements, transactions, and Unicode search.
 - `ClipboardStore.swift`: collection queues, retention, selection, copying, and management actions.
-- `GlobalShortcut.swift` and `ShortcutSettingsView.swift`: shortcut registration and settings.
+- `GlobalShortcut.swift`, `SettingsNavigation.swift` and `ShortcutSettingsView.swift` cover shortcut registration, settings navigation and search.
 - `Tests/PasketCoreTests`: dependency-free core regression tests, runnable through SwiftPM.

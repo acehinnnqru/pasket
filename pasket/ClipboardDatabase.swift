@@ -9,37 +9,51 @@ nonisolated struct ClipboardDatabaseError: LocalizedError {
 // Connections are owned and used only by ClipboardPersistence's actor.
 nonisolated final class ClipboardDatabase {
     private var handle: OpaquePointer?
+    #if PASKET_BENCHMARK
+    private(set) var searchMatcher: ClipboardSearch.Matcher?
+    #endif
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-    init(url: URL) throws {
-        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
+    init(url: URL, queryOnly: Bool = false) throws {
+        // Mixing read-only and writable file handles can fail the next
+        // BEGIN IMMEDIATE with SQLITE_IOERR_LOCK (EBADF) on macOS.
+        let flags = queryOnly ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
+        guard sqlite3_open_v2(url.path, &handle, flags, nil) == SQLITE_OK else {
             let error = failure()
             sqlite3_close(handle)
             handle = nil
             throw error
         }
-        sqlite3_busy_timeout(handle, 2_000)
-    }
-
-    private final class SearchContext {
-        let search: ClipboardSearch
-        init(_ search: ClipboardSearch) { self.search = search }
+        // The optional search index can fall back immediately on contention.
+        if queryOnly {
+            try execute("PRAGMA query_only = ON")
+        } else {
+            sqlite3_busy_timeout(handle, 2_000)
+        }
     }
 
     func setSearch(_ search: ClipboardSearch) throws {
-        let retained = Unmanaged.passRetained(SearchContext(search)).toOpaque()
+        let matcher = ClipboardSearch.Matcher(search)
+        #if PASKET_BENCHMARK
+        searchMatcher = matcher
+        #endif
+        let retained = Unmanaged.passRetained(matcher).toOpaque()
         // SQLite owns this query's matcher until the connection closes (also on registration failure).
         guard sqlite3_create_function_v2(handle, "pasket_search_rank", 5, SQLITE_UTF8, retained, { context, _, values in
             guard let values else { sqlite3_result_int(context, 0); return }
             guard let data = sqlite3_user_data(context) else { sqlite3_result_int(context, 0); return }
-            let search = Unmanaged<SearchContext>.fromOpaque(data).takeUnretainedValue().search
+            let matcher = Unmanaged<ClipboardSearch.Matcher>.fromOpaque(data).takeUnretainedValue()
+            #if PASKET_BENCHMARK
+            matcher.evaluations += 1
+            #endif
             func string(_ value: OpaquePointer?) -> String {
                 guard let bytes = sqlite3_value_text(value) else { return "" }
                 return String(decoding: UnsafeBufferPointer(start: bytes, count: Int(sqlite3_value_bytes(value))), as: UTF8.self)
             }
-            sqlite3_result_double(context, search.rank(fields: (0..<4).map { string(values[$0]) }, imageText: string(values[4])))
+            let rank = matcher.rank(fieldCount: 4, field: { string(values[$0]) }, imageText: { string(values[4]) })
+            sqlite3_result_double(context, rank)
         }, nil, nil, { data in
-            if let data { Unmanaged<SearchContext>.fromOpaque(data).release() }
+            if let data { Unmanaged<ClipboardSearch.Matcher>.fromOpaque(data).release() }
         }) == SQLITE_OK else {
             throw failure()
         }
@@ -47,6 +61,19 @@ nonisolated final class ClipboardDatabase {
     }
 
     deinit { sqlite3_close(handle) }
+
+    var hasMoved: Bool {
+        var moved: Int32 = 0
+        return sqlite3_file_control(handle, "main", SQLITE_FCNTL_HAS_MOVED, &moved) != SQLITE_OK || moved != 0
+    }
+
+    // A result read has a dedicated connection. Pin the database snapshot
+    // before validating an index built on another connection. Closing this
+    // connection at the end of the read releases the snapshot.
+    func beginRead() throws {
+        try execute("BEGIN")
+        _ = try integer("PRAGMA user_version")
+    }
 
     enum Value {
         case text(String), integer(Int), real(Double), blob(Data)

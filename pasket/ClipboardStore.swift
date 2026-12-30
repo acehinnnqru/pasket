@@ -55,11 +55,18 @@ final class ClipboardStore {
             if !clipboardAccessDenied { systemAccess.dismiss(.clipboard) }
         }
     }
-    private(set) var items: [ClipboardItem] = []
+    private(set) var items: [ClipboardItem] = [] { didSet { cachedNavigation = nil } }
     private(set) var resultReferences: [ClipboardHistoryReference] = [] {
-        didSet { if resultReferences != oldValue { layoutRevision = UUID() } }
+        didSet {
+            if resultReferences != oldValue {
+                layoutRevision = UUID()
+                cachedNavigation = nil
+            }
+        }
     }
-    private var resultsAreSearch = false
+    // The input can advance while the previous result is still on screen.
+    private var publishedQuery = ""
+    var resultQuery: String { isDebugMode ? query : publishedQuery }
     private(set) var historyRevision = UUID()
     // Changing the search or the filters doesn't change the sidebar totals.
     private(set) var historyCountsRevision = UUID()
@@ -82,7 +89,7 @@ final class ClipboardStore {
     private(set) var searchLevel = ClipboardSearch.Level.literal
     private(set) var isLoadingBroaderMatches = false
     var canLoadBroaderMatches: Bool {
-        !isDebugMode && !ClipboardSearch(query).isEmpty && searchLevel.next != nil
+        !isDebugMode && !publishedQuery.isEmpty && searchLevel.next != nil
     }
     private(set) var isSelectingRecentCopies = false
     private var recentCopies = ClipboardRecentCopies()
@@ -138,6 +145,7 @@ final class ClipboardStore {
     @ObservationIgnored private var queryTask: Task<Void, Never>?
     @ObservationIgnored private var queryGeneration = 0
     @ObservationIgnored private var publishedResult: (generation: Int, filter: ClipboardFilter, source: HistorySourceKey?)?
+    @ObservationIgnored private var cachedNavigation: NavigationIndex?
     @ObservationIgnored private var layoutRevision = UUID()
     @ObservationIgnored private var layoutCache = ClipboardHistoryLayout.Cache()
     @ObservationIgnored private var isPreparingPresentation = false
@@ -154,7 +162,7 @@ final class ClipboardStore {
     @ObservationIgnored private var retentionTimer: Timer?
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     private(set) var isPresented = false
-    @ObservationIgnored private var lastDismissedAt: Date?
+    @ObservationIgnored private var lastDismissal: (date: Date, filter: ClipboardFilter)?
     @ObservationIgnored private var lastAutoRecycleAt: Date?
     private let autoRecycleInterval: TimeInterval = 5 * 60
     private let pageSize = ClipboardHistoryLayout.pageSize
@@ -254,11 +262,43 @@ final class ClipboardStore {
         return layoutCache.layout(for: resultReferences, revision: layoutRevision)
     }
 
-    private var selectionOrder: [UUID] {
-        if isDebugMode { return filteredItems.map(\.id) }
-        let indexed = Set(resultReferences.map(\.id))
-        // Keep optimistic captures selectable until their write publishes the new index.
-        return items.filter { !indexed.contains($0.id) }.map(\.id) + resultReferences.map(\.id)
+    // Keep optimistic captures ahead of the persisted result until their write publishes.
+    // Page loads, deletes and new results invalidate this index. Moving focus does not.
+    private struct NavigationIndex {
+        let order: [UUID]
+        let offsets: [UUID: Int]
+        let loaded: Set<UUID>
+        let optimisticCount: Int
+
+        init(references: [ClipboardHistoryReference], items: [ClipboardItem]) {
+            let positions = Dictionary(uniqueKeysWithValues: references.enumerated().lazy.map { ($1.id, $0) })
+            let optimistic = items.compactMap { positions[$0.id] == nil ? $0.id : nil }
+            optimisticCount = optimistic.count
+            order = optimistic + references.map(\.id)
+            loaded = Set(items.map(\.id))
+            offsets = optimistic.isEmpty ? positions : Dictionary(uniqueKeysWithValues: order.enumerated().lazy.map { ($1, $0) })
+        }
+
+        func referenceOffset(for id: UUID) -> Int? {
+            guard let offset = offsets[id], offset >= optimisticCount else { return nil }
+            return offset - optimisticCount
+        }
+    }
+
+    private var navigation: NavigationIndex {
+        if isDebugMode { return NavigationIndex(references: historyReferences, items: filteredItems) }
+        if let cachedNavigation { return cachedNavigation }
+        let index = NavigationIndex(references: resultReferences, items: items)
+        cachedNavigation = index
+        return index
+    }
+
+    private var selectionOrder: [UUID] { navigation.order }
+
+    var selectedHistoryIDs: [UUID] {
+        let index = navigation
+        let references = historyReferences
+        return selectedIDs.compactMap(index.referenceOffset).sorted().map { references[$0].id }
     }
 
     var selectedItem: ClipboardItem? {
@@ -673,16 +713,28 @@ final class ClipboardStore {
         }
     }
 
-    func prepareForPresentation(at date: Date = .now) {
-        recentSelectionIDs = nil
+    // Predict the opening filter on dismissal, then check it again on open.
+    // The interval may have expired or the preference may have changed while hidden.
+    private func resetPresentationFilters(at date: Date) -> Bool {
+        let openingFilter: ClipboardFilter
+        if let lastDismissal, filterPreferences.memory.retainsFilter(closedAt: lastDismissal.date, reopeningAt: date) {
+            openingFilter = lastDismissal.filter
+        } else {
+            openingFilter = .all
+        }
+        guard !query.isEmpty || sourceFilter != nil || filter != openingFilter else { return false }
         isPreparingPresentation = true
         sourceFilter = nil
         query = ""
-        if !filterPreferences.memory.retainsFilter(closedAt: lastDismissedAt, reopeningAt: date) {
-            filter = .all
-        }
+        filter = openingFilter
         isPreparingPresentation = false
-        lastDismissedAt = nil
+        return true
+    }
+
+    func prepareForPresentation(at date: Date = .now) {
+        recentSelectionIDs = nil
+        let filtersChanged = resetPresentationFilters(at: date)
+        lastDismissal = nil
         isPresented = true
         selectedID = filteredItems.first?.id
         copyError = nil
@@ -695,7 +747,8 @@ final class ClipboardStore {
         let status: String
         if reuseResultsForPresentation() {
             status = "reused"
-        } else if scheduleReload() {
+        } else if (!filtersChanged && isSearching) || scheduleReload() {
+            // A quick reopen can join the reset already in progress.
             // The current items may still belong to the previous search or type filter.
             selectsFirstResultOnReload = true
             status = "reload"
@@ -709,7 +762,7 @@ final class ClipboardStore {
 
     private func reuseResultsForPresentation() -> Bool {
         guard !isLoading, !storageBlocked, !isDebugMode, !isSearching, !isApplyingRetention,
-              storageError == nil, pendingMutations.isEmpty, !resultsAreSearch,
+              storageError == nil, pendingMutations.isEmpty, publishedQuery.isEmpty,
               publishedResult?.generation == queryGeneration, publishedResult?.filter == filter,
               publishedResult?.source == sourceFilter else { return false }
         // Discard page loads from the previous viewport before reducing the loaded summaries.
@@ -724,10 +777,15 @@ final class ClipboardStore {
     }
 
     func invalidatePresentation(at date: Date = .now) {
-        selectsFirstResultOnReload = false
         if isPresented {
-            lastDismissedAt = date
+            lastDismissal = (date, filter)
             isPresented = false
+            selectsFirstResultOnReload = false
+            // Restore the first page while hidden through the usual generation-checked read.
+            if !stopRequested, !isDebugMode, !isLoading, !storageBlocked,
+               resetPresentationFilters(at: date) {
+                selectsFirstResultOnReload = scheduleReload()
+            }
             autoRecycleUnavailableFilesIfNeeded(at: date)
         }
         presentationID = UUID()
@@ -777,7 +835,8 @@ final class ClipboardStore {
 
     func select(_ id: UUID, command: Bool = false, shift: Bool = false) {
         selectsFirstResultOnReload = false
-        selection.select(id, in: selectionOrder, command: command, shift: shift)
+        let index = navigation
+        selection.select(id, in: index.order, command: command, shift: shift, indexOf: { index.offsets[$0] })
         hydrateSelection()
         copyError = nil
     }
@@ -839,37 +898,41 @@ final class ClipboardStore {
     }
 
     func moveSelection(to id: UUID, extending: Bool = false) {
+        let index = navigation
+        guard index.offsets[id] != nil else { return }
         selectsFirstResultOnReload = false
-        selection.move(to: id, in: selectionOrder, extending: extending)
+        selection.move(to: id, in: index.order, extending: extending, indexOf: { index.offsets[$0] })
         hydrateSelection()
         copyError = nil
     }
 
     func moveSelection(by offset: Int, extending: Bool = false) {
-        let order = selectionOrder
+        let index = navigation
+        let order = index.order
         guard !order.isEmpty else { return }
         selectsFirstResultOnReload = false
-        let current = order.firstIndex { $0 == selectedID } ?? (offset > 0 ? -1 : order.count)
+        let current = selectedID.flatMap { index.offsets[$0] } ?? (offset > 0 ? -1 : order.count)
         if offset > 0, current + offset >= order.count, canLoadBroaderMatches {
             let generation = queryGeneration
             navigationTask = Task { [weak self] in
                 guard let self else { return }
                 await loadBroaderMatches()
-                guard generation == queryGeneration, selectionOrder.count > order.count else { return }
-                moveSelection(to: selectionOrder[min(current + offset, selectionOrder.count - 1)], extending: extending)
+                guard generation == queryGeneration else { return }
+                let expanded = selectionOrder
+                guard expanded.count > order.count else { return }
+                moveSelection(to: expanded[min(current + offset, expanded.count - 1)], extending: extending)
             }
             return
         }
         moveSelection(to: order[min(max(current + offset, 0), order.count - 1)], extending: extending)
-        copyError = nil
     }
 
     private func hydrateSelection() {
         guard !isDebugMode else { return }
-        let loaded = Set(items.map(\.id))
-        let missing = resultReferences.indices.filter { selectedIDs.contains(resultReferences[$0].id)
-            && !loaded.contains(resultReferences[$0].id) }
-        guard let first = missing.first, let last = missing.last else { return }
+        let index = navigation
+        guard !selectedIDs.isSubset(of: index.loaded) else { return }
+        let missing = selectedIDs.subtracting(index.loaded).compactMap(index.referenceOffset)
+        guard let first = missing.min(), let last = missing.max() else { return }
         navigationTask = Task { await loadHistory(in: first..<(last + 1)) }
     }
 
@@ -961,6 +1024,7 @@ final class ClipboardStore {
         monitor.checkpoint()
         items = []
         resultReferences = []
+        publishedQuery = ""
         failedHistoryIDs = []
         historyRevision = UUID()
         totalCount = 0
@@ -1335,6 +1399,7 @@ final class ClipboardStore {
         fileAvailabilityGeneration += 1
         let generation = fileAvailabilityGeneration
         let fileItems = items.filter { $0.kind == .file }
+        guard !fileItems.isEmpty else { return }
         let result = await Task.detached(priority: .utility) {
             Dictionary(uniqueKeysWithValues: fileItems.map { item in
                 (item.id, try? ClipboardFileAccess.withResolvedFiles(item.files) { _, updated in updated })
@@ -1500,15 +1565,15 @@ final class ClipboardStore {
         deferImageOCRBackfill()
         cancelImageOCRSearchRefresh()
         loadedLimit = pageSize
-        searchLevel = .literal
         resetsLoadedResults = true
         queryGeneration += 1
         let generation = queryGeneration
         queryTask?.cancel()
         isSearching = true
-        queryTask = Task { [weak self] in
+        // Enqueue the persistence read before SwiftUI processes the input change.
+        queryTask = Task.immediate { [weak self] in
             guard let self else { return }
-            await saveTask?.value
+            if !pendingMutations.isEmpty { await saveTask?.value }
             guard !Task.isCancelled, generation == queryGeneration else { return }
             guard pendingMutations.isEmpty else { isSearching = false; return }
             do {
@@ -1527,7 +1592,7 @@ final class ClipboardStore {
         let requestedQuery = query
         let requestedFilter = filter
         let requestedSource = sourceFilter
-        let isSearch = !ClipboardSearch(requestedQuery).isEmpty
+        let normalizedQuery = requestedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let resets = resetsLoadedResults
         var level = resets ? ClipboardSearch.Level.literal : searchLevel
         if expanding, let next = level.next { level = next }
@@ -1538,8 +1603,11 @@ final class ClipboardStore {
             snapshot = try await persistence.resultSnapshot(query: requestedQuery, filter: requestedFilter,
                 source: requestedSource, limit: limit,
                 retainingIDs: resets ? [] : Set(items.map(\.id)), level: level)
+            #if PASKET_BENCHMARK
+            RenderProbe.active?.matcherEvaluations += snapshot.matcherEvaluations
+            #endif
             guard generation == queryGeneration, !isDebugMode else { return }
-            if !isSearch || snapshot.references.count > previousCount || level.next == nil { break }
+            if normalizedQuery.isEmpty || snapshot.references.count > previousCount || level.next == nil { break }
             level = level.next!
         } while true
         let page = snapshot.page
@@ -1565,7 +1633,7 @@ final class ClipboardStore {
         searchLevel = level
         loadedLimit = max(loadedLimit, min(limit, snapshot.references.count))
         resultReferences = snapshot.references
-        resultsAreSearch = isSearch
+        publishedQuery = normalizedQuery
         publishedResult = (generation, requestedFilter, requestedSource)
         failedHistoryIDs = []
         clearHistoryPageError()
@@ -1577,8 +1645,12 @@ final class ClipboardStore {
         textStorageBytes = page.textBytes
         pruneCaches()
         if selectsFirstResultOnReload { selectedID = page.items.first?.id }
-        if resets { selection.reconcile(with: page.items.map(\.id), fallback: page.items.first?.id) }
-        reconcileSelection()
+        if resets {
+            copyError = nil
+            selection.reconcile(with: page.items.map(\.id), fallback: page.items.first?.id)
+        } else {
+            reconcileSelection()
+        }
         selectedDetail = detail
         isSearching = false
         hydrateSelection()

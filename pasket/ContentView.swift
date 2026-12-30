@@ -17,7 +17,8 @@ struct ContentView: View {
     var onRelaunch: () -> Void = {}
     let appearance: AppearancePreferences
     var historyWindows: HistoryWindows?
-    @Environment(\.pasketReduceMotion) private var reduceMotion
+    // A new root can supply different commands even when the same history is visible.
+    private let commandVersion = UUID()
     @State private var isCompactTimeline = false
     @State private var timelinePreview = TimelinePreview()
     @State private var hoverDetail: ClipboardItem?
@@ -131,6 +132,9 @@ struct ContentView: View {
     }
 
     var body: some View {
+        #if PASKET_BENCHMARK
+        let _ = RenderProbe.active?.panelBodies += 1
+        #endif
         historySurface
             .overlay(alignment: .bottomTrailing) { pasteMenuOverlay }
             .environment(\.historyNormalMode, isNormalMode)
@@ -478,21 +482,8 @@ struct ContentView: View {
 
     private var historyContent: some View {
         historyLayout
-        .task(id: timelinePreview.pending) {
-            historyWindows?.cancelPreviewFadeOut()
-            guard let request = timelinePreview.pending else { return }
-            do {
-                try await Task.sleep(for: request.delay)
-                try Task.checkCancellation()
-                guard canPreviewAutomatically, timelinePreview.pending == request else { return }
-                if request.target == nil, !reduceMotion, let historyWindows {
-                    // Re-entry replaces the pending request, so a late completion is harmless.
-                    historyWindows.fadeOutPreview { timelinePreview.complete(request) }
-                } else {
-                    timelinePreview.complete(request)
-                }
-            } catch {}
-        }
+        .modifier(TimelinePreviewDelay(preview: timelinePreview, enabled: canPreviewAutomatically,
+                                       historyWindows: historyWindows))
         .task(id: previewIdentity) {
             let item = previewItem
             hoverDetail = nil
@@ -561,7 +552,8 @@ struct ContentView: View {
         .onChange(of: store.query) {
             timelinePreview.cancelAutomatic()
             rowWindow.reset()
-            store.reconcileSelection()
+            // Persisted results reconcile once, when their new order is published.
+            if store.isDebugMode { store.reconcileSelection() }
         }
         .onChange(of: store.filter) {
             timelinePreview.cancelAutomatic()
@@ -827,6 +819,7 @@ struct ContentView: View {
     @ViewBuilder
     private var historyList: some View {
         let loaded = Dictionary(uniqueKeysWithValues: store.filteredItems.map { ($0.id, $0) })
+        let query = store.resultQuery
         let marked = store.markedIDs
         let numbers = pastePositions(for: marked)
         let presentationID = store.presentationID
@@ -851,7 +844,7 @@ struct ContentView: View {
                             }
                         }
                         historyCell(id: reference.id, item: loaded[reference.id], number: showsRowNumbers ? keymap.rowKey(number) : nil,
-                                    order: numbers[reference.id])
+                                    order: numbers[reference.id], query: query)
                     }
                 }
             } else {
@@ -859,7 +852,8 @@ struct ContentView: View {
                     let rows = store.historyLayout()
                     ClipboardHistoryViewport(layout: rows,
                                              selectedID: store.selectedID, revision: revision, load: load,
-                                             isSearchingHistory: !store.query.isEmpty,
+                                             isSearchingHistory: !query.isEmpty,
+                                             reuseSearchRows: true,
                                              canLoadBroaderMatches: store.canLoadBroaderMatches,
                                              isLoadingBroaderMatches: store.isLoadingBroaderMatches,
                                              loadBroaderMatches: { await store.loadBroaderMatches() },
@@ -873,7 +867,7 @@ struct ContentView: View {
                         case .images(let ids):
                             HStack(spacing: 8) {
                                 ForEach(ids, id: \.self) { id in
-                                    historyCell(id: id, item: loaded[id], number: nil, order: numbers[id], tile: true)
+                                    historyCell(id: id, item: loaded[id], number: nil, order: numbers[id], query: query, tile: true)
                                         .frame(width: 115)
                                 }
                                 Spacer(minLength: 0)
@@ -881,7 +875,7 @@ struct ContentView: View {
                             .modifier(TimelineStamp(entry: entry, layout: rows, marks: marked,
                                                         focus: store.selectedID, toggle: toggleMarks))
                         case .item(let id):
-                            historyCell(id: id, item: loaded[id], number: nil, order: numbers[id])
+                            historyCell(id: id, item: loaded[id], number: nil, order: numbers[id], query: query)
                                 .modifier(TimelineStamp(entry: entry, layout: rows, marks: marked,
                                                         focus: store.selectedID, toggle: toggleMarks))
                         }
@@ -895,8 +889,7 @@ struct ContentView: View {
 
     private func pastePositions(for marks: Set<UUID>) -> [UUID: Int] {
         guard !marks.isEmpty else { return [:] }
-        let selected = store.selectedIDs
-        let ids = store.historyReferences.compactMap { selected.contains($0.id) ? $0.id : nil }
+        let ids = store.selectedHistoryIDs
         var result: [UUID: Int] = [:]
         for (index, id) in ids.enumerated() where marks.contains(id) {
             result[id] = reversePasteOrder ? ids.count - index : index + 1
@@ -909,16 +902,18 @@ struct ContentView: View {
         restoreSearchFocus()
     }
 
-    private func historyCell(id: UUID, item: ClipboardItem?, number: String?, order: Int?, tile: Bool = false) -> some View {
+    private func historyCell(id: UUID, item: ClipboardItem?, number: String?, order: Int?, query: String,
+                             tile: Bool = false) -> some View {
         MarkableHistoryCell(order: order, tile: tile, hasMarks: !store.markedIDs.isEmpty,
                             isSearching: store.isSearching, toggle: { toggleMarks([id]) }) {
-            historyRow(id: id, item: item, number: number, tile: tile)
+            historyRow(id: id, item: item, number: number, query: query, tile: tile)
         }
         .onHover { hovering in
             guard canPreviewAutomatically, item != nil else { return }
             if hovering { timelinePreview.move(to: .hover(id)) }
             else { timelinePreview.leave(id) }
         }
+        .onChange(of: id) { oldID, _ in timelinePreview.leave(oldID) }
         .onDisappear { timelinePreview.leave(id) }
     }
 
@@ -938,9 +933,15 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func historyRow(id: UUID, item: ClipboardItem?, number: String?, tile: Bool = false) -> some View {
+    private func historyRow(id: UUID, item: ClipboardItem?, number: String?, query: String, tile: Bool) -> some View {
         if let item {
-            historyButton(for: item, number: number, tile: tile)
+            let state = store.selection.rowState(for: id)
+            let inputs = HistoryButtonInputs(commands: commandVersion, item: item, selection: state,
+                                             number: number, tile: tile, feedback: pasteFeedback, query: query)
+            HistoryButtonContent(inputs: inputs) {
+                historyButton(inputs)
+            }
+            .equatable()
         } else if store.failedHistoryIDs.contains(id) {
             Button { retryHistoryRow(id) } label: {
                 HStack(spacing: 6) {
@@ -976,7 +977,13 @@ struct ContentView: View {
         return NSEvent.modifierFlags
     }
 
-    private func historyButton(for item: ClipboardItem, number: String?, tile: Bool) -> some View {
+    private func historyButton(_ inputs: HistoryButtonInputs) -> some View {
+        #if PASKET_BENCHMARK
+        RenderProbe.active?.buttonBuilds += 1
+        #endif
+        let item = inputs.item
+        let selection = inputs.selection
+        let number = inputs.number
         let title = store.captureFilters.displayTitle(for: item)
         return Button {
             let flags = historyClickModifiers
@@ -984,14 +991,11 @@ struct ContentView: View {
             previewFocus()
             restoreSearchFocus()
         } label: {
-            HistoryRow(item: item, title: title, isSelected: store.selectedIDs.contains(item.id),
-                       isFocused: store.selectedID == item.id,
-                       isMarked: store.markedIDs.contains(item.id)
-                           || (store.markedIDs.isEmpty && store.selectedIDs.count > 1
-                               && store.selectedIDs.contains(item.id)),
-                       pasteFeedback: pasteFeedback, number: number, thumbnail: store.thumbnails[item.id],
+            HistoryRow(item: item, title: title, isSelected: selection.selected,
+                       isFocused: selection.focused, isMarked: selection.marked,
+                       pasteFeedback: inputs.feedback, number: number, thumbnail: store.thumbnails[item.id],
                        isUnavailable: store.unavailableItems.contains(item.id),
-                       tile: tile ? .timeline : nil, query: store.query)
+                       tile: inputs.tile ? .timeline : nil, query: inputs.query)
         }
         .buttonStyle(HistoryRowButtonStyle())
         .focusable(false)
@@ -1003,10 +1007,10 @@ struct ContentView: View {
         })
         .accessibilityLabel("\(title), \(item.kind.title), from \(item.source.name)")
         .accessibilityHint("Press \(number ?? "") to select this item", isEnabled: number != nil)
-        .accessibilityAddTraits(store.selectedIDs.contains(item.id) ? .isSelected : [])
-        .task(id: item.copiedAt) { await store.loadThumbnail(for: item) }
+        .accessibilityAddTraits(selection.selected ? .isSelected : [])
+        .task(id: identity(of: item)) { await store.loadThumbnail(for: item) }
         .contextMenu {
-            let ids = store.selectedIDs.contains(item.id) ? store.selectedIDs : [item.id]
+            let ids = selection.selected ? store.selectedIDs : [item.id]
             if ids.count == 1, let image = imageToSave(for: item) {
                 Button("Save Image…", systemImage: "square.and.arrow.down") { onSaveImage(image) }
                     .accessibilityIdentifier("saveClipboardImageFromRow")
@@ -2174,6 +2178,27 @@ private struct ClipboardMoreActionsMenu: View {
     }
 }
 
+private nonisolated struct HistoryButtonInputs: Equatable {
+    let commands: UUID
+    let item: ClipboardItem
+    let selection: ClipboardSelection.RowState
+    let number: String?
+    let tile: Bool
+    let feedback: Int
+    let query: String
+}
+
+// Selection and the published query enter together. Masking, thumbnail
+// and availability changes remain observable inside the button builder.
+private struct HistoryButtonContent<Content: View>: View, Equatable {
+    let inputs: HistoryButtonInputs
+    @ViewBuilder let content: () -> Content
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.inputs == rhs.inputs }
+
+    var body: some View { content() }
+}
+
 struct HistoryRowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         // Selection is the row's feedback; pressing must not dim it before selection changes.
@@ -2263,6 +2288,9 @@ struct HistoryRow: View {
 
     var body: some View {
         let outlined = tile == .management && isMarked
+        #if PASKET_BENCHMARK
+        let _ = RenderProbe.active?.rowBodies += 1
+        #endif
         Group {
             switch tile {
             case .management:
@@ -2349,6 +2377,9 @@ struct ClipboardImagePreview: View {
     private var isLoading: Bool { image == nil && unavailableMessage == nil }
 
     var body: some View {
+        #if PASKET_BENCHMARK
+        let _ = RenderProbe.active?.previewBodies += 1
+        #endif
         GeometryReader { geometry in
             ZStack {
                 if let animatedImage, !reduceMotion {

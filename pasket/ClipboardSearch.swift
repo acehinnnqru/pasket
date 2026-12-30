@@ -23,23 +23,107 @@ nonisolated struct ClipboardSearch {
         }
     }
 
-    // A positive rank includes the record at this search level. Timeline orders matches by copy time.
+    // SQLite owns a separate matcher for each query and level. A single-keyword
+    // miss proves every line in the row missed, including repeated app metadata.
+    // Use exact bytes and bound retained text to 256 KiB per matcher.
+    final class Matcher {
+        #if PASKET_BENCHMARK
+        var evaluations = 0
+        #endif
+        private let search: ClipboardSearch
+        private let singleLiteral: Bool
+        private var missedLines = Set<[UInt8]>()
+        private static let maxLineBytes = 2_048
+        private static let maxLines = 128
+
+        init(_ search: ClipboardSearch) {
+            self.search = search
+            // Repeated keywords collapse to one token but can still rank as a phrase.
+            singleLiteral = search.level == .literal && search.tokens.count == 1 && search.tokens[0].text == search.query
+        }
+
+        func rank(fields: [String], imageText: @autoclosure () -> String = "") -> Double {
+            rank(fieldCount: fields.count, field: { fields[$0] }, imageText: imageText)
+        }
+
+        private func matchesLiteral(_ text: String) -> Bool {
+            guard !text.isEmpty else { return false }
+            let key = text.utf8.count <= Self.maxLineBytes ? Array(text.utf8) : nil
+            if let key, missedLines.contains(key) { return false }
+            if search.containsLiteral(search.query, in: text) { return true }
+            if let key {
+                if missedLines.count == Self.maxLines { missedLines.removeAll(keepingCapacity: true) }
+                missedLines.insert(key)
+            }
+            return false
+        }
+
+        // Read SQLite fields lazily. A title hit can finish before decoding the body or OCR.
+        func rank(fieldCount: Int, field: (Int) -> String, imageText: () -> String) -> Double {
+            if singleLiteral {
+                for index in 0..<fieldCount {
+                    let value = field(index)
+                    // Reuse misses for the title repeated at the start of a multiline body.
+                    // containsLiteral also checks Unicode line boundaries in unsplit fields.
+                    if value.utf8.contains(UInt8(ascii: "\n")) {
+                        if value.components(separatedBy: .newlines).contains(where: matchesLiteral) { return 3 }
+                    } else if matchesLiteral(value) { return 3 }
+                }
+                return search.containsLiteral(search.query, in: imageText()) ? 3 : 0
+            }
+            var fields: [String] = []
+            fields.reserveCapacity(fieldCount)
+            for index in 0..<fieldCount {
+                let value = field(index)
+                if index == 0, search.level == .literal, search.queryIsSingleLine,
+                   search.containsLiteral(search.query, in: value) { return 3 }
+                fields.append(value)
+            }
+            guard search.tokens.count == 1 else { return search.rank(fields: fields, imageText: imageText()) }
+            var lines = ClipboardSearch.lines(in: fields)
+            lines.removeAll { $0.utf8.count <= Self.maxLineBytes && missedLines.contains(Array($0.utf8)) }
+            let rank = search.rank(lines: lines, imageText: imageText)
+            if rank == 0 {
+                for line in lines where line.utf8.count <= Self.maxLineBytes {
+                    if missedLines.count == Self.maxLines { missedLines.removeAll(keepingCapacity: true) }
+                    missedLines.insert(Array(line.utf8))
+                }
+            }
+            return rank
+        }
+    }
+
+    private static func lines(in fields: [String]) -> [String] {
+        // Every field uses the same boundaries, including bodies containing several file paths.
+        fields.flatMap { $0.components(separatedBy: .newlines) }
+    }
+
     func rank(fields: [String], imageText: @autoclosure () -> String = "") -> Double {
         guard !isEmpty else { return 3 }
-        // Every field uses the same boundaries, including bodies containing several file paths.
-        let fields = fields.flatMap { $0.components(separatedBy: .newlines) }
+        return rank(lines: Self.lines(in: fields), imageText: imageText)
+    }
+
+    // A positive rank includes the record at this search level. Timeline orders matches by copy time.
+    private func rank(lines fields: [String], imageText: () -> String) -> Double {
         if fields.contains(where: { $0.localizedStandardContains(query) }) { return 3 }
         let imageText = imageText()
-        if queryIsSingleLine, containsLiteral(query, inImageText: imageText) { return 3 }
+        if queryIsSingleLine, containsLiteral(query, in: imageText) { return 3 }
         var usesInitials = false
         var usesSubsequence = false
         var totalGap = 0
         var preparedFields: [SearchField]?
         for token in tokens {
-            if fields.contains(where: { $0.localizedStandardContains(token.text) }) { continue }
-            if token.text != query, containsLiteral(token.text, inImageText: imageText) { continue }
+            if token.text != query {
+                if fields.contains(where: { $0.localizedStandardContains(token.text) }) { continue }
+                if containsLiteral(token.text, in: imageText) { continue }
+            }
             guard level != .literal else { return 0 }
-            let prepared = preparedFields ?? fields.map(SearchField.init)
+            // Separate keywords can match different lines. Only prune by a single
+            // keyword when no other keyword will need the same prepared fields.
+            let prepared = preparedFields ?? fields.compactMap { field -> SearchField? in
+                if tokens.count == 1 && !token.couldMatch(field) { return nil }
+                return SearchField(field, includeText: level == .fuzzy)
+            }
             preparedFields = prepared
             if prepared.contains(where: { token.minimumGap(in: $0.initials, initials: true) != nil }) {
                 usesInitials = true
@@ -59,8 +143,8 @@ nonisolated struct ClipboardSearch {
         rank(fields: [item.title, item.content, item.source.name, item.source.bundleIdentifier ?? ""])
     }
 
-    private func containsLiteral(_ value: String, inImageText text: String) -> Bool {
-        // Search the transcript directly so a miss avoids constructing or folding every recognized line.
+    private func containsLiteral(_ value: String, in text: String) -> Bool {
+        // Search the whole field first. Only a match spanning a newline needs a per-line check.
         guard !text.isEmpty, let range = text.localizedStandardRange(of: value) else { return false }
         if text[range].unicodeScalars.contains(where: CharacterSet.newlines.contains) {
             return text.components(separatedBy: .newlines).contains { $0.localizedStandardContains(value) }
@@ -73,12 +157,19 @@ nonisolated struct ClipboardSearch {
             .precomposedStringWithCanonicalMapping
     }
 
+    // Capital I can fold to a dotless i. Let Foundation handle it along with
+    // non-ASCII input, including folds that expand into multiple characters.
+    private static func foldASCII(_ byte: UInt8) -> UInt8? {
+        guard byte < 128, byte != UInt8(ascii: "I") else { return nil }
+        return (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte) ? byte + 32 : byte
+    }
+
     private struct SearchField {
         let text: [(character: Character, offset: Int)]
         let initials: [(character: Character, offset: Int)]
 
-        init(_ text: String) {
-            self.text = Array(ClipboardSearch.fold(text)).enumerated().map { ($0.element, $0.offset) }
+        init(_ text: String, includeText: Bool) {
+            self.text = includeText ? ClipboardSearch.fold(text).enumerated().map { ($0.element, $0.offset) } : []
             let characters = Array(text)
             var initials: [(character: Character, offset: Int)] = []
             for index in characters.indices {
@@ -92,7 +183,11 @@ nonisolated struct ClipboardSearch {
                     || previous?.isNumber == true
                     || (previous?.isUppercase == true && next?.isLowercase == true))
                 if afterSeparator || caseBoundary {
-                    initials.append(contentsOf: ClipboardSearch.fold(String(character)).map { ($0, index) })
+                    if let byte = character.asciiValue, let lower = ClipboardSearch.foldASCII(byte) {
+                        initials.append((Character(UnicodeScalar(lower)), index))
+                    } else {
+                        initials.append(contentsOf: ClipboardSearch.fold(String(character)).map { ($0, index) })
+                    }
                 }
             }
             self.initials = initials
@@ -101,18 +196,36 @@ nonisolated struct ClipboardSearch {
 
     private struct Token {
         let text: String
+        let foldedBytes: [UInt8]
         let length: Int
         let positions: [Character: [Int]]
 
         init(_ text: String) {
             self.text = text
-            let characters = Array(ClipboardSearch.fold(text))
+            let folded = ClipboardSearch.fold(text)
+            foldedBytes = Array(folded.utf8)
+            let characters = Array(folded)
             length = characters.count
             var positions: [Character: [Int]] = [:]
             for index in characters.indices.reversed() {
                 positions[characters[index], default: []].append(index)
             }
             self.positions = positions
+        }
+
+        // Both kinds of match need the token in order. Fall back to full folding
+        // on Unicode input and on capital I, whose fold depends on the locale.
+        func couldMatch(_ field: String) -> Bool {
+            guard !foldedBytes.isEmpty else { return false }
+            var next = 0
+            for byte in field.utf8 {
+                guard let lower = ClipboardSearch.foldASCII(byte) else { return true }
+                if lower == foldedBytes[next] {
+                    next += 1
+                    if next == foldedBytes.count { return true }
+                }
+            }
+            return false
         }
 
         func minimumGap(in text: [(character: Character, offset: Int)], initials: Bool = false) -> Int? {

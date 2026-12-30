@@ -5,10 +5,18 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let controller = ApplicationController()
+    #if PASKET_BENCHMARK
+    private let benchmark = AppBenchmark()
+    var controller: ApplicationController { benchmark.controller }
+    #else
+    let controller = ApplicationController(store: ClipboardStore(), setup: AppSetup())
+    #endif
     private var launchTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if PASKET_BENCHMARK
+        launchTask = Task { await benchmark.run() }
+        #else
         // Capture the launch event before yielding to the asynchronous startup task.
         let isLoginItemLaunch = AppLaunch.isLoginItemLaunch(NSAppleEventManager.shared().currentAppleEvent)
         launchTask = Task {
@@ -20,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             controller.start(showHistoryOnLaunch: !isLoginItemLaunch)
         }
+        #endif
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -81,7 +90,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     let appearance = AppearancePreferences()
     let loginItem = LoginItemPreferences()
     let imageSavePreferences = ClipboardImageSavePreferences()
-    let setup = AppSetup()
+    let setup: AppSetup
     let historyStatistics = HistoryStatistics()
     private(set) var isRelaunchRequested = false
 
@@ -110,10 +119,10 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         appearance.motion.reducesMotion(system: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
-    override init() {
-        let store = ClipboardStore()
+    init(store: ClipboardStore, setup: AppSetup, pasteController: ClipboardPasteController? = nil) {
         self.store = store
-        pasteController = ClipboardPasteController(toasts: store.toasts, systemAccess: store.systemAccess)
+        self.setup = setup
+        self.pasteController = pasteController ?? ClipboardPasteController(toasts: store.toasts, systemAccess: store.systemAccess)
         super.init()
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(activeSpaceDidChange(_:)),
@@ -126,9 +135,19 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 store.pasteQueue.cancel()
                 store.toasts.show(shortcuts.errorMessage, source: .notice, title: "Paste Queue Could Not Start", style: .warning)
             }
-            if !active { pasteController.cancel() }
+            if !active { self.pasteController.cancel() }
         }
     }
+
+    #if PASKET_BENCHMARK
+    var benchmarkPanel: NSPanel? { panel }
+    var benchmarkStartup: Task<Void, Never>? { startupTask }
+    weak var benchmarkManagement: HistoryManagement?
+    func benchmarkPin() async -> NSPanel? {
+        await pinSelection()
+        return pins.values.first
+    }
+    #endif
 
     func start(showHistoryOnLaunch: Bool = true) {
         applyDockPreferences()
@@ -246,7 +265,12 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         if let panel {
             positionPanel(panel)
             // Let the nonactivating panel borrow keyboard focus without deactivating the editor.
+            #if PASKET_BENCHMARK
+            // App-only diagnostics drive selection directly and need no keyboard focus.
+            panel.present(takingFocus: RenderProbe.active?.appOnly != true, reduceMotion: reduceMotion)
+            #else
             panel.present(takingFocus: true, reduceMotion: reduceMotion)
+            #endif
         }
         signposter.endInterval("History Panel Show", interval)
         if panel?.isVisible == true { historyStatistics.recordEvent() }
@@ -562,8 +586,12 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             let window = PasketWindow(title: "Pasket Management", size: NSSize(width: 1120, height: 700),
                                       styleMask: [.borderless, .miniaturizable, .resizable])
             window.delegate = self
+            let model = HistoryManagement(store: store)
+            #if PASKET_BENCHMARK
+            benchmarkManagement = model
+            #endif
             let host = NSHostingView(rootView: HistoryManagementView(
-                model: HistoryManagement(store: store), onClose: { [weak window] in window?.close() }
+                model: model, onClose: { [weak window] in window?.close() }
             ).modifier(PasketAccentColor(preferences: accentColor))
                 .modifier(PasketAppearance(preferences: appearance)))
             host.sizingOptions = [.minSize]

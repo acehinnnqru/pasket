@@ -3,6 +3,23 @@ import Testing
 @testable import PasketCore
 
 struct ClipboardSelectionTests {
+    @Test func rowStateTracksOnlyLocalSelectionAndMarks() {
+        let ids = (0..<4).map { _ in UUID() }
+        var selection = ClipboardSelection()
+        selection.selectOnly(ids[0])
+        let unchanged = selection.rowState(for: ids[3])
+        selection.toggleMark()
+        selection.move(to: ids[1], in: ids)
+        #expect(selection.rowState(for: ids[0]) == .init(selected: true, focused: false, marked: true))
+        #expect(selection.rowState(for: ids[1]) == .init(selected: true, focused: true, marked: false))
+        #expect(selection.rowState(for: ids[3]) == unchanged)
+        selection.selectOnly(ids[0])
+        selection.move(to: ids[2], in: ids, extending: true)
+        #expect(selection.rowState(for: ids[1]).marked)
+        #expect(selection.rowState(for: ids[2]).focused)
+        #expect(selection.rowState(for: ids[3]) == unchanged)
+    }
+
     @Test func batchSelectionReplacesOldMarksAndSupportsTabAdjustments() {
         let ids = (0..<5).map { _ in UUID() }
         var selection = ClipboardSelection()

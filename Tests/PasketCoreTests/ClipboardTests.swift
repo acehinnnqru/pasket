@@ -7,6 +7,145 @@ import UniformTypeIdentifiers
 
 @Suite(.serialized) @MainActor
 struct ClipboardTests {
+    @Test func aPendingQueryKeepsTheVisibleHighlightUntilResultsChange() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        await fixture.copy("first result")
+        await fixture.copy("second result")
+        let store = fixture.store
+        store.query = "first"
+        await store.flush()
+        #expect(store.resultQuery == "first")
+        let previous = store.resultReferences
+        store.query = "absent"
+        store.query = "  second  "
+        #expect(store.isSearching)
+        #expect(store.resultQuery == "first")
+        #expect(store.resultReferences == previous)
+        await store.flush()
+        #expect(store.resultQuery == "second")
+        #expect(store.selectedItem?.content == "second result")
+        store.query = ""
+        #expect(store.resultQuery == "second")
+        await store.flush()
+        #expect(store.resultQuery.isEmpty)
+        #expect(store.matchingCount == 2)
+        await fixture.cleanUp()
+    }
+
+    @Test func indexedSearchPreservesPagesAndInvalidatesAcrossWritesAndOCR() async throws {
+        let fixture = try Fixture()
+        let persistence = ClipboardPersistence(directory: fixture.directory)
+        let now = Date()
+        let source = ClipboardSource(name: "Terminal", bundleIdentifier: "test.terminal")
+        let entries = (0..<200).map {
+            ClipboardItem.text("Entry \($0)\n\($0.isMultiple(of: 2) ? "发布清单" : "Other")",
+                               source: source, at: now.addingTimeInterval(-Double($0)))
+        }
+        try await persistence.save(ClipboardHistory(items: entries))
+        let query = "发布 terminal"
+        let cold = try await persistence.resultSnapshot(query: query, filter: .all, limit: 50, level: .literal)
+        #expect(await persistence.waitForSearchIndex())
+        let warm = try await persistence.resultSnapshot(query: query, filter: .all, limit: 50, level: .literal)
+        #expect(warm.references == cold.references)
+        #expect(warm.page.items == cold.page.items)
+        #expect(warm.references.count == 100)
+        let page = try await persistence.page(query: query, filter: .text, source: .bundle("test.terminal"),
+                                              limit: 10, offset: 70, level: .literal)
+        #expect(page.matchingCount == 100)
+        #expect(page.items.map(\.id) == cold.references[70..<80].map(\.id))
+        let writer = ClipboardPersistence(directory: fixture.directory)
+        let new = ClipboardItem.text("External edit", source: source, at: now)
+        try await writer.apply([.delete(entries[0].id), .upsert(new)])
+        #expect(try await persistence.page(query: "external", level: .literal).items.map(\.id) == [new.id])
+        #expect(try await persistence.page(query: query, level: .literal).matchingCount == 99)
+        _ = try await writer.setImageOCREnabled(true)
+        let image = try await writer.importImage(Self.smallPNG(), source: source, at: now)
+        try await writer.apply([.upsert(image)])
+        _ = try await persistence.resultSnapshot(query: "", filter: .all, limit: 50)
+        #expect(await persistence.waitForSearchIndex())
+        let job = try #require(try await writer.nextImageOCRJob(includeBackfill: true))
+        #expect(try await writer.finishImageOCR(.text("收据详情"), for: job))
+        let found = try await persistence.resultSnapshot(query: "收据", filter: .images, limit: 50, level: .literal)
+        #expect(found.references.map(\.id) == [image.id])
+        #expect(await persistence.waitForSearchIndex())
+        #expect(try await persistence.page(query: "详情 terminal", level: .literal).items.map(\.id) == [image.id])
+        _ = try await writer.setImageOCREnabled(false)
+        #expect(try await persistence.page(query: "收据", level: .literal).items.isEmpty)
+        // A burst can replace a pending build before its first batch.
+        _ = try await persistence.resultSnapshot(query: "", filter: .all, limit: 50)
+        let latest = ClipboardItem.text("最新记录", source: source, at: .now)
+        try await persistence.apply([.upsert(latest), .delete(new.id)])
+        _ = try await persistence.resultSnapshot(query: "", filter: .all, limit: 50)
+        #expect(await persistence.waitForSearchIndex())
+        #expect(try await persistence.page(query: "最新", level: .literal).items.map(\.id) == [latest.id])
+        #expect(try await persistence.page(query: "external", level: .literal).items.isEmpty)
+        await fixture.cleanUp()
+    }
+
+    @Test func navigationFollowsChangesToLoadedPagesAndResultOrder() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        let now = Date()
+        let entries = (0..<120).map { index in
+            ClipboardItem.text("Row \(index) \(index.isMultiple(of: 2) ? "even" : "odd")",
+                               source: .unknown, at: now.addingTimeInterval(-Double(index)))
+        }
+        try await ClipboardPersistence(directory: fixture.directory).save(ClipboardHistory(items: entries))
+        await fixture.start()
+        store.moveSelection(by: 49)
+        store.toggleSelectionMark()
+        store.moveSelection(by: 1)
+        await store.flush()
+        #expect(store.selectedIDs == [entries[49].id, entries[50].id])
+        #expect(store.selectedHistoryIDs == [entries[49].id, entries[50].id])
+        #expect(store.selectedItem?.id == entries[50].id)
+        store.moveSelection(by: -3, extending: true)
+        #expect(store.selectedHistoryIDs == entries[47...50].map(\.id))
+        store.moveSelection(by: 1)
+        #expect(store.selectedHistoryIDs == [entries[48].id, entries[49].id])
+        store.prepareForPresentation()
+        #expect(store.items.count == 50)
+        store.moveSelection(by: 50)
+        await store.flush()
+        #expect(store.selectedItem?.id == entries[50].id)
+        store.query = "even"
+        await store.flush()
+        store.moveSelection(to: entries[0].id)
+        store.moveSelection(by: 1)
+        #expect(store.selectedID == entries[2].id)
+        store.delete(entries[2].id)
+        await store.flush()
+        store.moveSelection(to: entries[0].id)
+        store.moveSelection(by: 1)
+        #expect(store.selectedID == entries[4].id)
+        store.query = ""
+        await store.flush()
+        await fixture.copy("Newest copy")
+        store.moveSelection(to: entries[0].id)
+        store.moveSelection(by: -1)
+        #expect(store.selectedItem?.title == "Newest copy")
+        await fixture.cleanUp()
+    }
+
+    @Test func snapshotsKeepRequestedAndRetainedSummariesInIndexOrder() async throws {
+        let fixture = try Fixture()
+        let persistence = ClipboardPersistence(directory: fixture.directory)
+        let now = Date()
+        let entries = (0..<12).map {
+            ClipboardItem.text("Project note \($0)", source: .unknown, at: now.addingTimeInterval(-Double($0)))
+        }
+        try await persistence.save(ClipboardHistory(items: entries))
+        let snapshot = try await persistence.resultSnapshot(query: "Project note", filter: .all, limit: 3,
+            retainingIDs: [entries[9].id, entries[1].id, entries[5].id, UUID()], level: .literal)
+        #expect(snapshot.page.items.map(\.id) == [0, 1, 2, 5, 9].map { entries[$0].id })
+        #expect(snapshot.page.matchingCount == entries.count)
+        #expect(snapshot.page.totalCount == entries.count)
+        #expect(snapshot.page.textBytes == entries.reduce(0) { $0 + $1.textByteCount })
+        #expect(snapshot.page.imageBytes == 0)
+        await fixture.cleanUp()
+    }
+
     @Test func scrollbarJumpLoadsTheDestinationWithoutReadingInterveningPages() async throws {
         let fixture = try Fixture()
         let now = Date()
@@ -928,15 +1067,89 @@ struct ClipboardTests {
         await fixture.cleanUp()
     }
 
-    @Test(arguments: [false, true])
-    func reopeningPreservesUserSelectionDuringReload(usesKeyboard: Bool) async throws {
+    @Test(arguments: ["older", "zzzzzzz"])
+    func dismissingSearchRestoresHistoryForReuse(query: String) async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        await fixture.copy("Older match")
+        let latest = String(repeating: "Recent text ", count: 80)
+        await fixture.copy(latest)
+        let store = fixture.store
+        store.prepareForPresentation()
+        store.sourceFilter = HistorySourceKey(try #require(store.items.last).source)
+        store.query = query
+        await store.flush()
+        #expect(store.matchingCount == (query == "older" ? 1 : 0))
+
+        store.invalidatePresentation()
+        await store.flush()
+        #expect(!store.isPresented)
+        #expect(store.query.isEmpty && store.sourceFilter == nil)
+        #expect(store.searchLevel == .literal && store.matchingCount == 2)
+        #expect(store.selectedItem?.content == latest)
+        let revision = store.historyRevision
+        store.prepareForPresentation()
+        #expect(!store.isSearching)
+        #expect(store.selectedItem?.content == latest)
+        store.invalidatePresentation()
+        await store.flush()
+        #expect(store.historyRevision == revision)
+        await fixture.cleanUp()
+    }
+
+    @Test func copiesDuringHiddenSearchResetAppearOnReopen() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        await fixture.copy("Original")
+        let store = fixture.store
+        store.prepareForPresentation()
+        store.query = "zzzzzzz"
+        await store.flush()
+        store.invalidatePresentation()
+        await fixture.copy("Copied while hidden")
+        let revision = store.historyRevision
+        store.prepareForPresentation()
+        #expect(!store.isSearching)
+        #expect(store.matchingCount == 2)
+        #expect(store.selectedItem?.content == "Copied while hidden")
+        await store.flush()
+        #expect(store.historyRevision == revision)
+        await fixture.cleanUp()
+    }
+
+    @Test func newSearchSupersedesPendingResetOnQuickReopen() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        await fixture.copy("First note")
+        await fixture.copy("Second note")
+        let store = fixture.store
+        store.prepareForPresentation()
+        store.query = "zzzzzzz"
+        store.invalidatePresentation()
+        store.prepareForPresentation()
+        store.query = "First"
+        await store.flush()
+        #expect(!store.isSearching)
+        #expect(store.query == "First")
+        #expect(store.matchingCount == 1)
+        #expect(store.selectedItem?.content == "First note")
+        await fixture.cleanUp()
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func reopeningPreservesUserSelectionDuringReload(usesKeyboard: Bool, quickReopen: Bool) async throws {
         let fixture = try Fixture()
         await fixture.start()
         for text in ["Older match", "Newer match", "Latest entry"] { await fixture.copy(text) }
+        if quickReopen { fixture.store.prepareForPresentation() }
         fixture.store.query = "match"
         await fixture.store.flush()
         let chosenID = try #require(fixture.store.items.last?.id)
 
+        if quickReopen {
+            fixture.store.invalidatePresentation()
+            #expect(fixture.store.isSearching)
+        }
         fixture.store.prepareForPresentation()
         if usesKeyboard {
             fixture.store.moveSelection(by: 1)
@@ -947,6 +1160,35 @@ struct ClipboardTests {
 
         #expect(fixture.store.selectedID == chosenID)
         #expect(fixture.store.selectedIDs == [chosenID])
+        await fixture.cleanUp()
+    }
+
+    @Test(arguments: [false, true])
+    func reopeningRechecksThePreparedTypeFilter(changesPreference: Bool) async throws {
+        let suite = "PasketFilterTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = ClipboardFilterPreferences(defaults: defaults)
+        preferences.select(changesPreference ? .never : .oneMinute)
+        let fixture = try Fixture(filterPreferences: preferences)
+        await fixture.start()
+        await fixture.copy("https://example.com")
+        await fixture.copy("Latest text")
+        let store = fixture.store
+        store.prepareForPresentation()
+        store.filter = .links
+        store.query = "zzzzzzz"
+        await store.flush()
+        let closedAt = Date()
+        store.invalidatePresentation(at: closedAt)
+        await store.flush()
+        #expect(store.matchingCount == (changesPreference ? 2 : 1))
+        if changesPreference { preferences.select(.untilQuit) }
+
+        store.prepareForPresentation(at: closedAt.addingTimeInterval(60))
+        await store.flush()
+        #expect(store.filter == (changesPreference ? .links : .all))
+        #expect(store.selectedItem?.content == (changesPreference ? "https://example.com" : "Latest text"))
         await fixture.cleanUp()
     }
 

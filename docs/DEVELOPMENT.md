@@ -264,7 +264,8 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   after the panel closes: Never, 30 seconds, 1 minute (the default), 5 minutes, or Until Pasket quits.
   Reopening before the interval expires keeps the filter; reopening at or after expiry returns to
   All Types. The filter never resets while the panel is open. This preference saves automatically,
-  but the active filter resets when Pasket quits. Search text clears on every open.
+  but the active filter resets when Pasket quits. Every new presentation starts with an
+  empty search field and **All Apps**.
 - The history panel borrows keyboard focus without activating Pasket, preserving the previous
   application's input focus and caret when it closes.
   It opens on the current desktop, including over full-screen apps. Switching away from its Space
@@ -483,23 +484,61 @@ index of IDs, dates and image-preview flags for all matches and 50 summaries, wi
 of the existing kind, image and source columns supplies filter counts.
 `ClipboardHistoryLayout` reserves the complete document height, including date headers, before
 further summaries load. The view creates only rows near the viewport, with equal-sized placeholders
-for unloaded items. Dragging the native scrollbar to an unloaded position reads the corresponding
+for unloaded items. It keeps 200 points of extra rows on each side and recenters that range
+after scrolling 100 points or changing height. Keyboard reveal and search expansion always
+use the exact visible bounds. Rows shared by successive ranges reuse their views until the
+parent supplies a new row builder or an observed value changes. Pending hover requests update
+the preview delay separately from the displayed panel.
+Each history button receives its own focus, selection and mark state. SwiftUI can reuse
+unaffected buttons when focus moves. Changes to the item, password masking, availability,
+thumbnails and query still update their rows.
+During a Timeline search, the viewport can reuse a text row at the same result index.
+Commands, thumbnails and accessibility labels use the current item's identity. Image strips,
+date headings and Management rows keep their original identities.
+Dragging the native scrollbar to an unloaded position reads the corresponding
 50-item pages directly; it does not read every earlier page or expand the document as data arrives.
 Concurrent requests for the same page share one read, cancelled viewport tasks do not cancel that
 shared read, and results from obsolete queries or writes are discarded. Failed rows offer Retry.
-Selection uses the full result order, so keyboard navigation and Shift-selection include unloaded
-gaps. Selected ranges load their summaries before batch actions become available; copying resolves
+Selection caches the ordered IDs, offsets and loaded IDs until summaries or result references
+change. Keyboard navigation and Shift-selection include unloaded gaps. Newly captured items
+remain selectable ahead of the saved results until their write completes.
+Selected ranges load their summaries before batch actions become available. Copying resolves
 all selected identities against full saved records. Reloads refresh retained summaries by identity.
-A new search or filter starts with 50 summaries. Reopening resets the viewport and starts with the
-first page, reusing the current result and its first-page summaries when they already match the
-opening query and filter and are up to date. The layout is reused across view updates while the
-ordered references and local calendar stay the same. Day labels update separately.
-Search runs against all saved records and their complete bodies, including records outside the
-loaded pages. Whitespace separates keywords; every keyword must match, in any order, across the
+A new search or filter starts with 50 summaries. The input shows edits immediately.
+The store starts a read as soon as pending saves allow and keeps the previous highlights
+until the corresponding results, selected item and new highlight query can be published
+together. A newer request supersedes an older read.
+On dismissal the store clears the query and
+source filter. When the opening criteria differ, it starts restoring the first page and the
+first item's detail while the panel is hidden. It remembers the type filter at dismissal so
+that reopening can recheck the current preference and elapsed time. A quick reopen can use
+the pending read if the criteria still match. New queries and writes invalidate obsolete reads.
+Reopening resets the viewport and reuses the first page when it is current. The layout is
+reused across view updates while the ordered references and local calendar stay the same.
+Day labels update separately.
+Search covers all saved records and their complete bodies, including records outside the
+loaded pages. Whitespace separates keywords. Every keyword must match, in any order, across the
 title, body, source app name, or bundle identifier. Literal matching remains Unicode-aware and
-ignores case and diacritics. Fields are split at Unicode newline boundaries before any matching;
-a single keyword cannot combine characters from different fields or lines. Multiple keywords may
-match different lines or fields. This applies equally to text and newline-separated file paths.
+ignores case and diacritics. The SQLite matcher decodes fields on demand and can finish on a
+literal title hit. A single keyword cannot combine characters from different fields or cross
+Unicode newline boundaries. Multiple keywords may match different lines or fields.
+This applies equally to text and newline-separated file paths.
+
+For histories of 128 to 65,536 items, a dedicated SQLite connection builds a candidate
+index in memory after 200 ms of quiet time. It opens the existing database with the same
+file access mode as the writer and uses `PRAGMA query_only` to prevent writes. It releases
+its read lock every 128 items.
+Each bitmap records which rows contain a character or an adjacent pair, including data
+from source fields and OCR. Literal search intersects both kinds of bitmap. Initials and
+fuzzy search only require individual characters. The original matcher checks every candidate,
+so collisions and matches across line boundaries cannot introduce extra results.
+The bitmaps use up to 16 MiB. No additional text index is stored on disk.
+
+The index covers ASCII letters and digits and basic Han ideographs. Rows with unsupported
+Unicode or fields over 16 KiB always reach the matcher. Queries outside the supported alphabet,
+small or very large histories and cold or stale indexes use the normal database search.
+The reader checks SQLite's data version and file identity before using indexed row IDs.
+Writes invalidate the index, including changes from other connections and OCR updates.
 
 **Search Text in Images** is off by default. Enabling it queues newly copied static images
 after history saves them. **Index Existing Images** queues older saved images separately,
@@ -537,6 +576,19 @@ to every field and every query, including punctuation, without file-specific mat
 Timeline and Management sort matching records by copy time, newest first, before
 pagination. Expanding a search can insert newer matches above the current selection.
 The matcher runs on existing text and stays active for the connection's lifetime.
+
+For a single keyword, a database matcher remembers up to 128 rejected lines
+of at most 2 KiB each, keyed by exact UTF-8 bytes. This avoids repeating work
+on common source metadata and text shared across records. The cache belongs
+to one query at one match level. It never includes OCR text and is discarded
+when SQLite releases the matcher. Multiple keywords can match across lines,
+so a failed row cannot exclude those lines from subsequent rows.
+
+After a literal miss, the matcher checks whether a single keyword could occur
+in order before building search fields. This shortcut only rejects ASCII
+lines with unambiguous case folding. Non-ASCII characters and locale-sensitive
+capital I defer to the full matcher. The initials pass keeps original character
+positions and skips constructing the ordinary subsequence array.
 
 Collection, deletion, copy-time updates, and settings changes update individual database records
 in serialized transactions. Retention limits apply to the complete database. File bookmarks are
@@ -611,6 +663,20 @@ selected path and version checks together.
 Each signing job runs in its own hosted environment and uses a temporary
 keychain. See the [release guide](RELEASING.md) for the required signing secrets.
 
+### App benchmarks
+
+Run `python3 Benchmarks/run.py` on a logged-in Mac for an isolated Release build,
+five fresh launches per history size and twenty samples per warm workload. The
+benchmark opens real windows and takes keyboard focus. See the
+[benchmark guide](../Benchmarks/README.md) for the fixtures, measurement boundaries,
+shorter runs and interpretation of the JSON results.
+
+Run `python3 Benchmarks/render.py --gpu` separately for Timeline scrolling, arrow
+navigation, search changes and image preview switching. Keep the Mac unlocked and
+the windows visible. The [rendering guide](../Benchmarks/RENDERING.md) distinguishes
+window frames from main-thread callbacks and explains how to interpret missing
+GPU samples. All view probes are conditional on `PASKET_BENCHMARK`.
+
 ### Profiling history opens
 
 Record the Pasket process in Instruments with Time Profiler and a Points of Interest track.
@@ -625,6 +691,7 @@ or new copy.
   Later SwiftUI rendering and asynchronous store work can continue after this interval.
 - `History Presentation Result` records the store's decision when opening. The status is
   `reused`, `reload`, `debug`, or `unavailable` while startup or storage prevents a reload.
+  A `reload` can continue a matching read started at dismissal.
 - `History Layout Build` measures the construction of scroll geometry and records the reference
   count. A view update that reuses geometry produces no build interval.
 - `History Result Snapshot` measures one database result read, including its identity/date index,
@@ -930,6 +997,8 @@ the updated desktop checks above have not yet been reported.
 - `ClipboardFileAccess.swift`: file bookmarks, availability checks, and scoped access lifecycle.
 - `ClipboardPersistence.swift`: SQLite history, migration, paged queries, image normalization, thumbnails, and cleanup.
 - `ClipboardDatabase.swift`: system SQLite connection, bound statements, transactions, and Unicode search.
+- `ClipboardSearchIndex.swift` filters candidate rows in memory before `ClipboardSearch.swift`
+  checks literal, initial and fuzzy matches.
 - `ClipboardStore.swift`: collection queues, retention, selection, copying, and management actions.
 - `GlobalShortcut.swift`, `SettingsNavigation.swift` and `ShortcutSettingsView.swift` cover shortcut registration, settings navigation and search.
 - `Tests/PasketCoreTests`: dependency-free core regression tests, runnable through SwiftPM.

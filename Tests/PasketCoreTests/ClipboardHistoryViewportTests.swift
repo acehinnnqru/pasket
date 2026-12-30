@@ -6,6 +6,66 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct ClipboardHistoryViewportTests {
+    @Test func searchReusesTextRowSlotsAndRebindsTheirItems() async throws {
+        _ = NSApplication.shared
+        let model = ViewportFixture()
+        let hosting = NSHostingView(rootView: ViewportFixtureView(model: model, search: true))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: TimelineFrames.minimumWidth, height: 480),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = hosting
+        await settle(hosting)
+        let first = model.references[0]
+        let slot = try #require(model.slots[first.id])
+        let replacement = ClipboardHistoryReference(id: UUID(), copiedAt: first.copiedAt)
+        model.references[0] = replacement
+        model.suffix = " (new result)"
+        await settle(hosting)
+        #expect(model.rendered[replacement.id]?.last == "Loading history… (new result)")
+        #expect(model.slots[replacement.id] == slot)
+        #expect(model.slots[model.references[1].id] != slot)
+    }
+
+    @Test func scrollingReusesRowsButPreservesUpdatesAndExactSelectionBounds() async throws {
+        _ = NSApplication.shared
+        let model = ViewportFixture()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: TimelineFrames.minimumWidth, height: 480),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let hosting = NSHostingView(rootView: ViewportFixtureView(model: model))
+        window.contentView = hosting
+        await settle(hosting)
+        let scroll = try #require(findScrollView(in: hosting))
+        let shared = model.references[6].id
+        let initial = try #require(model.rendered[shared])
+
+        // Move the rendered range but keep this row inside it.
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: 160))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        await settle(hosting)
+        #expect(model.rendered[shared]?.count == initial.count)
+
+        // Change a dependency read inside the row, then one captured by the parent.
+        model.loaded = true
+        await settle(hosting)
+        #expect(model.rendered[shared]?.last == "Loaded history entry")
+        model.suffix = " (marked)"
+        await settle(hosting)
+        #expect(model.rendered[shared]?.last == "Loaded history entry (marked)")
+
+        // The first row inside the old bounds is now above the visible area.
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: 240))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        await settle(hosting)
+        let target = try #require(model.layout.entry(for: model.references[4].id))
+        #expect(target.y >= 160 && target.y < scroll.documentVisibleRect.minY)
+        model.selectedID = model.references[4].id
+        await settle(hosting)
+        #expect(abs(scroll.documentVisibleRect.minY - target.y) < 1)
+    }
+
     @Test func nativeScrollbarKeepsItsRangeWhenDistantPlaceholdersLoad() async throws {
         _ = NSApplication.shared
         let model = ViewportFixture()
@@ -80,26 +140,52 @@ struct ClipboardHistoryViewportTests {
 }
 
 @MainActor @Observable private final class ViewportFixture {
-    let references = (0..<1000).map { _ in ClipboardHistoryReference(id: UUID(), copiedAt: .now) }
+    var references = (0..<1000).map { _ in ClipboardHistoryReference(id: UUID(), copiedAt: .now) }
     var layout: ClipboardHistoryLayout { ClipboardHistoryLayout(references) }
     let revision = UUID()
     var selectedID: UUID?
     var loaded = false
+    var suffix = ""
+    @ObservationIgnored var rendered: [UUID: [String]] = [:]
+    @ObservationIgnored var slots: [UUID: UUID] = [:]
     var canExpand = false
     var expansions = 0
     var requests: [Range<Int>] = []
+
+    func label(for entry: ClipboardHistoryLayout.Entry, suffix: String) -> String {
+        let value = (loaded ? "Loaded history entry" : "Loading history…") + suffix
+        if case .item(let id) = entry.id { rendered[id, default: []].append(value) }
+        return value
+    }
 }
 
 private struct ViewportFixtureView: View {
     let model: ViewportFixture
+    var search = false
 
     var body: some View {
+        let suffix = model.suffix
         ClipboardHistoryViewport(layout: model.layout, selectedID: model.selectedID, revision: model.revision,
                                  load: { model.requests.append($0) },
+                                 isSearchingHistory: search, reuseSearchRows: search,
                                  canLoadBroaderMatches: model.canExpand,
                                  loadBroaderMatches: { model.expansions += 1 },
                                  footer: { Text("Find broader matches") }) { entry in
-            Text(model.loaded ? "Loaded history entry" : "Loading history…")
+            FixtureRow(entry: entry, model: model, suffix: suffix)
         }
+    }
+}
+
+private struct FixtureRow: View {
+    let entry: ClipboardHistoryLayout.Entry
+    let model: ViewportFixture
+    let suffix: String
+    @State private var slot = UUID()
+
+    var body: some View {
+        Text(model.label(for: entry, suffix: suffix))
+            .onChange(of: entry.id, initial: true) {
+                if case .item(let id) = entry.id { model.slots[id] = slot }
+            }
     }
 }

@@ -27,6 +27,9 @@ nonisolated struct ClipboardPage: Sendable {
 nonisolated struct ClipboardResultSnapshot: Sendable {
     var references: [ClipboardHistoryReference]
     var page: ClipboardPage
+    #if PASKET_BENCHMARK
+    var matcherEvaluations = 0
+    #endif
 }
 
 nonisolated struct ClipboardOCRStatus: Equatable, Sendable {
@@ -78,6 +81,8 @@ actor ClipboardPersistence {
     private var historyURL: URL { directory.appendingPathComponent("history.json") }
     private var databaseURL: URL { directory.appendingPathComponent("history.sqlite") }
     private var hasOpenedDatabase = false
+    private var searchIndex: ClipboardSearchIndex?
+    private var indexBuild: Task<Void, Never>?
 
     init(directory: URL) { self.directory = directory }
 
@@ -385,8 +390,51 @@ actor ClipboardPersistence {
             page.imageBytes = ClipboardDatabase.int($0, 1)
             page.textBytes = ClipboardDatabase.int($0, 2)
         }
+        scheduleSearchIndex(count: page.totalCount)
         completed = true
+        #if PASKET_BENCHMARK
+        return ClipboardResultSnapshot(references: references, page: page,
+                                       matcherEvaluations: database.searchMatcher?.evaluations ?? 0)
+        #else
         return ClipboardResultSnapshot(references: references, page: page)
+        #endif
+    }
+
+    // Coalesce bursts of captures. Search remains available while the index
+    // is cold or being refreshed, and no text index is written to disk.
+    private func scheduleSearchIndex(count: Int) {
+        guard searchIndex?.isCurrent != true else { return }
+        searchIndex = nil
+        guard ClipboardSearchIndex.supportedCounts.contains(count), indexBuild == nil else { return }
+        indexBuild = Task(priority: .utility) { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(200)) }
+            catch { return }
+            await self?.buildSearchIndex()
+        }
+    }
+
+    private func buildSearchIndex() async {
+        defer { if !Task.isCancelled { indexBuild = nil } }
+        guard !Task.isCancelled,
+              let database = try? ClipboardDatabase(url: databaseURL, queryOnly: true),
+              let index = try? ClipboardSearchIndex(database: database) else { return }
+        do {
+            while !index.ready {
+                guard index.isCurrent else { return }
+                try index.readBatch()
+                await Task.yield()
+            }
+            if !Task.isCancelled, index.isCurrent { searchIndex = index }
+        } catch {
+            // A failed optional index never blocks a database search.
+            return
+        }
+    }
+
+    // Diagnostics may wait for a warm read. Interactive queries never wait.
+    func waitForSearchIndex() async -> Bool {
+        await indexBuild?.value
+        return searchIndex?.isCurrent == true
     }
 
     func summaries(for ids: [UUID]) throws -> [UUID: ClipboardItem] {
@@ -433,6 +481,15 @@ actor ClipboardPersistence {
         if filter == .images { predicates.append("has_image_preview = 1") }
         else if let kind = filter.kind { predicates.append("kind = ?"); values.append(.text(kind.rawValue)) }
         if !search.isEmpty {
+            if let searchIndex {
+                try database.beginRead()
+                if searchIndex.isCurrent, let ids = searchIndex.candidates(for: search) {
+                    // One binding regardless of history size. SQLite can
+                    // fetch sparse candidates by rowid before calling Swift.
+                    predicates.append("rowid IN (SELECT value FROM json_each(?))")
+                    values.append(.text(String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)))
+                }
+            }
             try database.setSearch(search)
             predicates.append(rank + " > 0")
         }
@@ -718,6 +775,10 @@ actor ClipboardPersistence {
     }
 
     private func didCommit(in database: ClipboardDatabase) throws {
+        // Start the quiet period over after a write, even during a batch build.
+        indexBuild?.cancel()
+        indexBuild = nil
+        searchIndex = nil
         var names: Set<String> = []
         try database.query("SELECT image_name, thumbnail_name FROM items WHERE image_name != ''") {
             names.insert(ClipboardDatabase.text($0, 0))

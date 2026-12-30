@@ -6,6 +6,7 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
     let revision: UUID
     let load: (Range<Int>) async -> Void
     var isSearchingHistory = false
+    var reuseSearchRows = false
     var canLoadBroaderMatches = false
     var isLoadingBroaderMatches = false
     var loadBroaderMatches: () async -> Void = {}
@@ -23,6 +24,18 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
     private struct LoadRequest: Equatable {
         let revision: UUID
         let pages: Range<Int>
+    }
+
+    // The panel can replace a text result in place. Management, headers and
+    // image strips retain their own identities and item-specific state.
+    private enum RenderID: Hashable {
+        case entry(ClipboardHistoryLayout.Entry.ID)
+        case result(Int)
+    }
+
+    private struct RenderEntry: Identifiable {
+        let id: RenderID
+        let entry: ClipboardHistoryLayout.Entry
     }
 
     // Reuse rows only across local scroll updates. Dependencies read inside
@@ -48,13 +61,20 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
         #endif
         let visible = layout.visibleEntries(in: renderBounds.minY..<renderBounds.maxY)
         let items = layout.itemRange(in: visible)
+        let rows = layout.entries[visible].map { entry in
+            if reuseSearchRows, isSearchingHistory, case .item = entry.id, let index = entry.itemIndex {
+                return RenderEntry(id: .result(index), entry: entry)
+            }
+            return RenderEntry(id: .entry(entry.id), entry: entry)
+        }
         let pageSize = ClipboardHistoryLayout.pageSize
         // Keep task identity stable while moving within the same batch of summaries.
         let pages = items.isEmpty ? 0..<0 : (items.lowerBound / pageSize)..<((items.upperBound - 1) / pageSize + 1)
         ScrollView {
             VStack(spacing: 0) {
                 ZStack(alignment: .topLeading) {
-                    ForEach(Array(layout.entries[visible])) { entry in
+                    ForEach(rows) { element in
+                        let entry = element.entry
                         ViewportRow(version: rowVersion, entry: entry, build: row)
                             .equatable()
                             .frame(maxWidth: .infinity, alignment: .leading)

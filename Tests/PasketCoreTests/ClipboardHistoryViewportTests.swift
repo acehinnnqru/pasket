@@ -6,6 +6,27 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct ClipboardHistoryViewportTests {
+    @Test func searchReusesTextRowSlotsAndRebindsTheirItems() async throws {
+        _ = NSApplication.shared
+        let model = ViewportFixture()
+        let hosting = NSHostingView(rootView: ViewportFixtureView(model: model, search: true))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: TimelineFrames.minimumWidth, height: 480),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = hosting
+        await settle(hosting)
+        let first = model.references[0]
+        let slot = try #require(model.slots[first.id])
+        let replacement = ClipboardHistoryReference(id: UUID(), copiedAt: first.copiedAt)
+        model.references[0] = replacement
+        model.suffix = " (new result)"
+        await settle(hosting)
+        #expect(model.rendered[replacement.id]?.last == "Loading history… (new result)")
+        #expect(model.slots[replacement.id] == slot)
+        #expect(model.slots[model.references[1].id] != slot)
+    }
+
     @Test func scrollingReusesRowsButPreservesUpdatesAndExactSelectionBounds() async throws {
         _ = NSApplication.shared
         let model = ViewportFixture()
@@ -119,13 +140,14 @@ struct ClipboardHistoryViewportTests {
 }
 
 @MainActor @Observable private final class ViewportFixture {
-    let references = (0..<1000).map { _ in ClipboardHistoryReference(id: UUID(), copiedAt: .now) }
+    var references = (0..<1000).map { _ in ClipboardHistoryReference(id: UUID(), copiedAt: .now) }
     var layout: ClipboardHistoryLayout { ClipboardHistoryLayout(references) }
     let revision = UUID()
     var selectedID: UUID?
     var loaded = false
     var suffix = ""
     @ObservationIgnored var rendered: [UUID: [String]] = [:]
+    @ObservationIgnored var slots: [UUID: UUID] = [:]
     var canExpand = false
     var expansions = 0
     var requests: [Range<Int>] = []
@@ -139,15 +161,31 @@ struct ClipboardHistoryViewportTests {
 
 private struct ViewportFixtureView: View {
     let model: ViewportFixture
+    var search = false
 
     var body: some View {
         let suffix = model.suffix
         ClipboardHistoryViewport(layout: model.layout, selectedID: model.selectedID, revision: model.revision,
                                  load: { model.requests.append($0) },
+                                 isSearchingHistory: search, reuseSearchRows: search,
                                  canLoadBroaderMatches: model.canExpand,
                                  loadBroaderMatches: { model.expansions += 1 },
                                  footer: { Text("Find broader matches") }) { entry in
-            Text(model.label(for: entry, suffix: suffix))
+            FixtureRow(entry: entry, model: model, suffix: suffix)
         }
+    }
+}
+
+private struct FixtureRow: View {
+    let entry: ClipboardHistoryLayout.Entry
+    let model: ViewportFixture
+    let suffix: String
+    @State private var slot = UUID()
+
+    var body: some View {
+        Text(model.label(for: entry, suffix: suffix))
+            .onChange(of: entry.id, initial: true) {
+                if case .item(let id) = entry.id { model.slots[id] = slot }
+            }
     }
 }

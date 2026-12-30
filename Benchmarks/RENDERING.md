@@ -37,6 +37,8 @@ Keep modes, sizes and durations consistent when comparing revisions. Use
   and wait 33 ms before continuing. No keystrokes go to other apps.
 - **Search.** Alternate `Project note` and `发布清单`, wait for the store,
   verify the matching counts and allow 20 ms between completed searches.
+  The search runs after scrolling and keyboard navigation, giving the
+  in-memory index time to warm up. The benchmark never waits for it.
 - **Preview.** Pin the Timeline detail window and alternate between two
   generated 1280 × 720 images. Wait for the expected preview ID and image
   and allow 80 ms before switching again. Verify that the preview panel
@@ -81,6 +83,11 @@ are retained. No screen images, user history or video are written to disk.
   alternating queries. These durations exclude the 33 and 20 ms pauses
   between actions. P95 requires 20 observations per group. An action may
   return before the corresponding frame appears.
+- **Candidate checks.** `broad_checks` and `narrow_checks` count calls to the
+  SQLite match function while reading result snapshots for each query.
+  This includes all attempted search levels. A record can be checked more
+  than once if the search expands. The count excludes summary and detail
+  reads. Older runs without this probe omit both measurements.
 - **GPU.** `--gpu` repeats the workloads using the GPU and Points of Interest
   instruments after the timing runs. The driver matches scene signposts and
   active Metal intervals to the benchmark PID, clips to each scene and merges
@@ -96,6 +103,38 @@ are retained. No screen images, user history or video are written to disk.
   Callback gaps describe main-thread availability under this workload.
   Window FPS, displayed-frame drops and first visible frame time are
   unavailable. The app still creates windows and runs SwiftUI.
+
+## Search switching on December 30, 2026
+
+Compared `7a0dd54` with the changes to result publication, row reuse and
+candidate filtering. Both builds used unsigned Release 1.4.0 on an Apple
+M1 Max with macOS 27.3.1 and Xcode 27.1. Each size ran once per build
+with `python3 Benchmarks/render.py --app-only --seconds 8`. The times cover
+query assignment through `store.flush()`. A separate display attempt
+received complete window frames only during warm-up. These measurements
+cannot establish window FPS or input-to-screen latency.
+
+| Items | Queries | Median (ms) | P95 (ms) | Project note median (ms) | 发布清单 median (ms) | Buttons per query |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2,026 | 88 → 139 | 68.10 → 35.94 | 74.31 → 38.23 | 67.96 → 36.57 | 68.15 → 33.28 | 39.88 → 16.27 |
+| 10,000 | 56 → 102 | 129.86 → 55.78 | 133.71 → 68.08 | 113.90 → 63.10 | 130.75 → 48.18 | 42.71 → 16.29 |
+
+At 10,000 items, the new probe counted a median of 8,000 matcher calls
+for 7,998 title hits and 502 calls for 500 body hits. Both queries also
+checked the two image rows. Row body evaluations per query fell from
+27.12 to 14.62. Main-thread callback P99 went from 56.77 to 48.86 ms.
+
+The [app suite](README.md) ran with `--sizes 10000 --launches 1 --samples 20`.
+With the panel hidden, median time for a body hit was 137.33 → 64.44 ms
+and a miss across all three search levels took 421.40 → 32.58 ms.
+These store queries reused a warm index. Fresh persistence actors still
+scan the database until the index is ready. The display state differed during
+the window phases, so this comparison only reports hidden-panel search times.
+
+The 10,000-item bitmaps occupy 2.45 MiB. The single process footprint
+samples were 86.99 → 87.99 MiB at idle and 118.77 → 129.75 MiB
+after the search phase, which also opens independent SQLite connections.
+These samples include all app allocations.
 
 ## Navigation and search on December 30, 2026
 

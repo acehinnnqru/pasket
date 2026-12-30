@@ -75,6 +75,12 @@ def summarize(raw):
             if name == "search" and len(durations) > 1:
                 scene["broad_ms"] = summary(durations[::2])
                 scene["narrow_ms"] = summary(durations[1::2])
+                if "searchChecks" in sample:
+                    checks = sample["searchChecks"]
+                    if len(checks) != len(durations) or not all(isinstance(n, int) and n >= 0 for n in checks):
+                        raise ValueError("Invalid matcher evaluation counts")
+                    scene["broad_checks"] = summary(checks[::2])
+                    scene["narrow_checks"] = summary(checks[1::2])
         if not app_only:
             frames = raw["previewFrames" if name == "preview" else "panelFrames"]
             stamps = [t for t in frames if start <= t < end]
@@ -138,6 +144,9 @@ def describe(result):
                 if key in scene:
                     times = scene[key]
                     print(f"  {key} median {times['median']:.3f}, P95 {fmt(times['p95'])}")
+            if "broad_checks" in scene:
+                print(f"  Matcher calls per query (median)  broad {scene['broad_checks']['median']:g}, "
+                      f"narrow {scene['narrow_checks']['median']:g}")
     print("Reopen to flush (ms):", fmt(result["summary"]["show_to_flush_ms"]))
     print("First window frame (ms):", fmt(result["summary"]["first_window_frame_ms"]), flush=True)
 

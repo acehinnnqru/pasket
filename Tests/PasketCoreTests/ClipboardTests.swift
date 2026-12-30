@@ -7,6 +7,82 @@ import UniformTypeIdentifiers
 
 @Suite(.serialized) @MainActor
 struct ClipboardTests {
+    @Test func aPendingQueryKeepsTheVisibleHighlightUntilResultsChange() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        await fixture.copy("first result")
+        await fixture.copy("second result")
+        let store = fixture.store
+        store.query = "first"
+        await store.flush()
+        #expect(store.resultQuery == "first")
+        let previous = store.resultReferences
+        store.query = "absent"
+        store.query = "  second  "
+        #expect(store.isSearching)
+        #expect(store.resultQuery == "first")
+        #expect(store.resultReferences == previous)
+        await store.flush()
+        #expect(store.resultQuery == "second")
+        #expect(store.selectedItem?.content == "second result")
+        store.query = ""
+        #expect(store.resultQuery == "second")
+        await store.flush()
+        #expect(store.resultQuery.isEmpty)
+        #expect(store.matchingCount == 2)
+        await fixture.cleanUp()
+    }
+
+    @Test func indexedSearchPreservesPagesAndInvalidatesAcrossWritesAndOCR() async throws {
+        let fixture = try Fixture()
+        let persistence = ClipboardPersistence(directory: fixture.directory)
+        let now = Date()
+        let source = ClipboardSource(name: "Terminal", bundleIdentifier: "test.terminal")
+        let entries = (0..<200).map {
+            ClipboardItem.text("Entry \($0)\n\($0.isMultiple(of: 2) ? "发布清单" : "Other")",
+                               source: source, at: now.addingTimeInterval(-Double($0)))
+        }
+        try await persistence.save(ClipboardHistory(items: entries))
+        let query = "发布 terminal"
+        let cold = try await persistence.resultSnapshot(query: query, filter: .all, limit: 50, level: .literal)
+        #expect(await persistence.waitForSearchIndex())
+        let warm = try await persistence.resultSnapshot(query: query, filter: .all, limit: 50, level: .literal)
+        #expect(warm.references == cold.references)
+        #expect(warm.page.items == cold.page.items)
+        #expect(warm.references.count == 100)
+        let page = try await persistence.page(query: query, filter: .text, source: .bundle("test.terminal"),
+                                              limit: 10, offset: 70, level: .literal)
+        #expect(page.matchingCount == 100)
+        #expect(page.items.map(\.id) == cold.references[70..<80].map(\.id))
+        let writer = ClipboardPersistence(directory: fixture.directory)
+        let new = ClipboardItem.text("External edit", source: source, at: now)
+        try await writer.apply([.delete(entries[0].id), .upsert(new)])
+        #expect(try await persistence.page(query: "external", level: .literal).items.map(\.id) == [new.id])
+        #expect(try await persistence.page(query: query, level: .literal).matchingCount == 99)
+        _ = try await writer.setImageOCREnabled(true)
+        let image = try await writer.importImage(Self.smallPNG(), source: source, at: now)
+        try await writer.apply([.upsert(image)])
+        _ = try await persistence.resultSnapshot(query: "", filter: .all, limit: 50)
+        #expect(await persistence.waitForSearchIndex())
+        let job = try #require(try await writer.nextImageOCRJob(includeBackfill: true))
+        #expect(try await writer.finishImageOCR(.text("收据详情"), for: job))
+        let found = try await persistence.resultSnapshot(query: "收据", filter: .images, limit: 50, level: .literal)
+        #expect(found.references.map(\.id) == [image.id])
+        #expect(await persistence.waitForSearchIndex())
+        #expect(try await persistence.page(query: "详情 terminal", level: .literal).items.map(\.id) == [image.id])
+        _ = try await writer.setImageOCREnabled(false)
+        #expect(try await persistence.page(query: "收据", level: .literal).items.isEmpty)
+        // A burst can replace a pending build before its first batch.
+        _ = try await persistence.resultSnapshot(query: "", filter: .all, limit: 50)
+        let latest = ClipboardItem.text("最新记录", source: source, at: .now)
+        try await persistence.apply([.upsert(latest), .delete(new.id)])
+        _ = try await persistence.resultSnapshot(query: "", filter: .all, limit: 50)
+        #expect(await persistence.waitForSearchIndex())
+        #expect(try await persistence.page(query: "最新", level: .literal).items.map(\.id) == [latest.id])
+        #expect(try await persistence.page(query: "external", level: .literal).items.isEmpty)
+        await fixture.cleanUp()
+    }
+
     @Test func navigationFollowsChangesToLoadedPagesAndResultOrder() async throws {
         let fixture = try Fixture()
         let store = fixture.store

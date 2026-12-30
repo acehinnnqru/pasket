@@ -29,8 +29,9 @@ The driver deletes its temporary data after each size. Run one suite at a time.
 
 The default output is `.build/benchmark.json`. It contains the machine and build
 information, raw samples and summaries keyed by history size and metric.
-The `search_sources` field records Git blob IDs for the two search files so
-you can distinguish builds that share a base revision. The console table
+The `search_sources` field records Git blob IDs for the matcher, database,
+candidate index and persistence code. This distinguishes builds that share
+a base revision. The console table
 pairs elapsed milliseconds with median process CPU milliseconds.
 For each size the driver seeds data in a separate process, launches five new
 processes and runs the interactive and storage workloads in the last process.
@@ -42,7 +43,13 @@ fails the run.
 
 ## Reproduce the search comparison
 
-From revision `195e0c3`, which contains the search optimization, build a control with the
+The reports use the original 1.4.0 benchmark revisions. After rebasing onto
+1.4.1, the corresponding commits are `3a9430c` (originally `195e0c3`),
+`e1c5a0f` (`d22dc34`), `6b8c208` (`eb910a5`) and `19d4e96` (`7a0dd54`).
+Window and preview behavior changed upstream, so repeat both sides of a
+comparison on the same base.
+
+From revision `3a9430c`, which contains the search optimization, build a control with the
 same app and benchmark code. Restore only the two search files from the
 1.4.0 release in a temporary directory. Both runs write their results under
 the original repository's `.build` directory.
@@ -89,9 +96,10 @@ python3 Benchmarks/run.py --output .build/benchmark-timeline-after.json
 - The visible Timeline query `Project note` matches most notes. With the panel
   hidden, `发布清单` matches about 5% of entries. Both return results in
   reverse copy order. The miss `zzzzzzz` falls back through literal,
-  initials and fuzzy matching. Independent snapshot timings
-  repeat the same miss at each level. These are separate reads, so their
-  durations need not add up to the end-to-end search time.
+  initials and fuzzy matching. Independent snapshot timings repeat the
+  same miss at each level on a fresh persistence actor. The interactive
+  store can reuse a warm candidate index. These separate reads have
+  different warm-up conditions and their timings need not add up.
 - After the window phases, operations run with history hidden. Store barriers
   use `flush()`, which also waits for selection detail. Capture starts at a
   forced poll after writing the named pasteboard and includes persistence and

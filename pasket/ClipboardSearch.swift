@@ -27,6 +27,9 @@ nonisolated struct ClipboardSearch {
     // miss proves every line in the row missed, including repeated app metadata.
     // Use exact bytes and bound retained text to 256 KiB per matcher.
     final class Matcher {
+        #if PASKET_BENCHMARK
+        var evaluations = 0
+        #endif
         private let search: ClipboardSearch
         private let singleLiteral: Bool
         private var missedLines = Set<[UInt8]>()

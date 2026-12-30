@@ -16,6 +16,8 @@ final class RenderProbe: NSObject {
     var viewportBodies = 0
     var buttonBuilds = 0
     var actionDurationsMS: [Double] = []
+    var matcherEvaluations = 0
+    var searchChecks: [Int] = []
     var rowBodies = 0
     var previewBodies = 0
     private(set) var callbacks: [Double] = []
@@ -27,6 +29,7 @@ final class RenderProbe: NSObject {
         viewportBodies = 0
         buttonBuilds = 0
         actionDurationsMS.removeAll(keepingCapacity: true)
+        searchChecks.removeAll(keepingCapacity: true)
         rowBodies = 0
         previewBodies = 0
         callbacks.removeAll(keepingCapacity: true)
@@ -93,6 +96,7 @@ private struct RenderSample: Encodable {
     let actions: Int
     let buttonBuilds: Int
     let actionDurationsMS: [Double]
+    let searchChecks: [Int]
     let bodies: [String: Int]
     let offset: Double
 }
@@ -128,6 +132,7 @@ extension AppBenchmark {
         fflush(stdout)
         return RenderSample(start: start, end: end, callbacks: probe.callbacks, targets: probe.targets,
                             actions: actions, buttonBuilds: probe.buttonBuilds, actionDurationsMS: probe.actionDurationsMS,
+                            searchChecks: probe.searchChecks,
                             bodies: ["panel": probe.panelBodies, "viewport": probe.viewportBodies,
                                      "row": probe.rowBodies, "preview": probe.previewBodies],
                             offset: probe.offset)
@@ -238,10 +243,12 @@ extension AppBenchmark {
             while CACurrentMediaTime() < end {
                 let broad = steps.isMultiple(of: 2)
                 let query = broad ? "Project note" : "发布清单"
+                probe.matcherEvaluations = 0
                 let start = CACurrentMediaTime()
                 store.query = query
                 await store.flush()
                 probe.actionDurationsMS.append((CACurrentMediaTime() - start) * 1_000)
+                probe.searchChecks.append(probe.matcherEvaluations)
                 let matches = broad ? store.matchingCount > count / 2 : store.matchingCount == (count + 19) / 20
                 try check(store.query == query && matches,
                           "Search \(steps + 1) got \(store.matchingCount) matches, query unchanged \(store.query == query), panel key \(panel.isKeyWindow)")

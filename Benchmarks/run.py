@@ -104,9 +104,10 @@ def main():
         "date": datetime.datetime.now().astimezone().isoformat(),
         "revision": output("git", "rev-parse", "HEAD"),
         "dirty": bool(output("git", "status", "--porcelain")),
-        # The baseline can use the same harness with only the matcher sources replaced.
+        # Include the candidate index and the query that applies it to the matcher.
         "search_sources": {name: output("git", "hash-object", f"pasket/{name}")
-                           for name in ("ClipboardSearch.swift", "ClipboardDatabase.swift")},
+                           for name in ("ClipboardSearch.swift", "ClipboardDatabase.swift",
+                                        "ClipboardSearchIndex.swift", "ClipboardPersistence.swift")},
         "macOS": output("sw_vers", "-productVersion"),
         "xcode": output("xcodebuild", "-version"),
         "cpu": output("sysctl", "-n", "machdep.cpu.brand_string"),

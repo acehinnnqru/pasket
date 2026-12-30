@@ -552,7 +552,8 @@ struct ContentView: View {
         .onChange(of: store.query) {
             timelinePreview.cancelAutomatic()
             rowWindow.reset()
-            store.reconcileSelection()
+            // Persisted results reconcile once, when their new order is published.
+            if store.isDebugMode { store.reconcileSelection() }
         }
         .onChange(of: store.filter) {
             timelinePreview.cancelAutomatic()
@@ -818,6 +819,7 @@ struct ContentView: View {
     @ViewBuilder
     private var historyList: some View {
         let loaded = Dictionary(uniqueKeysWithValues: store.filteredItems.map { ($0.id, $0) })
+        let query = store.resultQuery
         let marked = store.markedIDs
         let numbers = pastePositions(for: marked)
         let presentationID = store.presentationID
@@ -842,7 +844,7 @@ struct ContentView: View {
                             }
                         }
                         historyCell(id: reference.id, item: loaded[reference.id], number: showsRowNumbers ? keymap.rowKey(number) : nil,
-                                    order: numbers[reference.id])
+                                    order: numbers[reference.id], query: query)
                     }
                 }
             } else {
@@ -850,7 +852,8 @@ struct ContentView: View {
                     let rows = store.historyLayout()
                     ClipboardHistoryViewport(layout: rows,
                                              selectedID: store.selectedID, revision: revision, load: load,
-                                             isSearchingHistory: !store.query.isEmpty,
+                                             isSearchingHistory: !query.isEmpty,
+                                             reuseSearchRows: true,
                                              canLoadBroaderMatches: store.canLoadBroaderMatches,
                                              isLoadingBroaderMatches: store.isLoadingBroaderMatches,
                                              loadBroaderMatches: { await store.loadBroaderMatches() },
@@ -864,7 +867,7 @@ struct ContentView: View {
                         case .images(let ids):
                             HStack(spacing: 8) {
                                 ForEach(ids, id: \.self) { id in
-                                    historyCell(id: id, item: loaded[id], number: nil, order: numbers[id], tile: true)
+                                    historyCell(id: id, item: loaded[id], number: nil, order: numbers[id], query: query, tile: true)
                                         .frame(width: 115)
                                 }
                                 Spacer(minLength: 0)
@@ -872,7 +875,7 @@ struct ContentView: View {
                             .modifier(TimelineStamp(entry: entry, layout: rows, marks: marked,
                                                         focus: store.selectedID, toggle: toggleMarks))
                         case .item(let id):
-                            historyCell(id: id, item: loaded[id], number: nil, order: numbers[id])
+                            historyCell(id: id, item: loaded[id], number: nil, order: numbers[id], query: query)
                                 .modifier(TimelineStamp(entry: entry, layout: rows, marks: marked,
                                                         focus: store.selectedID, toggle: toggleMarks))
                         }
@@ -899,16 +902,18 @@ struct ContentView: View {
         restoreSearchFocus()
     }
 
-    private func historyCell(id: UUID, item: ClipboardItem?, number: String?, order: Int?, tile: Bool = false) -> some View {
+    private func historyCell(id: UUID, item: ClipboardItem?, number: String?, order: Int?, query: String,
+                             tile: Bool = false) -> some View {
         MarkableHistoryCell(order: order, tile: tile, hasMarks: !store.markedIDs.isEmpty,
                             isSearching: store.isSearching, toggle: { toggleMarks([id]) }) {
-            historyRow(id: id, item: item, number: number, tile: tile)
+            historyRow(id: id, item: item, number: number, query: query, tile: tile)
         }
         .onHover { hovering in
             guard canPreviewAutomatically, item != nil else { return }
             if hovering { timelinePreview.move(to: .hover(id)) }
             else { timelinePreview.leave(id) }
         }
+        .onChange(of: id) { oldID, _ in timelinePreview.leave(oldID) }
         .onDisappear { timelinePreview.leave(id) }
     }
 
@@ -928,13 +933,13 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func historyRow(id: UUID, item: ClipboardItem?, number: String?, tile: Bool = false) -> some View {
+    private func historyRow(id: UUID, item: ClipboardItem?, number: String?, query: String, tile: Bool) -> some View {
         if let item {
             let state = store.selection.rowState(for: id)
             let inputs = HistoryButtonInputs(commands: commandVersion, item: item, selection: state,
-                                             number: number, tile: tile, feedback: pasteFeedback)
+                                             number: number, tile: tile, feedback: pasteFeedback, query: query)
             HistoryButtonContent(inputs: inputs) {
-                historyButton(for: item, selection: state, number: number, tile: tile)
+                historyButton(inputs)
             }
             .equatable()
         } else if store.failedHistoryIDs.contains(id) {
@@ -972,11 +977,13 @@ struct ContentView: View {
         return NSEvent.modifierFlags
     }
 
-    private func historyButton(for item: ClipboardItem, selection: ClipboardSelection.RowState,
-                               number: String?, tile: Bool) -> some View {
+    private func historyButton(_ inputs: HistoryButtonInputs) -> some View {
         #if PASKET_BENCHMARK
         RenderProbe.active?.buttonBuilds += 1
         #endif
+        let item = inputs.item
+        let selection = inputs.selection
+        let number = inputs.number
         let title = store.captureFilters.displayTitle(for: item)
         return Button {
             let flags = historyClickModifiers
@@ -986,9 +993,9 @@ struct ContentView: View {
         } label: {
             HistoryRow(item: item, title: title, isSelected: selection.selected,
                        isFocused: selection.focused, isMarked: selection.marked,
-                       pasteFeedback: pasteFeedback, number: number, thumbnail: store.thumbnails[item.id],
+                       pasteFeedback: inputs.feedback, number: number, thumbnail: store.thumbnails[item.id],
                        isUnavailable: store.unavailableItems.contains(item.id),
-                       tile: tile ? .timeline : nil, query: store.query)
+                       tile: inputs.tile ? .timeline : nil, query: inputs.query)
         }
         .buttonStyle(HistoryRowButtonStyle())
         .focusable(false)
@@ -1001,7 +1008,7 @@ struct ContentView: View {
         .accessibilityLabel("\(title), \(item.kind.title), from \(item.source.name)")
         .accessibilityHint("Press \(number ?? "") to select this item", isEnabled: number != nil)
         .accessibilityAddTraits(selection.selected ? .isSelected : [])
-        .task(id: item.copiedAt) { await store.loadThumbnail(for: item) }
+        .task(id: identity(of: item)) { await store.loadThumbnail(for: item) }
         .contextMenu {
             let ids = selection.selected ? store.selectedIDs : [item.id]
             if ids.count == 1, let image = imageToSave(for: item) {
@@ -2178,9 +2185,10 @@ private nonisolated struct HistoryButtonInputs: Equatable {
     let number: String?
     let tile: Bool
     let feedback: Int
+    let query: String
 }
 
-// Selection is projected per row before this boundary. Query, masking, thumbnail
+// Selection and the published query enter together. Masking, thumbnail
 // and availability changes remain observable inside the button builder.
 private struct HistoryButtonContent<Content: View>: View, Equatable {
     let inputs: HistoryButtonInputs

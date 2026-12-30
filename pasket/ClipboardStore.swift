@@ -64,7 +64,9 @@ final class ClipboardStore {
             }
         }
     }
-    private var resultsAreSearch = false
+    // The input can advance while the previous result is still on screen.
+    private var publishedQuery = ""
+    var resultQuery: String { isDebugMode ? query : publishedQuery }
     private(set) var historyRevision = UUID()
     // Changing the search or the filters doesn't change the sidebar totals.
     private(set) var historyCountsRevision = UUID()
@@ -87,7 +89,7 @@ final class ClipboardStore {
     private(set) var searchLevel = ClipboardSearch.Level.literal
     private(set) var isLoadingBroaderMatches = false
     var canLoadBroaderMatches: Bool {
-        !isDebugMode && !ClipboardSearch(query).isEmpty && searchLevel.next != nil
+        !isDebugMode && !publishedQuery.isEmpty && searchLevel.next != nil
     }
     private(set) var isSelectingRecentCopies = false
     private var recentCopies = ClipboardRecentCopies()
@@ -760,7 +762,7 @@ final class ClipboardStore {
 
     private func reuseResultsForPresentation() -> Bool {
         guard !isLoading, !storageBlocked, !isDebugMode, !isSearching, !isApplyingRetention,
-              storageError == nil, pendingMutations.isEmpty, !resultsAreSearch,
+              storageError == nil, pendingMutations.isEmpty, publishedQuery.isEmpty,
               publishedResult?.generation == queryGeneration, publishedResult?.filter == filter,
               publishedResult?.source == sourceFilter else { return false }
         // Discard page loads from the previous viewport before reducing the loaded summaries.
@@ -1022,6 +1024,7 @@ final class ClipboardStore {
         monitor.checkpoint()
         items = []
         resultReferences = []
+        publishedQuery = ""
         failedHistoryIDs = []
         historyRevision = UUID()
         totalCount = 0
@@ -1396,6 +1399,7 @@ final class ClipboardStore {
         fileAvailabilityGeneration += 1
         let generation = fileAvailabilityGeneration
         let fileItems = items.filter { $0.kind == .file }
+        guard !fileItems.isEmpty else { return }
         let result = await Task.detached(priority: .utility) {
             Dictionary(uniqueKeysWithValues: fileItems.map { item in
                 (item.id, try? ClipboardFileAccess.withResolvedFiles(item.files) { _, updated in updated })
@@ -1561,15 +1565,15 @@ final class ClipboardStore {
         deferImageOCRBackfill()
         cancelImageOCRSearchRefresh()
         loadedLimit = pageSize
-        searchLevel = .literal
         resetsLoadedResults = true
         queryGeneration += 1
         let generation = queryGeneration
         queryTask?.cancel()
         isSearching = true
-        queryTask = Task { [weak self] in
+        // Enqueue the persistence read before SwiftUI processes the input change.
+        queryTask = Task.immediate { [weak self] in
             guard let self else { return }
-            await saveTask?.value
+            if !pendingMutations.isEmpty { await saveTask?.value }
             guard !Task.isCancelled, generation == queryGeneration else { return }
             guard pendingMutations.isEmpty else { isSearching = false; return }
             do {
@@ -1588,7 +1592,7 @@ final class ClipboardStore {
         let requestedQuery = query
         let requestedFilter = filter
         let requestedSource = sourceFilter
-        let isSearch = !ClipboardSearch(requestedQuery).isEmpty
+        let normalizedQuery = requestedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let resets = resetsLoadedResults
         var level = resets ? ClipboardSearch.Level.literal : searchLevel
         if expanding, let next = level.next { level = next }
@@ -1599,8 +1603,11 @@ final class ClipboardStore {
             snapshot = try await persistence.resultSnapshot(query: requestedQuery, filter: requestedFilter,
                 source: requestedSource, limit: limit,
                 retainingIDs: resets ? [] : Set(items.map(\.id)), level: level)
+            #if PASKET_BENCHMARK
+            RenderProbe.active?.matcherEvaluations += snapshot.matcherEvaluations
+            #endif
             guard generation == queryGeneration, !isDebugMode else { return }
-            if !isSearch || snapshot.references.count > previousCount || level.next == nil { break }
+            if normalizedQuery.isEmpty || snapshot.references.count > previousCount || level.next == nil { break }
             level = level.next!
         } while true
         let page = snapshot.page
@@ -1626,7 +1633,7 @@ final class ClipboardStore {
         searchLevel = level
         loadedLimit = max(loadedLimit, min(limit, snapshot.references.count))
         resultReferences = snapshot.references
-        resultsAreSearch = isSearch
+        publishedQuery = normalizedQuery
         publishedResult = (generation, requestedFilter, requestedSource)
         failedHistoryIDs = []
         clearHistoryPageError()
@@ -1638,8 +1645,12 @@ final class ClipboardStore {
         textStorageBytes = page.textBytes
         pruneCaches()
         if selectsFirstResultOnReload { selectedID = page.items.first?.id }
-        if resets { selection.reconcile(with: page.items.map(\.id), fallback: page.items.first?.id) }
-        reconcileSelection()
+        if resets {
+            copyError = nil
+            selection.reconcile(with: page.items.map(\.id), fallback: page.items.first?.id)
+        } else {
+            reconcileSelection()
+        }
         selectedDetail = detail
         isSearching = false
         hydrateSelection()

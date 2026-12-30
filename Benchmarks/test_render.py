@@ -60,12 +60,20 @@ class FrameMetricsTests(unittest.TestCase):
                                         buttonBuilds=6, callbacks=[1, 2, 3, 4])
         raw["samples"]["keyboard"]["actionDurationsMS"] = [0.1, 0.2, 0.5]
         raw["samples"]["search"]["actionDurationsMS"] = [20, 60, 30]
+        raw["samples"]["search"]["searchChecks"] = [100, 4, 90]
         scenes = render.summarize(raw)["scenes"]
         self.assertEqual(scenes["keyboard"]["action_ms"]["median"], 0.2)
         self.assertEqual(scenes["keyboard"]["buttons_per_action"], 2)
         self.assertEqual(scenes["search"]["broad_ms"]["median"], 25)
         self.assertEqual(scenes["search"]["narrow_ms"]["median"], 60)
+        self.assertEqual(scenes["search"]["broad_checks"]["median"], 95)
+        self.assertEqual(scenes["search"]["narrow_checks"]["median"], 4)
         self.assertIsNone(scenes["search"]["action_ms"]["p95"])
+        for invalid in ([1], [1, -1, 1]):
+            raw["samples"]["search"]["searchChecks"] = invalid
+            with self.assertRaises(ValueError):
+                render.summarize(raw)
+        del raw["samples"]["search"]["searchChecks"]
         for invalid in ([1], [1, 2, float("nan")], [1, 2, -1]):
             raw["samples"]["keyboard"]["actionDurationsMS"] = invalid
             with self.assertRaises(ValueError):

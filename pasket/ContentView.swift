@@ -991,7 +991,7 @@ struct ContentView: View {
                                && store.selectedIDs.contains(item.id)),
                        pasteFeedback: pasteFeedback, number: number, thumbnail: store.thumbnails[item.id],
                        isUnavailable: store.unavailableItems.contains(item.id),
-                       tile: tile, query: store.query)
+                       tile: tile ? .timeline : nil, query: store.query)
         }
         .buttonStyle(HistoryRowButtonStyle())
         .focusable(false)
@@ -2182,6 +2182,10 @@ struct HistoryRowButtonStyle: ButtonStyle {
 }
 
 struct HistoryRow: View {
+    enum ImageTile {
+        case timeline, management
+    }
+
     let item: ClipboardItem
     let title: String
     let isSelected: Bool
@@ -2192,7 +2196,7 @@ struct HistoryRow: View {
     @Environment(\.historyNormalMode) private var normalMode
     var thumbnail: NSImage?
     var isUnavailable = false
-    var tile = false
+    var tile: ImageTile?
     var query = ""
     @State private var isHovered = false
     @Environment(\.pasketReduceMotion) private var reduceMotion
@@ -2205,10 +2209,9 @@ struct HistoryRow: View {
                 Image(systemName: isUnavailable ? "exclamationmark.triangle" : "photo").foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity)
-        .help("\(title) · \(item.source.name)")
     }
+
+    private var imageHelp: String { "\(title) · \(item.source.name)" }
 
     // Highlight displayed strings only. A masked title must never reveal a matching password.
     private func highlighted(_ text: String) -> Text {
@@ -2259,12 +2262,28 @@ struct HistoryRow: View {
     }
 
     var body: some View {
+        let outlined = tile == .management && isMarked
         Group {
-            if tile { imageTile }
-            else { rowContent }
+            switch tile {
+            case .management:
+                // Fit the checkbox and outline to the image, leaving room beside thin previews.
+                imageTile
+                    .frame(minWidth: 48, minHeight: 48)
+                    .padding(6)
+                    .help(imageHelp)
+            case .timeline:
+                imageTile
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity)
+                    .help(imageHelp)
+                    .padding(.horizontal, 9)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case nil:
+                rowContent
+                    .padding(.horizontal, 9)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            }
         }
-        .padding(.horizontal, 9)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background {
             PasketShape.control
                 .fill(Color.primary.opacity(0.055))
@@ -2288,7 +2307,9 @@ struct HistoryRow: View {
         }
         .overlay {
             PasketShape.control
-                .strokeBorder(Color.accentColor.opacity(isFocused ? 0.65 : 0), lineWidth: 1)
+                .strokeBorder(Color.accentColor.opacity(outlined ? 1 : isFocused ? 0.65 : 0),
+                              lineWidth: outlined ? 2 : 1)
+                .allowsHitTesting(false)
         }
         .contentShape(PasketShape.control)
         .onHover { isHovered = $0 }

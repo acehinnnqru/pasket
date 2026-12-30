@@ -78,17 +78,9 @@ struct ShortcutSettingsView: View {
         .background {
             SettingsFocusDismissal { focusedHistoryField = nil }
         }
-        .background {
-            ShortcutEventMonitor { event in
-                guard !shortcuts.isRecording, event.keyCode == UInt16(kVK_Escape),
-                      event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
-                else { return false }
-                if !event.isARepeat {
-                    if presentedPicker != nil { presentedPicker = nil }
-                    else { onClose() }
-                }
-                return true
-            }
+        .onWindowEscape(enabled: !shortcuts.isRecording) {
+            if presentedPicker != nil { presentedPicker = nil }
+            else { onClose() }
         }
         .sheet(isPresented: $showsKeymaps) {
             HistoryKeymapView(shortcuts: shortcuts)
@@ -104,30 +96,9 @@ struct ShortcutSettingsView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Settings")
-                        .font(.system(size: 16, weight: .medium))
-                    Text("Make Pasket feel like second nature.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 18)
-            .padding(.vertical, 12)
-            .overlay { PasketWindowDragRegion() }
-            .help("Drag the header to move Settings")
-            .accessibilityIdentifier("settingsWindowDragArea")
-            PasketCloseButton(title: "Close settings", help: "Close Settings (Esc)", action: onClose)
-            .keyboardShortcut("w", modifiers: .command)
-        }
-        .padding(.trailing, 14)
+        PasketWindowHeader(icon: .symbol("gearshape"), title: "Settings",
+                           subtitle: "Make Pasket feel like second nature.",
+                           dragIdentifier: "settingsWindowDragArea", closeLabel: "Close settings", onClose: onClose)
     }
 
     private var generalSection: some View {

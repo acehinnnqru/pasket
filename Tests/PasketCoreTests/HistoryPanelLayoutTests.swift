@@ -130,6 +130,28 @@ struct HistoryPanelLayoutTests {
         #expect(layout.scrollOffset(revealing: items[51].id, in: 0..<400) == strip.maxY - 400)
     }
 
+    @Test(arguments: [1, 2, 3, 4])
+    func managementWrapsImagesAfterThreeWithoutSplittingTheBatch(imageCount: Int) throws {
+        let now = Date.now
+        let items = (0...imageCount).map { index in
+            ClipboardHistoryReference(id: UUID(), copiedAt: now, hasImagePreview: index > 0)
+        }
+        let layout = ClipboardHistoryLayout(items, management: true)
+        #expect(layout.entry(for: items[0].id)?.id == .item(items[0].id))
+        for start in stride(from: 1, through: imageCount, by: 3) {
+            let range = start..<min(start + 3, items.count)
+            let strip = try #require(layout.entry(for: items[start].id))
+            #expect(strip.id == .images(items[range].map(\.id)))
+            #expect(strip.height == 132)
+            let visible = layout.visibleEntries(in: strip.y..<strip.maxY, overscan: 0)
+            #expect(layout.itemRange(in: visible) == range)
+            for item in items[range] {
+                #expect(layout.entry(for: item.id)?.y == strip.y)
+                #expect(layout.batch(containing: item.id) == items.map(\.id))
+            }
+        }
+    }
+
     @Test func imageFilesCountInBothTypeFiltersButOnlyOncePerApp() {
         var facets = HistoryFacets()
         facets.add(kind: .file, hasImagePreview: true, source: .unknown, count: 3)

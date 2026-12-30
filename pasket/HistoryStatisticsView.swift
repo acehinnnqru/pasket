@@ -1,4 +1,3 @@
-import Carbon
 import Charts
 import SwiftUI
 
@@ -28,30 +27,9 @@ struct HistoryStatisticsWindowView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    Image(systemName: "chart.bar")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 20)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Statistics")
-                            .font(.system(size: 16, weight: .medium))
-                        Text("Your daily clipboard usage.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.leading, 18)
-                .padding(.vertical, 12)
-                .overlay { PasketWindowDragRegion() }
-                .help("Drag the header to move Statistics")
-                .accessibilityIdentifier("statisticsWindowDragArea")
-                PasketCloseButton(title: "Close statistics", help: "Close Statistics (Esc)", action: onClose)
-                .keyboardShortcut("w", modifiers: .command)
-            }
-            .padding(.trailing, 14)
+            PasketWindowHeader(icon: .symbol("chart.bar"), title: "Statistics",
+                               subtitle: "Your daily clipboard usage.",
+                               dragIdentifier: "statisticsWindowDragArea", closeLabel: "Close statistics", onClose: onClose)
             Divider().opacity(0.5)
             HStack(spacing: 10) {
                 ForEach(StatisticsPage.allCases, id: \.self) { option in
@@ -81,17 +59,9 @@ struct HistoryStatisticsWindowView: View {
         .frame(width: 640, height: 600)
         .modifier(PasketSurface())
         .modifier(PasketPickerOverlay())
-        .background {
-            ShortcutEventMonitor { event in
-                guard event.keyCode == UInt16(kVK_Escape),
-                      event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
-                else { return false }
-                if !event.isARepeat {
-                    if isPickerPresented { isPickerPresented = false }
-                    else { onClose() }
-                }
-                return true
-            }
+        .onWindowEscape {
+            if isPickerPresented { isPickerPresented = false }
+            else { onClose() }
         }
     }
 }

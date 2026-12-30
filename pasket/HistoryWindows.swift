@@ -4,6 +4,7 @@ import SwiftUI
 // The child belongs to one history presentation. Showing or resizing it must
 // never take key status from the search field or activate the paste target.
 final class HistoryWindows {
+    private static let previewExitKey = "timelinePreviewExit"
     private weak var panel: NSPanel?
     private var child: NSPanel?
     private let appearance: AppearancePreferences
@@ -35,7 +36,29 @@ final class HistoryWindows {
         self.child = nil
     }
 
-    func present<Detail: View>(_ detail: Detail) {
+    // Keep the child attached and interactive until the hover dismissal completes.
+    func fadeOutPreview(completion: @escaping @MainActor () -> Void) {
+        guard let layer = child?.contentView?.layer else { completion(); return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.duration = 0.08
+        fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        fade.fillMode = .forwards
+        fade.isRemovedOnCompletion = false
+        CATransaction.begin()
+        CATransaction.setCompletionBlock {
+            Task { @MainActor in completion() }
+        }
+        layer.add(fade, forKey: Self.previewExitKey)
+        CATransaction.commit()
+    }
+
+    func cancelPreviewFadeOut() {
+        child?.contentView?.layer?.removeAnimation(forKey: Self.previewExitKey)
+    }
+
+    func present<Detail: View>(_ detail: Detail, reduceMotion: Bool) {
         guard let panel, panel.isVisible, let frames else { return }
         if let host = child?.contentView as? NSHostingView<Detail> {
             host.rootView = detail
@@ -61,6 +84,7 @@ final class HistoryWindows {
         child = window
         panel.addChildWindow(window, ordered: .above)
         window.orderFrontRegardless()
+        window.applyClipboardEntrance(animated: !appearance.keepTimelinePreviewOpen && !reduceMotion)
     }
 
     func resetWidth(preview: Bool) {
@@ -94,7 +118,7 @@ struct TimelinePreviewHost<Detail: View>: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ view: NSView, context: Context) {
-        if let detail { windows.present(detail) }
+        if let detail { windows.present(detail, reduceMotion: context.environment.pasketReduceMotion) }
         else { windows.hidePreview() }
     }
 }

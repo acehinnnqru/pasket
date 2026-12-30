@@ -832,13 +832,18 @@ private class ClipboardPanel: NSPanel {
         animationBehavior = .none
         if takingFocus { makeKeyAndOrderFront(nil) }
         else { orderFrontRegardless() }
+        applyClipboardEntrance(animated: !wasVisible && !reduceMotion)
+    }
+}
 
+extension NSPanel {
+    func applyClipboardEntrance(animated: Bool) {
         // Animate only the rendering. The window stays interactive at its final size
         // and a pin's user-controlled alpha never becomes part of the transition.
         guard let layer = contentView?.layer else { return }
         let key = "clipboardEntrance"
         layer.removeAnimation(forKey: key)
-        guard !wasVisible, !reduceMotion else { return }
+        guard animated else { return }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.toValue = 1

@@ -50,9 +50,10 @@ Copying or reusing an entry can move it to a newer group.
 Click a timestamp to mark a group. To mark one entry, click its circle or press
 **Tab** while it's focused. Numbers beside marked entries show the paste order.
 
-Hover over an entry or pause on it for one second after navigating to preview it
-beside the timeline. Hovering leaves your paste selection alone. Use the eye button
-or **v** in Vim Normal mode to keep the preview open as you move through entries.
+When you open Timeline, the first entry previews automatically after a brief pause.
+Hover over another entry or use the arrow keys to preview it. Hovering leaves
+your paste selection alone. Use the eye button or **v** in Vim Normal mode
+to keep the preview open as you move through entries.
 Use either control again to return to automatic previews. Both update
 **Settings → History panel → Keep Timeline preview open**.
 

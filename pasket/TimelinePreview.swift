@@ -11,26 +11,51 @@ nonisolated struct TimelinePreview {
             case .hover(let id), .focus(let id): id
             }
         }
+
+        var initialDelay: Duration {
+            switch self {
+            case .focus: .milliseconds(350)
+            case .hover: .milliseconds(500)
+            }
+        }
     }
 
     struct Request: Equatable {
+        // A quick reopen can start a new dwell on the same item before SwiftUI sees the dismissal.
+        let id = UUID()
         let target: Target?
         let delay: Duration
     }
 
+    private static let changeDelay = Duration.milliseconds(180)
     private(set) var visible: Target?
     private(set) var pending: Request?
+    private var awaitingInitialFocus = false
 
     func displayedID(focus: UUID?, pinned: Bool) -> UUID? {
         pinned ? focus : visible?.id
     }
 
+    // On reopening, focus may still belong to the previous search until results load.
+    mutating func beginPresentation(focus: UUID?, loading: Bool) {
+        cancelAutomatic()
+        awaitingInitialFocus = true
+        if !loading { resultsLoaded(focus: focus) }
+    }
+
+    mutating func resultsLoaded(focus: UUID?) {
+        guard awaitingInitialFocus else { return }
+        awaitingInitialFocus = false
+        if let focus { move(to: .focus(focus)) }
+    }
+
     mutating func move(to target: Target) {
+        awaitingInitialFocus = false
         if visible?.id == target.id {
             visible = target
             pending = nil
-        } else {
-            pending = Request(target: target, delay: visible == nil ? .seconds(1) : .milliseconds(180))
+        } else if pending?.target != target {
+            pending = Request(target: target, delay: visible == nil ? target.initialDelay : Self.changeDelay)
         }
     }
 
@@ -42,14 +67,17 @@ nonisolated struct TimelinePreview {
     }
 
     mutating func leave(_ id: UUID) {
-        guard (pending?.target ?? visible) == .hover(id) else { return }
+        // A second exit event must not restart an in-progress dismissal.
+        let target = pending == nil ? visible : pending?.target
+        guard target == .hover(id) else { return }
         // Allow the pointer to cross the gap to the preview or enter another row.
-        pending = visible == nil ? nil : Request(target: nil, delay: .milliseconds(180))
+        pending = visible == nil ? nil : Request(target: nil, delay: Self.changeDelay)
     }
 
     mutating func hoverPreview(_ hovering: Bool) {
-        guard case .hover = visible, pending?.target == nil else { return }
-        pending = hovering ? nil : Request(target: nil, delay: .milliseconds(180))
+        guard pending?.target == nil else { return }
+        if hovering { pending = nil }
+        else if case .hover(let id) = visible { leave(id) }
     }
 
     mutating func complete(_ request: Request) {
@@ -59,6 +87,7 @@ nonisolated struct TimelinePreview {
     }
 
     mutating func cancelAutomatic() {
+        awaitingInitialFocus = false
         pending = nil
         visible = nil
     }

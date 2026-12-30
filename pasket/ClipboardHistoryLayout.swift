@@ -10,6 +10,7 @@ nonisolated struct ClipboardHistoryReference: Identifiable, Equatable, Sendable 
 
 nonisolated struct ClipboardHistoryLayout {
     static let pageSize = 50
+    static let overscan: Double = 200
     static let footerHeight: Double = 50
     static let spacing: Double = 3
     static let inset: Double = 8
@@ -107,7 +108,7 @@ nonisolated struct ClipboardHistoryLayout {
     }
 
     // Binary search avoids walking every reserved row during scrollbar drags.
-    func visibleEntries(in viewport: Range<Double>, overscan: Double = 200) -> Range<Int> {
+    func visibleEntries(in viewport: Range<Double>, overscan: Double = Self.overscan) -> Range<Int> {
         func lowerBound(_ predicate: (Entry) -> Bool) -> Int {
             var low = 0
             var high = entries.count

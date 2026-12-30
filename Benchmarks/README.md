@@ -15,6 +15,11 @@ python3 Benchmarks/run.py
 python3 Benchmarks/run.py --sizes 200 --launches 2 --samples 2 --output .build/smoke.json
 ```
 
+For [Timeline rendering benchmarks](RENDERING.md), run
+`python3 Benchmarks/render.py --gpu` with an unlocked, awake display. This
+separate suite measures window updates, main-thread timing, SwiftUI body
+evaluations and process-attributed Metal work.
+
 The driver builds the entire unsigned Release target in `.build/BenchmarkDerivedData`.
 Only this build defines `PASKET_BENCHMARK`. It has a separate bundle identifier and
 preferences, a temporary SQLite database, generated media and a unique named

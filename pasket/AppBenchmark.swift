@@ -21,7 +21,7 @@ final class AppBenchmark {
         let env = ProcessInfo.processInfo.environment
         guard let id = Bundle.main.bundleIdentifier, id == "com.acehinnnqru.pasket.benchmark",
               let path = env["PASKET_BENCH_DIR"], URL(filePath: path).lastPathComponent.hasPrefix("pasket-bench-"),
-              let mode = env["PASKET_BENCH_MODE"], ["seed", "launch", "suite"].contains(mode),
+              let mode = env["PASKET_BENCH_MODE"], ["seed", "launch", "suite", "render"].contains(mode),
               let count = Int(env["PASKET_BENCH_COUNT"] ?? ""), count >= 100,
               let samples = Int(env["PASKET_BENCH_SAMPLES"] ?? ""), samples > 0,
               let launchTicks = UInt64(env["PASKET_BENCH_TICKS"] ?? "") else {
@@ -49,8 +49,10 @@ final class AppBenchmark {
             if mode == "seed" {
                 try await seed()
             } else {
+                if mode == "render" { RenderProbe.active = RenderProbe() }
                 try await launch()
                 if mode == "suite" { try await exercise() }
+                if mode == "render" { try await render(seconds: samples) }
                 await controller.finishPendingWork()
                 try check(store.storageError == nil, "Saving history")
                 controller.shortcuts.stop()

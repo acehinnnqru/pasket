@@ -1,5 +1,32 @@
 import SwiftUI
 
+// Only this modifier observes pending hover changes. The panel reads the visible preview.
+struct TimelinePreviewDelay: ViewModifier {
+    let preview: TimelinePreview
+    let enabled: Bool
+    let historyWindows: HistoryWindows?
+    @Environment(\.pasketReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let request = enabled ? preview.pending : nil
+        content.task(id: request) {
+            historyWindows?.cancelPreviewFadeOut()
+            guard let request else { return }
+            do {
+                try await Task.sleep(for: request.delay)
+                try Task.checkCancellation()
+                guard preview.pending == request else { return }
+                if request.target == nil, !reduceMotion, let historyWindows {
+                    // A new dwell invalidates completion of the previous fade.
+                    historyWindows.fadeOutPreview { preview.complete(request) }
+                } else {
+                    preview.complete(request)
+                }
+            } catch {}
+        }
+    }
+}
+
 // The history panel and Management share counts and keep separate searches and filters.
 struct HistoryFilters: View {
     let store: ClipboardStore

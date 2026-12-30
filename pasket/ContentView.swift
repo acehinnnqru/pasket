@@ -17,7 +17,6 @@ struct ContentView: View {
     var onRelaunch: () -> Void = {}
     let appearance: AppearancePreferences
     var historyWindows: HistoryWindows?
-    @Environment(\.pasketReduceMotion) private var reduceMotion
     @State private var isCompactTimeline = false
     @State private var timelinePreview = TimelinePreview()
     @State private var hoverDetail: ClipboardItem?
@@ -131,6 +130,9 @@ struct ContentView: View {
     }
 
     var body: some View {
+        #if PASKET_BENCHMARK
+        let _ = RenderProbe.active?.panelBodies += 1
+        #endif
         historySurface
             .overlay(alignment: .bottomTrailing) { pasteMenuOverlay }
             .environment(\.historyNormalMode, isNormalMode)
@@ -478,21 +480,8 @@ struct ContentView: View {
 
     private var historyContent: some View {
         historyLayout
-        .task(id: timelinePreview.pending) {
-            historyWindows?.cancelPreviewFadeOut()
-            guard let request = timelinePreview.pending else { return }
-            do {
-                try await Task.sleep(for: request.delay)
-                try Task.checkCancellation()
-                guard canPreviewAutomatically, timelinePreview.pending == request else { return }
-                if request.target == nil, !reduceMotion, let historyWindows {
-                    // Re-entry replaces the pending request, so a late completion is harmless.
-                    historyWindows.fadeOutPreview { timelinePreview.complete(request) }
-                } else {
-                    timelinePreview.complete(request)
-                }
-            } catch {}
-        }
+        .modifier(TimelinePreviewDelay(preview: timelinePreview, enabled: canPreviewAutomatically,
+                                       historyWindows: historyWindows))
         .task(id: previewIdentity) {
             let item = previewItem
             hoverDetail = nil
@@ -2263,6 +2252,9 @@ struct HistoryRow: View {
 
     var body: some View {
         let outlined = tile == .management && isMarked
+        #if PASKET_BENCHMARK
+        let _ = RenderProbe.active?.rowBodies += 1
+        #endif
         Group {
             switch tile {
             case .management:
@@ -2349,6 +2341,9 @@ struct ClipboardImagePreview: View {
     private var isLoading: Bool { image == nil && unavailableMessage == nil }
 
     var body: some View {
+        #if PASKET_BENCHMARK
+        let _ = RenderProbe.active?.previewBodies += 1
+        #endif
         GeometryReader { geometry in
             ZStack {
                 if let animatedImage, !reduceMotion {

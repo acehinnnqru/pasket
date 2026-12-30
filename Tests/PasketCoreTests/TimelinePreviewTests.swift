@@ -1,10 +1,11 @@
 import Foundation
+import Observation
 import Testing
 @testable import PasketCore
 
 struct TimelinePreviewTests {
     @Test func openingAndReopeningStartAFreshDwellOnTheSameItem() throws {
-        var state = TimelinePreview()
+        let state = TimelinePreview()
         let first = UUID()
         state.beginPresentation(focus: first, loading: false)
         let original = try #require(state.pending)
@@ -25,7 +26,7 @@ struct TimelinePreviewTests {
     }
 
     @Test func openingWaitsForTheInitialResultsOnly() throws {
-        var state = TimelinePreview()
+        let state = TimelinePreview()
         let previous = UUID(), first = UUID()
         for focus in [nil, previous] {
             state.beginPresentation(focus: focus, loading: true)
@@ -40,7 +41,7 @@ struct TimelinePreviewTests {
     }
 
     @Test func emptyOrCancelledOpeningDoesNotPreviewLaterResults() {
-        var state = TimelinePreview()
+        let state = TimelinePreview()
         state.beginPresentation(focus: nil, loading: true)
         state.resultsLoaded(focus: nil)
         state.resultsLoaded(focus: UUID())
@@ -52,6 +53,21 @@ struct TimelinePreviewTests {
         #expect(state.pending == nil)
     }
 
+    @Test func movingAcrossRowsDoesNotInvalidateTheDisplayedPreviewDuringDwell() {
+        let state = TimelinePreview()
+        let first = UUID(), next = UUID()
+        withObservationTracking {
+            _ = state.displayedID(focus: first, pinned: false)
+        } onChange: {
+            Issue.record("Pending hover changes invalidated the displayed preview")
+        }
+        state.move(to: .hover(first))
+        state.leave(first)
+        state.move(to: .hover(next))
+        #expect(state.pending?.target == .hover(next))
+        #expect(state.visible == nil)
+    }
+
     @Test func savedPinFollowsFocusAcrossPresentationsUntilToggledOff() throws {
         let name = "TimelinePreviewTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -59,7 +75,7 @@ struct TimelinePreviewTests {
         let preferences = AppearancePreferences(defaults: defaults)
         preferences.keepTimelinePreviewOpen.toggle()
         let reopened = AppearancePreferences(defaults: defaults)
-        var state = TimelinePreview()
+        let state = TimelinePreview()
         let a = UUID(), b = UUID()
         #expect(state.displayedID(focus: nil, pinned: reopened.keepTimelinePreviewOpen) == nil)
         #expect(state.displayedID(focus: a, pinned: reopened.keepTimelinePreviewOpen) == a)
@@ -72,7 +88,7 @@ struct TimelinePreviewTests {
     }
 
     @Test func dwellCancelsAndVisiblePreviewSwitchesQuickly() throws {
-        var state = TimelinePreview()
+        let state = TimelinePreview()
         let a = UUID(), b = UUID()
         state.move(to: .hover(a))
         let initial = try #require(state.pending)
@@ -104,7 +120,7 @@ struct TimelinePreviewTests {
     }
 
     @Test func focusReplacesHoverWithAShorterDwellUntilPreviewIsVisible() throws {
-        var state = TimelinePreview()
+        let state = TimelinePreview()
         let a = UUID(), b = UUID()
         state.move(to: .hover(a))
         let hover = try #require(state.pending)
@@ -119,7 +135,7 @@ struct TimelinePreviewTests {
     }
 
     @Test func reentryDuringDismissalKeepsThePreviewAndIgnoresLateCompletion() throws {
-        var state = TimelinePreview()
+        let state = TimelinePreview()
         let a = UUID(), b = UUID()
         state.move(to: .hover(a))
         state.complete(try #require(state.pending))
@@ -145,7 +161,7 @@ struct TimelinePreviewTests {
     }
 
     @Test func crossingToThePreviewDuringARowChangeCancelsDismissal() throws {
-        var state = TimelinePreview()
+        let state = TimelinePreview()
         let a = UUID(), b = UUID()
         state.move(to: .focus(a))
         state.complete(try #require(state.pending))
@@ -159,7 +175,7 @@ struct TimelinePreviewTests {
     }
 
     @Test func pinOverridesVisibleHoverAndCancelsPendingChanges() throws {
-        var state = TimelinePreview()
+        let state = TimelinePreview()
         let a = UUID(), b = UUID()
         state.move(to: .hover(b))
         state.complete(try #require(state.pending))
@@ -175,7 +191,7 @@ struct TimelinePreviewTests {
     }
 
     @Test func focusUpdatesCannotLeaveOldContentAfterGroupChanges() throws {
-        var state = TimelinePreview()
+        let state = TimelinePreview()
         let a = UUID(), b = UUID()
         state.move(to: .focus(a))
         let request = try #require(state.pending)
@@ -189,7 +205,7 @@ struct TimelinePreviewTests {
     }
 
     @Test func keyboardTakesOverFromHoverAndCancellationStopsDwell() throws {
-        var state = TimelinePreview()
+        let state = TimelinePreview()
         let a = UUID(), b = UUID()
         state.move(to: .hover(a))
         state.move(to: .focus(b))

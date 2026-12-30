@@ -1,8 +1,10 @@
 import Foundation
+import Observation
 
 // Only automatic previews have transient state. The saved pin follows focus,
 // including when multiple rows have been marked.
-nonisolated struct TimelinePreview {
+@MainActor @Observable
+final class TimelinePreview {
     enum Target: Equatable {
         case hover(UUID), focus(UUID)
 
@@ -37,19 +39,19 @@ nonisolated struct TimelinePreview {
     }
 
     // On reopening, focus may still belong to the previous search until results load.
-    mutating func beginPresentation(focus: UUID?, loading: Bool) {
+    func beginPresentation(focus: UUID?, loading: Bool) {
         cancelAutomatic()
         awaitingInitialFocus = true
         if !loading { resultsLoaded(focus: focus) }
     }
 
-    mutating func resultsLoaded(focus: UUID?) {
+    func resultsLoaded(focus: UUID?) {
         guard awaitingInitialFocus else { return }
         awaitingInitialFocus = false
         if let focus { move(to: .focus(focus)) }
     }
 
-    mutating func move(to target: Target) {
+    func move(to target: Target) {
         awaitingInitialFocus = false
         if visible?.id == target.id {
             visible = target
@@ -60,13 +62,13 @@ nonisolated struct TimelinePreview {
     }
 
     // A page load, a group action or a new capture can also move focus.
-    mutating func focusChanged(to id: UUID?) {
+    func focusChanged(to id: UUID?) {
         guard case .focus = pending?.target ?? visible else { return }
         if let id { move(to: .focus(id)) }
         else { cancelAutomatic() }
     }
 
-    mutating func leave(_ id: UUID) {
+    func leave(_ id: UUID) {
         // A second exit event must not restart an in-progress dismissal.
         let target = pending == nil ? visible : pending?.target
         guard target == .hover(id) else { return }
@@ -74,19 +76,19 @@ nonisolated struct TimelinePreview {
         pending = visible == nil ? nil : Request(target: nil, delay: Self.changeDelay)
     }
 
-    mutating func hoverPreview(_ hovering: Bool) {
+    func hoverPreview(_ hovering: Bool) {
         guard pending?.target == nil else { return }
         if hovering { pending = nil }
         else if case .hover(let id) = visible { leave(id) }
     }
 
-    mutating func complete(_ request: Request) {
+    func complete(_ request: Request) {
         guard request == pending else { return }
         visible = request.target
         pending = nil
     }
 
-    mutating func cancelAutomatic() {
+    func cancelAutomatic() {
         awaitingInitialFocus = false
         pending = nil
         visible = nil

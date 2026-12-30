@@ -7,9 +7,9 @@ controls. Equivalent controls should share their geometry and behavior across sc
 Different roles, such as a control and its surrounding container, may use different sizes.
 All dimensions in this document are logical points, not screenshot pixels.
 
-This document records the implemented baseline for the history panel, Settings, statistics,
-setup, recording and confirmation dialogs, and notifications. The latest shared component
-changes still need an in-app visual and interaction review. Treat these values as
+This document records the implemented baseline for the history panel, Settings, Statistics,
+Management, About, setup, recording and confirmation dialogs, and notifications. The latest
+shared component changes still need an in-app visual and interaction review. Treat these values as
 the current implementation standard, subject to deliberate revision after review.
 
 ## Shared components
@@ -24,6 +24,8 @@ when the change belongs to every instance; avoid copying its implementation into
 | `PasketPicker`, `PasketPickerOverlay` | [ContentView.swift](pasket/ContentView.swift) | Single-selection dropdowns and their window-level presentation |
 | `PasketPickerLabel`, `PasketPickerMenu` | [ContentView.swift](pasket/ContentView.swift) | Shared trigger labels and option menus for Management, Settings, and statistics |
 | `PasketCloseButton` | [ContentView.swift](pasket/ContentView.swift) | Window and notification close controls |
+| `PasketWindow` | [ApplicationController.swift](pasket/ApplicationController.swift) | Transparent, borderless windows that can take keyboard focus and stay open when the app deactivates |
+| `PasketWindowHeader`, `PasketWindowIcon`, `onWindowEscape` | [PasketWindowViews.swift](pasket/PasketWindowViews.swift) | Draggable heading, icon, close button and Escape handling for standalone windows |
 | `PasketMenuItemStyle` | [ContentView.swift](pasket/ContentView.swift) | Custom menu item geometry, colors, feedback, and selected traits |
 | `PasketAppearance` | [AppearancePreferences.swift](pasket/AppearancePreferences.swift) | Shared, persisted surface and motion preferences across windows and sheets |
 | `PasketSurface` | [ContentView.swift](pasket/ContentView.swift) | Main panel material, outline, and clipping |
@@ -53,7 +55,7 @@ and press states must not change the corner geometry. Dock icon options use the 
 control shape for the selected outline and hover background; their full label remains
 clickable, including the caption.
 
-History, Settings, and setup use the same continuous corners on their borderless
+History, Settings, Management, and setup use the same continuous corners on their borderless
 window frames. AppKit places the sheet dimming overlay alongside the SwiftUI content,
 so clipping their common parent keeps all four corners transparent while a sheet is open.
 
@@ -72,6 +74,21 @@ toast cards use 14 points with a 9-point icon background; chart
 bars have their own geometry. These are existing local treatments, not additional defaults
 for ordinary controls. Reassess them when changing those components and document any
 new shared role here.
+
+## Standalone windows
+
+Settings, Statistics, About and Management use a transparent `PasketWindow` with a single
+`PasketSurface`. The content header provides the window title, drag region and close button.
+Keep the AppKit title for window identification without adding a second visible title bar.
+Use `PasketWindowHeader` for a heading and subtitle with a 4-point gap, an 18-point leading
+inset, 12-point vertical insets and a 14-point trailing inset for the close button.
+Use a 16-point secondary symbol in a 20-point column, 10 points from the title.
+Keep interactive controls outside `PasketWindowDragRegion`.
+
+About uses the 420-point dialog width and sizes its height to the content. Its header uses
+the 64-point Dock icon preview from Settings in place of the usual symbol to show the
+selected app icon. The footer pairs selectable version details with a standard prominent
+GitHub link. Use the same build or publication date format as the Settings footer.
 
 ## Settings layout
 
@@ -225,12 +242,24 @@ line and preserve selection, hover, focus, keyboard navigation and accessible la
   Show its 18-point circle on hover or when marks exist. The filled state carries
   the paste position. Hiding the label keeps text aligned and the action accessible.
   Keep Vim keycaps in the row and group controls next to the time in numbered rows.
-- Management uses a native, resizable window so it can stay open alongside other apps.
+- Management stays open alongside other apps and retains its resizable, borderless frame.
+  Keep the heading, search, filters, actions and close button in one row. Only the heading
+  above the sidebar moves the window so dragging in the search field selects text.
+  Place the small **Select All** checkbox and selected/total count between the date filter
+  and Export. They act on all matching items, so keep them with the bulk actions and let
+  the list start directly with its first date. Reserve the full selection count's width
+  so the checkbox stays under the pointer and show progress in the same space.
   Start at 1120 by 700 with a minimum of 940 by 520. A 196-point filter sidebar and a
-  280–420-point inspector leave room for browsing at minimum width. Reserve 42 points
-  for selection status, 32 points per group action row and 132 points per image strip
-  to fit persistent checkboxes. Use the same history rows and 32-point rail as the
-  group header, with selection and preview focus shown independently.
+  280–420-point inspector leave room for browsing at minimum width. Reserve 32 points
+  per group action row and 132 points per image strip. Use the same history rows and
+  32-point rail as the group header. Keep text row checkboxes after the source name.
+  Fill three equal columns from the leading edge, leaving unused columns empty.
+  Fit each image inside its column with 6 points of padding. Keep a minimum content
+  area of 48 by 48 so narrow images and placeholders leave room for the checkbox.
+  Anchor the checkbox 8 points inside the fitted tile's bottom trailing corner.
+  A 2-point compact material backing keeps it legible over varied image colors.
+  Checked images use a 2-point accent outline. Keep the lighter 1-point focus
+  outline on unchecked previews and the stronger fill on focused, checked items.
 
 Standard buttons use 9-point horizontal and 6-point vertical padding through
 `PasketButtonStyle`. Settings scroll content uses `.controlSize(.small)`: the shared button
@@ -306,8 +335,9 @@ fraction 0.88. Anchor this motion to the menu edge closest to the trigger. The p
 rotates over 0.18 seconds. With Reduce Motion enabled, both changes happen immediately.
 The final geometry and keyboard selection behavior are independent of the animation.
 
-Use `PasketCloseButton` in Settings, statistics, pins, and notifications. It has a 12-point medium
-close icon in a 14-by-16 label frame; standard button padding makes the control 32 by 28.
+Use `PasketCloseButton` in Settings, Statistics, Management, About, pins, and notifications.
+It has a 12-point medium close icon in a 14-by-16 label frame. Standard button padding
+makes the control 32 by 28.
 Provide a context-specific accessible label and help text. Window callers add Command-W;
 notifications do not acquire a window-close shortcut.
 
@@ -505,6 +535,14 @@ For animated image previews, verify playback, transparency, and aspect-fit resiz
 Check static thumbnails, selection changes, window dismissal, and the Reduce Motion fallback.
 Check the Timeline footer at 600 points with multiple marks in both keyboard modes.
 Verify both window widths at their minimum and after closing and reopening history.
+Check that Management has one toolbar at minimum width with Reset visible and a selection.
+Check one, two and three images in Management at both window widths. Verify that
+checkboxes follow portrait and landscape thumbnails. After clicking a thumbnail,
+use Up and Down to change the preview without changing the checked items.
+Timeline should retain its fixed-width tiles.
+Verify that Select All covers filtered results across pages and the window retains its frame after reopening.
+Verify that Escape dismisses its date picker before the window. In About, check the selected
+Dock icon, both version formats, and the GitHub link.
 For Live Text previews, verify the I-beam over recognized text, direct dragging and
 Command-C, aspect-fit alignment after resizing, and that clicking search or changing
 items clears the preview selection.

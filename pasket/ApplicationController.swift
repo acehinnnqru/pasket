@@ -91,6 +91,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private var settingsWindow: NSWindow?
     private var statisticsWindow: NSWindow?
     private var managementWindow: NSWindow?
+    private var aboutWindow: NSWindow?
     private var setupWindow: NSWindow?
     private var hasStartedHistory = false
     private var previousApplication: NSRunningApplication?
@@ -100,6 +101,10 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private var isSavingImage = false
     private var imageSavePanel: NSSavePanel?
     private var queueShortcutObserver: NSObjectProtocol?
+
+    private var standaloneWindows: [NSWindow] {
+        [settingsWindow, managementWindow, statisticsWindow, aboutWindow].compactMap { $0 }
+    }
 
     private var reduceMotion: Bool {
         appearance.motion.reducesMotion(system: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -171,15 +176,8 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             showSetup()
             return
         }
-        if let window = managementWindow, window.isKeyWindow {
-            bringWindowToFront(window)
-        } else if let window = statisticsWindow, window.isKeyWindow {
-            bringWindowToFront(window)
-        } else if settingsWindow?.isVisible == true {
-            bringSettingsToFront()
-        } else if let window = managementWindow, window.isVisible || window.isMiniaturized {
-            bringWindowToFront(window)
-        } else if let window = statisticsWindow, window.isVisible {
+        let windows = standaloneWindows
+        if let window = windows.first(where: \.isKeyWindow) ?? windows.first(where: { $0.isVisible || $0.isMiniaturized }) {
             bringWindowToFront(window)
         } else {
             showPanel()
@@ -460,38 +458,19 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         guard imageSavePanel == nil, panel?.attachedSheet == nil else { return }
         shortcuts.suspendPasteQueueShortcut()
         if panel?.isVisible == true { hidePanel(restorePreviousApplication: false) }
-        // Wait for menu tracking to finish before activating the app.
-        DispatchQueue.main.async {
-            let application = NSApplication.shared
-            application.unhide(nil)
-            let version = AppVersion.current
-            application.orderFrontStandardAboutPanel(options: [
-                .applicationName: "Pasket",
-                .applicationVersion: version.release,
-                .version: version.displayedBuild,
-                .credits: Self.aboutCredits(publishedAt: version.publishedAt)
-            ])
-            application.activate()
+        if aboutWindow == nil {
+            let host = NSHostingView(rootView: AboutView(
+                dockIcon: dockIcon, onClose: { [weak self] in self?.aboutWindow?.close() }
+            ).modifier(PasketAccentColor(preferences: accentColor))
+                .modifier(PasketAppearance(preferences: appearance)))
+            let window = PasketWindow(title: "About Pasket", size: host.fittingSize)
+            window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            window.delegate = self
+            window.contentView = host
+            window.center()
+            aboutWindow = window
         }
-    }
-
-    private static func aboutCredits(publishedAt: Date?) -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        paragraph.paragraphSpacing = 6
-        let credits = NSMutableAttributedString()
-        if let publishedAt {
-            let date = publishedAt.formatted(date: .abbreviated, time: .omitted)
-            credits.append(NSAttributedString(string: "Released \(date)\n", attributes: [
-                .foregroundColor: NSColor.secondaryLabelColor
-            ]))
-        }
-        credits.append(NSAttributedString(string: "View on GitHub", attributes: [
-            .link: URL(string: "https://github.com/acehinnnqru/pasket")!
-        ]))
-        credits.addAttributes([.paragraphStyle: paragraph, .font: NSFont.systemFont(ofSize: 12)],
-                              range: NSRange(location: 0, length: credits.length))
-        return credits
+        if let window = aboutWindow { bringWindowToFront(window) }
     }
 
     func showSettings() {
@@ -503,18 +482,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             ?? NSScreen.main
         hidePanel(restorePreviousApplication: false)
         if settingsWindow == nil {
-            let window = SettingsWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 600, height: 520),
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false
-            )
-            window.title = "Pasket Settings"
-            window.isReleasedWhenClosed = false
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.hasShadow = true
-            window.isMovableByWindowBackground = false
+            let window = PasketWindow(title: "Pasket Settings", size: NSSize(width: 600, height: 520))
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             window.delegate = self
             window.contentView = NSHostingView(rootView: ShortcutSettingsView(
@@ -539,7 +507,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 y: visibleFrame.midY - window.frame.height / 2
             ))
         }
-        bringSettingsToFront()
+        if let window = settingsWindow { bringWindowToFront(window) }
     }
 
     private func chooseExcludedApps() async {
@@ -585,27 +553,22 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func bringSettingsToFront() {
-        guard let window = settingsWindow else { return }
-        bringWindowToFront(window)
-    }
-
     func showManagement() {
         guard imageSavePanel == nil else { return }
         guard setupWindow == nil else { showSetup(); return }
         shortcuts.suspendPasteQueueShortcut()
         if panel?.isVisible == true { hidePanel(restorePreviousApplication: false) }
         if managementWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 700),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                                  backing: .buffered, defer: false)
-            window.title = "Pasket Management"
-            window.isReleasedWhenClosed = false
+            let window = PasketWindow(title: "Pasket Management", size: NSSize(width: 1120, height: 700),
+                                      styleMask: [.borderless, .miniaturizable, .resizable])
             window.delegate = self
-            window.contentMinSize = NSSize(width: 940, height: 520)
-            window.contentView = NSHostingView(rootView: HistoryManagementView(model: HistoryManagement(store: store))
-                .modifier(PasketAccentColor(preferences: accentColor))
+            let host = NSHostingView(rootView: HistoryManagementView(
+                model: HistoryManagement(store: store), onClose: { [weak window] in window?.close() }
+            ).modifier(PasketAccentColor(preferences: accentColor))
                 .modifier(PasketAppearance(preferences: appearance)))
+            host.sizingOptions = [.minSize]
+            window.contentView = host
+            window.clipToPanelShape()
             window.center()
             window.setFrameAutosaveName("PasketManagement")
             managementWindow = window
@@ -622,16 +585,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             ?? NSScreen.main
         hidePanel(restorePreviousApplication: false)
         if statisticsWindow == nil {
-            let window = SettingsWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 640, height: 600),
-                styleMask: [.borderless], backing: .buffered, defer: false
-            )
-            window.title = "Pasket Statistics"
-            window.isReleasedWhenClosed = false
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.hasShadow = true
-            window.isMovableByWindowBackground = false
+            let window = PasketWindow(title: "Pasket Statistics", size: NSSize(width: 640, height: 600))
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             window.delegate = self
             window.contentView = NSHostingView(rootView: HistoryStatisticsWindowView(
@@ -654,8 +608,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private func bringWindowToFront(_ window: NSWindow) {
         // Let menu tracking finish before activating; closing the menu can restore the previous app.
         DispatchQueue.main.async { [weak self, weak window] in
-            guard let self, let window,
-                  self.settingsWindow === window || self.statisticsWindow === window || self.managementWindow === window else { return }
+            guard let self, let window, self.standaloneWindows.contains(window) else { return }
             let application = NSApplication.shared
             application.unhide(nil)
             if window.isMiniaturized { window.deminiaturize(nil) }
@@ -668,16 +621,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
 
     private func showSetup() {
         if setupWindow == nil {
-            let window = SettingsWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 560, height: 580),
-                styleMask: [.borderless], backing: .buffered, defer: false
-            )
-            window.title = "Welcome to Pasket"
-            window.isReleasedWhenClosed = false
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.hasShadow = true
-            window.isMovableByWindowBackground = false
+            let window = PasketWindow(title: "Welcome to Pasket", size: NSSize(width: 560, height: 580))
             window.contentView = NSHostingView(rootView: PasketSetupView(
                 setup: setup,
                 shortcuts: shortcuts,
@@ -734,17 +678,10 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         let application = NSApplication.shared
         let policy: NSApplication.ActivationPolicy = dockIcon.showInDock ? .regular : .accessory
         if application.activationPolicy() != policy {
-            let visibleSettingsWindow = settingsWindow.flatMap { $0.isVisible ? $0 : nil }
-            let visibleStatisticsWindow = statisticsWindow.flatMap { $0.isVisible ? $0 : nil }
-            let visibleManagementWindow = managementWindow.flatMap { $0.isVisible ? $0 : nil }
+            // AppKit may hide the app during a Dock policy change. Restore Settings last.
+            let visibleWindows = standaloneWindows.filter(\.isVisible)
             application.setActivationPolicy(policy)
-            if let window = visibleManagementWindow { bringWindowToFront(window) }
-            if let window = visibleStatisticsWindow { bringWindowToFront(window) }
-            if visibleSettingsWindow != nil {
-                // AppKit may hide the app while its Dock presence changes.
-                // Restore the existing window after the activation transition finishes.
-                bringSettingsToFront()
-            }
+            for window in visibleWindows.reversed() { bringWindowToFront(window) }
         }
         guard let image = NSImage(named: NSImage.Name(dockIcon.color.assetName)) else { return }
         application.applicationIconImage = image
@@ -796,7 +733,13 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             return
         }
         if window === managementWindow {
+            // A closing window can outlive its controller reference and hold the autosave name.
+            window.setFrameAutosaveName("")
             managementWindow = nil
+            return
+        }
+        if window === aboutWindow {
+            aboutWindow = nil
             return
         }
         if window === statisticsWindow {
@@ -875,7 +818,17 @@ private final class ClipboardPinPanel: ClipboardPanel {
     }
 }
 
-private final class SettingsWindow: NSWindow {
+private final class PasketWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    convenience init(title: String, size: NSSize, styleMask: StyleMask = .borderless) {
+        self.init(contentRect: NSRect(origin: .zero, size: size), styleMask: styleMask, backing: .buffered, defer: false)
+        self.title = title
+        isReleasedWhenClosed = false
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isMovableByWindowBackground = false
+    }
 }

@@ -9,7 +9,7 @@ let package = Package(
             name: "PasketCore",
             path: "pasket",
             exclude: ["ApplicationController.swift", "HistoryWindows.swift", "ContentView.swift", "HistoryTimelineView.swift", "HistoryManagementView.swift", "ClipboardPinView.swift", "MyApp.swift",
-                      "ShortcutSettingsView.swift", "HistoryStatisticsView.swift", "PasketToastView.swift", "Assets.xcassets", "pasket.entitlements"],
+                      "PasketWindowViews.swift", "ShortcutSettingsView.swift", "HistoryStatisticsView.swift", "PasketToastView.swift", "Assets.xcassets", "pasket.entitlements"],
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
         .testTarget(name: "PasketCoreTests", dependencies: ["PasketCore"],

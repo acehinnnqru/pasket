@@ -2,11 +2,13 @@ import SwiftUI
 
 struct HistoryManagementView: View {
     @Bindable var model: HistoryManagement
+    let onClose: () -> Void
     @State private var choosingDate = false
     @State private var pendingDeletion: Set<UUID> = []
     @State private var confirmingDeletion = false
     @FocusState private var searching: Bool
 
+    private let sidebarWidth: CGFloat = 196
     private var store: ClipboardStore { model.store }
     private var canAct: Bool {
         !model.loading && !model.busy && !model.checked.isEmpty && store.canToggleCollection && !store.isCopying
@@ -15,11 +17,11 @@ struct HistoryManagementView: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            Divider()
+            Divider().opacity(0.5)
             HStack(spacing: 0) {
                 HistoryFilters(store: store, filter: $model.filter, source: $model.source)
                     .padding(12)
-                    .frame(width: 196)
+                    .frame(width: sidebarWidth)
                     .background(Color.primary.opacity(0.028))
                 Divider()
                 history
@@ -28,8 +30,12 @@ struct HistoryManagementView: View {
             }
         }
         .frame(minWidth: 940, minHeight: 520)
+        .modifier(PasketSurface())
         .modifier(PasketPickerOverlay())
-        .background(Color(nsColor: .windowBackgroundColor))
+        .onWindowEscape {
+            if choosingDate { choosingDate = false }
+            else { onClose() }
+        }
         .onKeyPress(.upArrow) { navigate(-1) }
         .onKeyPress(.downArrow) { navigate(1) }
         .alert(pendingDeletion.count == 1 ? "Delete this item from history?" : "Delete \(pendingDeletion.count) items from history?",
@@ -55,11 +61,12 @@ struct HistoryManagementView: View {
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Image(nsImage: PasketMenuIcon.image).resizable().frame(width: 22, height: 22)
+            HStack(spacing: 10) {
+                PasketWindowIcon.symbol("rectangle.3.group")
                 Text("Management").font(.system(size: 16, weight: .medium))
             }
-            .frame(width: 170, alignment: .leading)
+            .padding(.leading, 18)
+            .frame(width: sidebarWidth, alignment: .leading)
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Search history", text: $model.query)
                 .textFieldStyle(.plain)
@@ -80,7 +87,9 @@ struct HistoryManagementView: View {
                          options: HistoryManagement.Period.allCases) { $0.rawValue }
                 .accessibilityIdentifier("managementPeriod")
             Divider().frame(height: 18)
-            if model.busy { ProgressView().controlSize(.small) }
+            if !store.isLoading && !store.isStorageBlocked {
+                selectionControl
+            }
             Button(action: exportSelection) {
                 Label("Export…", systemImage: "square.and.arrow.up")
             }
@@ -96,9 +105,51 @@ struct HistoryManagementView: View {
             .buttonStyle(PasketButtonStyle())
             .disabled(!canAct)
             .accessibilityIdentifier("deleteHistorySelection")
+            PasketCloseButton(title: "Close management", help: "Close Management (Esc)", action: onClose)
+                .keyboardShortcut("w", modifiers: .command)
+                .accessibilityIdentifier("closeManagement")
         }
-        .padding(.horizontal, 18)
+        .padding(.trailing, 14)
         .padding(.vertical, 12)
+        .overlay(alignment: .leading) {
+            PasketWindowDragRegion()
+                .frame(width: sidebarWidth)
+                .help("Drag the header to move Management")
+                .accessibilityIdentifier("managementWindowDragArea")
+        }
+    }
+
+    private var selectionControl: some View {
+        let total = model.references.count
+        let selected = model.checked.count
+        let totalText = total.formatted()
+        let selectedText = selected.formatted()
+        let summary = "\(selectedText) of \(totalText) selected"
+        return Toggle(isOn: Binding(get: { total > 0 && selected == total }, set: { _ in model.toggleAll() })) {
+            HStack(spacing: 6) {
+                Text("Select All")
+                ZStack(alignment: .leading) {
+                    // Keep the checkbox under the pointer when selecting every match.
+                    Text("\(totalText)/\(totalText)").hidden()
+                    if model.loading || model.busy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("\(selectedText)/\(totalText)")
+                    }
+                }
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            }
+        }
+        .toggleStyle(.checkbox)
+        .controlSize(.small)
+        .font(.system(size: 12))
+        .fixedSize()
+        .disabled(total == 0 || model.loading)
+        .help("\(summary). Select or deselect all matching items.")
+        .accessibilityLabel("Select All")
+        .accessibilityValue(summary)
+        .accessibilityIdentifier("managementSelectAll")
     }
 
     private func exportSelection() {
@@ -129,6 +180,9 @@ struct HistoryManagementView: View {
                                    description: Text(store.storageError ?? "Retry from Clipboard History."))
         } else {
             historyResults
+                // Route arrow keys to the list. The current item already draws its focus outline.
+                .focusable(!model.references.isEmpty)
+                .focusEffectDisabled()
         }
     }
 
@@ -136,22 +190,6 @@ struct HistoryManagementView: View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let request = model.request(at: context.date)
             VStack(spacing: 0) {
-                HStack {
-                    let all = !model.references.isEmpty && model.checked.count == model.references.count
-                    Toggle("Select All", isOn: Binding(get: { all }, set: { _ in model.toggleAll() }))
-                        .toggleStyle(.checkbox)
-                        .disabled(model.references.isEmpty || model.loading)
-                        .accessibilityIdentifier("managementSelectAll")
-                    Spacer()
-                    if model.loading { ProgressView().controlSize(.small) }
-                    Text(model.checked.isEmpty ? "\(model.references.count.formatted()) items" :
-                            "\(model.checked.count.formatted()) of \(model.references.count.formatted()) selected")
-                        .foregroundStyle(.secondary).monospacedDigit()
-                }
-                .font(.system(size: 12))
-                .padding(.horizontal, 18)
-                .frame(height: 42)
-                Divider()
                 if model.references.isEmpty {
                     ContentUnavailableView(model.loading ? "Loading history…" : "No matching items", systemImage: "clock")
                 } else {
@@ -220,23 +258,27 @@ private struct ManagementRow: View {
             model.select(item.id, extend: flags.contains(.shift), toggle: true)
         })).toggleStyle(.checkbox).labelsHidden()
         HStack(spacing: 6) {
-            if !tile { check }
             Button {
                 let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
                 model.select(item.id, extend: flags.contains(.shift), toggle: flags.contains(.command))
             } label: {
                 HistoryRow(item: item, title: title, isSelected: checked || focused, isFocused: focused,
                            isMarked: checked, pasteFeedback: 0, number: nil, thumbnail: thumbnail,
-                           isUnavailable: unavailable, tile: tile, query: model.query)
+                           isUnavailable: unavailable, tile: tile ? .management : nil, query: model.query)
             }
             .buttonStyle(HistoryRowButtonStyle())
             .accessibilityLabel("\(title), \(item.source.name)")
             .accessibilityAddTraits(checked ? .isSelected : [])
+            if !tile { check }
         }
-        .overlay(alignment: .topLeading) {
-            if tile { check.padding(6) }
+        .overlay(alignment: .bottomTrailing) {
+            if tile {
+                check.padding(2)
+                    .background(.regularMaterial, in: PasketShape.compact)
+                    .padding(8)
+            }
         }
-        .frame(maxWidth: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .task(id: item.copiedAt) {
             guard item.hasImagePreview else { return }
             thumbnail = try? await model.store.managementImage(item, thumbnail: true)

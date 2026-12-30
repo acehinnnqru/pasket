@@ -457,19 +457,26 @@ in SwiftUI and resolve the same `MotionOption` with the current workspace settin
 With either source of reduction, skip custom transitions and pulses, keep selection and
 focus feedback immediate, and show the first frame of GIFs in history and pins.
 
-History and new pins fade in over 0.12 seconds at their final size and position. Animate
-the content layer so the window accepts input immediately and pin opacity stays independent.
-Refreshing a visible pin skips the fade. Use AppKit's utility-window dismissal for explicit
-history actions. Order out immediately when losing focus or leaving a Space. Never wait for
-an animation before restoring focus or delivering a paste.
+History, new pins and temporary Timeline previews fade in over 0.12 seconds with ease-out
+at their final size and position. Animate the content layer so the window accepts input
+immediately and pin opacity stays independent. Skip the fade when refreshing a visible
+pin, switching preview content or opening a pinned Timeline preview.
+Use AppKit's utility-window dismissal for explicit history actions. Order out
+immediately when losing focus or leaving a Space. Never wait for an animation
+before restoring focus or delivering a paste.
 
 Ease the selected row fill over 0.08 seconds. Keep the focus outline and scrolling
 immediate. Update pinned previews immediately during keyboard navigation.
-A temporary Timeline preview waits for a one-second pause, then uses 180 ms for
-subsequent changes and for crossing the gap between windows. After copying for
-Paste or Paste Together, briefly add a 0.12 accent fill to the selected rows and ease it
-out over 0.12 seconds. The panel may close earlier. This acknowledges the clipboard write
-without implying the destination accepted the paste.
+A temporary Timeline preview waits 350 ms on initial focus, keyboard navigation or
+a click. Allow 500 ms on hover so passing over a row does not open a window.
+Once visible, use 180 ms for changes and for crossing the gap between windows.
+After that grace period, fade a departing hover preview out over 80 ms with ease-in.
+Keep the window interactive during the fade so moving back over a row or the
+preview restores it immediately. Dismissing history or pasting skips the fade.
+
+After copying for Paste or Paste Together, briefly add a 0.12 accent fill to the
+selected rows and ease it out over 0.12 seconds. The panel may close earlier.
+This acknowledges the clipboard write without implying the destination accepted the paste.
 
 Use the existing short button transitions (0.12 seconds for interaction and 0.08 seconds
 for press feedback). Respect Reduce Motion. Visual changes must preserve keyboard focus,

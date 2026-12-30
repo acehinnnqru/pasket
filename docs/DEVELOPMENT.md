@@ -104,11 +104,15 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   Drag either vertical edge of Timeline or its preview to resize that window.
   Double-click the edge to reset its width. The saved
   `timelineWidth` and `timelinePreviewWidth` preferences default to 680 and 360.
-- Hovering a Timeline row or image, clicking a row or navigating to one starts a
-  one-second dwell. A nonactivating child panel shows content and metadata.
-  Changes to an open temporary preview wait 180 ms. Hovering leaves the
-  focused item, marks and paste destination alone. Entering search, changing filters
-  or opening a menu cancels automatic preview.
+- Timeline waits 350 ms before previewing the first selection once results are ready.
+  Keyboard navigation and clicks use the same delay. Hovering a row or image waits
+  500 ms. The nonactivating child panel fades in over 120 ms unless motion is reduced.
+  It shows the item’s content and metadata. Changes to an open temporary preview
+  wait 180 ms and skip the fade. Hovering leaves the focused item, marks and paste
+  destination alone. When the pointer leaves, allow 180 ms to cross the gap, then
+  fade out over 80 ms unless motion is reduced. Re-entering a row or the preview
+  cancels dismissal. Entering search, changing filters or opening a menu cancels
+  automatic preview immediately.
 - The eye or **v** in Normal mode immediately pins the preview to the focused row
   and follows subsequent selection changes, including within a marked group.
   Repeat to unpin and return to automatic previews. Both controls update
@@ -805,10 +809,16 @@ For the desktop smoke test:
    to the same draft. Choose Override to move the combination to Delete Selected Item.
    Verify the change after relaunch.
    On a fresh profile, verify the menu bar opens Timeline. Set Show Clipboard History
-   and check that a second press closes the panel. Search, expand matches and verify
-   that time groups remain. Hover over a different row for one second. Verify the
-   preview shows full content, the selected row stays put and the search field keeps
-   focus. Browse quickly with arrow keys, then pin the preview with the eye or **v**.
+   and check that a second press closes the panel. With the pointer outside the rows,
+   reopen Timeline and verify the first preview appears after 350 ms. Check that it
+   fades in only when motion is enabled. Repeat after closing during the delay and
+   after searching. Search, expand matches and verify that time groups remain.
+   Hover over a row for half a second to open a preview, then move to another row
+   and check that the content changes without fading again. Verify the preview shows
+   full content, the selected row stays put and the search field keeps focus.
+   Move out and back during the fade to verify the preview stays open. Move out
+   again and check that it closes. With Reduce Motion, only the grace period remains.
+   Browse quickly with arrow keys, then pin the preview with the eye or **v**.
    Check that the time gutter, image strips, selection and paste order stay in place.
    Drag and double-click each window edge and verify the widths after reopening.
    Check the secondary display and a narrower screen. Press Escape once with an

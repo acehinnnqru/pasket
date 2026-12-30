@@ -17,6 +17,7 @@ struct ContentView: View {
     var onRelaunch: () -> Void = {}
     let appearance: AppearancePreferences
     var historyWindows: HistoryWindows?
+    @Environment(\.pasketReduceMotion) private var reduceMotion
     @State private var isCompactTimeline = false
     @State private var timelinePreview = TimelinePreview()
     @State private var hoverDetail: ClipboardItem?
@@ -437,10 +438,13 @@ struct ContentView: View {
         return true
     }
 
-    private var canPreviewAutomatically: Bool {
+    private var allowsAutomaticPreview: Bool {
         store.isPresented && !appearance.keepTimelinePreviewOpen
-            && !isMenuPresented && !isDialogPresented && !store.isSearching
+            && !isMenuPresented && !isDialogPresented
     }
+
+    private var loadingResults: Bool { store.isLoading || store.isSearching }
+    private var canPreviewAutomatically: Bool { allowsAutomaticPreview && !loadingResults }
 
     private func previewFocus() {
         guard canPreviewAutomatically, let id = store.selectedID else { return }
@@ -475,11 +479,18 @@ struct ContentView: View {
     private var historyContent: some View {
         historyLayout
         .task(id: timelinePreview.pending) {
+            historyWindows?.cancelPreviewFadeOut()
             guard let request = timelinePreview.pending else { return }
             do {
                 try await Task.sleep(for: request.delay)
                 try Task.checkCancellation()
-                if canPreviewAutomatically { timelinePreview.complete(request) }
+                guard canPreviewAutomatically, timelinePreview.pending == request else { return }
+                if request.target == nil, !reduceMotion, let historyWindows {
+                    // Re-entry replaces the pending request, so a late completion is harmless.
+                    historyWindows.fadeOutPreview { timelinePreview.complete(request) }
+                } else {
+                    timelinePreview.complete(request)
+                }
             } catch {}
         }
         .task(id: previewIdentity) {
@@ -492,8 +503,12 @@ struct ContentView: View {
             }
         }
         .task(id: selectionIdentity) { if store.isPresented { await store.loadSelection() } }
-        .onChange(of: canPreviewAutomatically) {
-            if !canPreviewAutomatically { timelinePreview.cancelAutomatic() }
+        .onChange(of: allowsAutomaticPreview) {
+            if !allowsAutomaticPreview { timelinePreview.cancelAutomatic() }
+        }
+        .onChange(of: loadingResults) {
+            if loadingResults { timelinePreview.cancelAutomatic() }
+            else if allowsAutomaticPreview { timelinePreview.resultsLoaded(focus: store.selectedID) }
         }
         .task(id: store.isSearching) {
             showsSearchProgress = false
@@ -505,7 +520,6 @@ struct ContentView: View {
             } catch {}
         }
         .onChange(of: store.presentationID) {
-            timelinePreview.cancelAutomatic()
             rowWindow.reset()
             previewTextSelection = nil
             isOptionHeld = false
@@ -558,6 +572,14 @@ struct ContentView: View {
             timelinePreview.cancelAutomatic()
             rowWindow.reset()
             store.reconcileSelection()
+        }
+        // Start after presentation resets to the query and filters have cancelled the old dwell.
+        .onChange(of: store.presentationID, initial: true) {
+            if allowsAutomaticPreview {
+                timelinePreview.beginPresentation(focus: store.selectedID, loading: loadingResults)
+            } else {
+                timelinePreview.cancelAutomatic()
+            }
         }
         .onChange(of: isConfirmingClear) {
             if !isConfirmingClear { restoreSearchFocus() }

@@ -478,9 +478,16 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         return true
     }
 
+    private var presentationScreen: NSScreen? {
+        (panel?.isVisible == true ? panel?.screen : nil)
+            ?? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
+            ?? NSScreen.main
+    }
+
     func showAbout() {
         guard imageSavePanel == nil, panel?.attachedSheet == nil else { return }
         shortcuts.suspendPasteQueueShortcut()
+        let screen = presentationScreen
         if panel?.isVisible == true { hidePanel(restorePreviousApplication: false) }
         if aboutWindow == nil {
             let host = NSHostingView(rootView: AboutView(
@@ -491,7 +498,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             window.delegate = self
             window.contentView = host
-            window.center()
+            window.center(on: screen)
             aboutWindow = window
         }
         if let window = aboutWindow { bringWindowToFront(window) }
@@ -501,9 +508,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         guard imageSavePanel == nil else { return }
         guard setupWindow == nil else { showSetup(); return }
         shortcuts.suspendPasteQueueShortcut()
-        let screen = (panel?.isVisible == true ? panel?.screen : nil)
-            ?? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
-            ?? NSScreen.main
+        let screen = presentationScreen
         hidePanel(restorePreviousApplication: false)
         if settingsWindow == nil {
             let window = PasketWindow(title: "Pasket Settings", size: NSSize(width: 600, height: 520))
@@ -526,12 +531,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             window.clipToPanelShape()
             settingsWindow = window
         }
-        if let window = settingsWindow, let visibleFrame = screen?.visibleFrame {
-            window.setFrameOrigin(NSPoint(
-                x: visibleFrame.midX - window.frame.width / 2,
-                y: visibleFrame.midY - window.frame.height / 2
-            ))
-        }
+        settingsWindow?.center(on: screen)
         if let window = settingsWindow { bringWindowToFront(window) }
     }
 
@@ -633,9 +633,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         guard imageSavePanel == nil else { return }
         guard setupWindow == nil else { showSetup(); return }
         shortcuts.suspendPasteQueueShortcut()
-        let screen = (panel?.isVisible == true ? panel?.screen : nil)
-            ?? NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
-            ?? NSScreen.main
+        let screen = presentationScreen
         hidePanel(restorePreviousApplication: false)
         if statisticsWindow == nil {
             let window = PasketWindow(title: "Pasket Statistics", size: NSSize(width: 640, height: 600))
@@ -647,12 +645,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 onClose: { [weak self] in self?.statisticsWindow?.close() }
             ).modifier(PasketAccentColor(preferences: accentColor))
                 .modifier(PasketAppearance(preferences: appearance)))
-            if let visibleFrame = screen?.visibleFrame {
-                window.setFrameOrigin(NSPoint(
-                    x: visibleFrame.midX - window.frame.width / 2,
-                    y: visibleFrame.midY - window.frame.height / 2
-                ))
-            }
+            window.center(on: screen)
             statisticsWindow = window
         }
         if let window = statisticsWindow { bringWindowToFront(window) }
@@ -809,6 +802,12 @@ final class ApplicationController: NSObject, NSWindowDelegate {
 }
 
 private extension NSWindow {
+    func center(on screen: NSScreen?) {
+        guard let visibleFrame = screen?.visibleFrame else { return }
+        setFrameOrigin(NSPoint(x: visibleFrame.midX - frame.width / 2,
+                               y: visibleFrame.midY - frame.height / 2))
+    }
+
     func clipToPanelShape() {
         // AppKit adds the sheet dimmer beside the hosting view, outside PasketSurface's clip.
         guard let frameView = contentView?.superview else { return }

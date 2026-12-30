@@ -518,6 +518,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 loginItem: loginItem,
                 imageSavePreferences: imageSavePreferences,
                 onChooseImageSaveFolder: { [weak self] in Task { await self?.chooseImageSaveFolder() } },
+                onChooseSyncFolder: { [weak self] in Task { await self?.chooseSyncFolder() } },
                 onChooseExcludedApps: { [weak self] in Task { await self?.chooseExcludedApps() } },
                 onClose: { [weak self] in self?.settingsWindow?.close() }
             ).modifier(PasketAccentColor(preferences: accentColor))
@@ -552,6 +553,30 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             let alert = NSAlert()
             alert.messageText = "Some Apps Could Not Be Excluded"
             alert.informativeText = "Pasket needs a bundle identifier for each app. Pause collection before copying from apps missing from the list."
+            _ = await alert.beginSheetModal(for: window)
+        }
+    }
+
+    private func chooseSyncFolder() async {
+        guard let window = settingsWindow, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Choose a Private iCloud Drive Folder"
+        let warning = store.captureFilters.skipPasswords
+            ? "Anyone with access to this folder can read synced copies."
+            : "Anyone with access to this folder can read synced copies, including masked passwords. Turn on Skip Passwords in Settings → Privacy to exclude them."
+        panel.message = "Create or choose the same private folder on each Mac. \(warning)"
+        panel.prompt = "Enable Sync"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return }
+        defer { url.stopAccessingSecurityScopedResource() }
+        do {
+            try store.syncPreferences.enable(in: .selected(url))
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Could Not Set Sync Folder"
+            alert.informativeText = error.localizedDescription
             _ = await alert.beginSheetModal(for: window)
         }
     }

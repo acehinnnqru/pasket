@@ -136,8 +136,16 @@ struct ClipboardPrivacyTests {
         #expect(provider.reads == 0)
         foreground = editor
         monitor.applicationActivated(editor)
+        monitor.skipsUniversalClipboard = true
+        for type: NSPasteboard.PasteboardType in [.string, .png, .fileURL] {
+            publish(type, marker: "com.apple.is-remote-clipboard")
+        }
+        #expect(provider.reads == 0)
         publish(.string)
         #expect(provider.reads == 1)
+        monitor.skipsUniversalClipboard = false
+        publish(.string, marker: "com.apple.is-remote-clipboard")
+        #expect(provider.reads == 2)
     }
 }
 

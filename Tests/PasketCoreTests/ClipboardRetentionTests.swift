@@ -325,10 +325,10 @@ struct ClipboardRetentionTests {
         try await fixture.persistence.apply([.settings(isPaused: true)])
         #expect(try await ClipboardPersistence(directory: fixture.directory).loadSettings().retention == settings)
         let entries = (0..<12).map { ClipboardItem.text("Record \($0)", source: .unknown, at: Date()) }
-        try await fixture.persistence.apply(entries.map(ClipboardMutation.upsert))
+        try await fixture.persistence.apply(entries.map { .upsert($0) })
         #expect(try await fixture.persistence.page().totalCount == 9)
         _ = try await fixture.persistence.applyRetention(unlimited)
-        try await fixture.persistence.apply(entries.map(ClipboardMutation.upsert))
+        try await fixture.persistence.apply(entries.map { .upsert($0) })
         #expect(try await fixture.persistence.page().totalCount == 12)
     }
 

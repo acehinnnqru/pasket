@@ -88,6 +88,8 @@ nonisolated struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
     var isConcealed: Bool?
     // A truncated summary cannot infer the last characters of the original.
     var summaryPasswordMask: String?
+    // Source filters group by app independently of which Mac captured the entry.
+    var deviceID: UUID?
 
     var textByteCount: Int { [.text, .link, .email].contains(kind) ? content.utf8.count : 0 }
     var imageByteCount: Int { image.map { $0.byteCount + $0.thumbnailByteCount } ?? 0 }

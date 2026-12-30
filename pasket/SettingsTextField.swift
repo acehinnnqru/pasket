@@ -7,7 +7,7 @@ struct SettingsTextField: NSViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
     var label: String
-    var searchPrompt: String? = nil
+    var placeholder: String? = nil
     @Environment(\.isEnabled) private var isEnabled
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -18,8 +18,8 @@ struct SettingsTextField: NSViewRepresentable {
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
-        if let searchPrompt {
-            field.placeholderString = searchPrompt
+        if let placeholder {
+            field.placeholderString = placeholder
             field.font = .systemFont(ofSize: 13)
             field.alignment = .left
             field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -42,6 +42,7 @@ struct SettingsTextField: NSViewRepresentable {
         context.coordinator.parent = self
         field.isEnabled = isEnabled
         field.setAccessibilityLabel(label)
+        if field.placeholderString != placeholder { field.placeholderString = placeholder }
         // Do not replace the field editor's text during a binding update: doing so
         // resets the selection while typing or dragging over digits.
         if field.stringValue != text { field.stringValue = text }

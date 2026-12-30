@@ -32,6 +32,7 @@ enum SettingsCategory: String, CaseIterable {
 // the same rows, including compound controls such as Vim mode and its keymaps.
 enum SettingsGroup: String, CaseIterable {
     case startup = "Startup"
+    case sync = "iCloud"
     case panel = "History panel"
     #if PASKET_DIRECT
     case updates = "Updates"
@@ -48,7 +49,7 @@ enum SettingsGroup: String, CaseIterable {
 
     var category: SettingsCategory {
         switch self {
-        case .startup, .panel: .general
+        case .startup, .sync, .panel: .general
         #if PASKET_DIRECT
         case .updates: .general
         #endif
@@ -62,6 +63,7 @@ enum SettingsGroup: String, CaseIterable {
     var items: [SettingsItem] {
         switch self {
         case .startup: [.login]
+        case .sync: [.sync]
         case .panel: [.preview, .filter, .folder]
         #if PASKET_DIRECT
         case .updates: [.updates]
@@ -81,6 +83,7 @@ enum SettingsGroup: String, CaseIterable {
 
 enum SettingsItem: String, CaseIterable {
     case login = "Start at Login"
+    case sync = "Sync Clipboard History"
     case preview = "Keep Timeline preview open"
     case filter = "Remember type filter"
     case folder = "Default Image Save Folder"
@@ -113,6 +116,7 @@ enum SettingsItem: String, CaseIterable {
     var keywords: String {
         switch self {
         case .login: "launch automatically log in boot 登录 开机 自启 自动启动 开机启动"
+        case .sync: "iCloud Drive folder device name Handoff Universal Clipboard 同步 云盘 文件夹 设备名 机器名 剪贴板 接力 通用剪贴板"
         case .preview: "window 时间线 预览 窗口 固定"
         case .filter: "memory reset types minute seconds until quit 筛选 过滤 记住 记忆 类型"
         case .folder: "directory path picture export 图片 图像 保存 文件夹 路径 导出"
@@ -182,7 +186,8 @@ struct SettingsNavigation {
         var showsLimits: Bool { sections.contains { $0.id == .limits } }
     }
 
-    func results(excludedApps: [ClipboardCaptureFilters.Application] = [], folderName: String? = nil) -> Results {
+    func results(excludedApps: [ClipboardCaptureFilters.Application] = [], folderName: String? = nil,
+                 syncFolderName: String? = nil, deviceName: String? = nil) -> Results {
         var counts: [SettingsCategory: Int] = [:]
         var sections: [Section] = []
         for group in SettingsGroup.allCases {
@@ -203,6 +208,7 @@ struct SettingsNavigation {
                     for app in excludedApps { text += " \(app.name) \(app.bundleIdentifier)" }
                 }
                 if item == .folder, let folderName { text += " \(folderName)" }
+                if item == .sync { text += " \(syncFolderName ?? "") \(deviceName ?? "")" }
                 return terms.allSatisfy { text.localizedStandardContains($0) }
             }
             guard !matches.isEmpty else { continue }

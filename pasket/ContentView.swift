@@ -985,13 +985,14 @@ struct ContentView: View {
         let selection = inputs.selection
         let number = inputs.number
         let title = store.captureFilters.displayTitle(for: item)
+        let sourceDescription = store.syncPreferences.sourceDescription(for: item)
         return Button {
             let flags = historyClickModifiers
             store.select(item.id, command: flags.contains(.command), shift: flags.contains(.shift))
             previewFocus()
             restoreSearchFocus()
         } label: {
-            HistoryRow(item: item, title: title, isSelected: selection.selected,
+            HistoryRow(item: item, title: title, sourceDescription: sourceDescription, isSelected: selection.selected,
                        isFocused: selection.focused, isMarked: selection.marked,
                        pasteFeedback: inputs.feedback, number: number, thumbnail: store.thumbnails[item.id],
                        isUnavailable: store.unavailableItems.contains(item.id),
@@ -1005,7 +1006,7 @@ struct ContentView: View {
             restoreSearchFocus()
             copySelection()
         })
-        .accessibilityLabel("\(title), \(item.kind.title), from \(item.source.name)")
+        .accessibilityLabel("\(title), \(item.kind.title), from \(sourceDescription)")
         .accessibilityHint("Press \(number ?? "") to select this item", isEnabled: number != nil)
         .accessibilityAddTraits(selection.selected ? .isSelected : [])
         .task(id: identity(of: item)) { await store.loadThumbnail(for: item) }
@@ -1107,6 +1108,7 @@ struct ContentView: View {
         var rows = [(title: "Source", value: item.source.name),
                     (title: "Type", value: item.kind.title),
                     (title: "Copied", value: item.copiedAt.formatted(date: .abbreviated, time: .shortened))]
+        if let name = store.syncPreferences.deviceName(for: item) { rows.insert(("Device", name), at: 1) }
         if [.text, .link, .email].contains(item.kind) {
             rows.append(("Characters", item.content.count.formatted()))
         } else if item.kind == .file {
@@ -2213,6 +2215,7 @@ struct HistoryRow: View {
 
     let item: ClipboardItem
     let title: String
+    let sourceDescription: String
     let isSelected: Bool
     let isFocused: Bool
     let isMarked: Bool
@@ -2236,7 +2239,7 @@ struct HistoryRow: View {
         }
     }
 
-    private var imageHelp: String { "\(title) · \(item.source.name)" }
+    private var imageHelp: String { "\(title) · \(sourceDescription)" }
 
     // Highlight displayed strings only. A masked title must never reveal a matching password.
     private func highlighted(_ text: String) -> Text {
@@ -2272,9 +2275,10 @@ struct HistoryRow: View {
             }
             highlighted(title).font(.system(size: 13)).lineLimit(1)
             Spacer(minLength: 0)
-            highlighted(item.source.name).lineLimit(1).frame(maxWidth: 120, alignment: .trailing)
+            highlighted(sourceDescription).lineLimit(1).frame(maxWidth: 120, alignment: .trailing)
                 .fixedSize(horizontal: true, vertical: false)
                 .font(.system(size: 11)).foregroundStyle(.secondary)
+                .help(sourceDescription)
             if normalMode {
                 // Keep text aligned while a menu temporarily owns the number keys.
                 ShortcutKeycap(key: number ?? "")

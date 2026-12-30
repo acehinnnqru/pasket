@@ -474,6 +474,71 @@ Pasket never changes your system privacy settings.
   and existing image files, excluding original files, shared images, and in-flight imports. Substantial
   database free space is compacted after successful writes.
 
+## iCloud Drive sync
+
+Under **Settings → General → iCloud**, **Sync Clipboard History** defaults to off.
+Enabling sync for the first time opens a folder picker. Cancelling leaves
+sync off. Each Mac stores its preference and security-scoped bookmark in
+UserDefaults. Pasket checks that the selected
+folder is in iCloud Drive and rejects shared folders. The existing sandbox grants
+for user-selected files and app-scoped bookmarks cover this workflow.
+
+When enabled, Pasket checks the folder on startup, after local changes and every
+15 seconds. Pausing collection, entering Debug Mode, or turning off sync stops
+the checks. macOS controls when iCloud Drive transfers the files. Access errors
+appear in Settings and local collection can continue. When re-enabled, Pasket
+receives any unseen records still in the folder.
+
+Each new eligible capture gets a random event ID. A separate binary property
+list named `<UUID>.pasketclip` holds the capture time, source app, device ID
+and either the full text with its optional confidential marker or the saved
+image. Anyone who can access the folder can read these files. File references,
+confidential images, OCR results and thumbnails stay local. The transfer limit is 20 MiB per payload
+plus 64 KiB for the encoded record's overhead. Renewing access to the same
+directory preserves pending uploads and removals when the volume, file ID
+and creation date match. A different or unverifiable folder starts a new
+queue and leaves old sync files in the previous folder.
+
+Each installation keeps a random device UUID in UserDefaults. Its
+`<device UUID>.pasketdevice` file contains its display name in UTF-8. Each
+sync checks the current macOS computer name unless the user has entered a
+Pasket-specific **Device Name**. Clearing the field restores the system name.
+Receivers cache names by ID for offline use. A name change updates the labels
+on existing copies without rewriting their files or altering their timestamps.
+Local copies and copies awaiting a name show just the source app.
+
+**Skip Passwords** applies at capture, before sending a pending copy, and when
+receiving a copy. Each Mac uses its own setting. When enabled, it skips text
+marked confidential or matching the password detector. A skipped event stays
+skipped if the filter is later disabled. The switch leaves existing history
+and previously published files in place. When disabled, the original text
+syncs even with **Mask Passwords** on. The receiver preserves the confidential
+marker for local display and paste. It applies its own masking preference and
+shows the same one-time notice as for local captures.
+
+SQLite version 3 adds `sync_events`. The capture transaction queues the event
+after checking the saved confidential marker, including for offscreen duplicates.
+The sender removes its file when a copy is superseded, deleted or evicted by
+retention. Receivers retain the event ID after deletion so an old file cannot
+restore a removed entry. Each Mac applies its own exclusions and retention limits.
+Newer copies win by fingerprint. Imports bypass clipboard writes, paste queues,
+recent batches, usage statistics and outbound sync.
+
+The [general pasteboard](https://developer.apple.com/documentation/appkit/nspasteboard/)
+participates in Universal Clipboard automatically. While sync is on, the monitor
+checks the [remote clipboard marker](https://nspasteboard.org/) before requesting
+any payload. This avoids triggering a Handoff fetch or treating a remote copy
+as a local one. The marker is a best-effort signal. macOS exposes no public
+API to identify the device behind a Universal Clipboard item.
+
+For a two-Mac check, use a new private iCloud Drive folder and fictional data.
+Enable Handoff and sync on both Macs. Copy text and an image on the first Mac.
+Confirm one history entry per copy on the second Mac and test normal system
+paste independently. Rename the first Mac in Pasket and check that earlier
+copies on the second Mac show the new name. Clear the field to restore
+the macOS name. Pause and resume, then turn sync off
+and verify that a new local copy produces no sync file.
+
 ## Local storage
 
 History uses a versioned SQLite database (`history.sqlite`) and a separate `Images` directory under

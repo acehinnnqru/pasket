@@ -55,9 +55,14 @@ final class ClipboardStore {
             if !clipboardAccessDenied { systemAccess.dismiss(.clipboard) }
         }
     }
-    private(set) var items: [ClipboardItem] = []
+    private(set) var items: [ClipboardItem] = [] { didSet { cachedNavigation = nil } }
     private(set) var resultReferences: [ClipboardHistoryReference] = [] {
-        didSet { if resultReferences != oldValue { layoutRevision = UUID() } }
+        didSet {
+            if resultReferences != oldValue {
+                layoutRevision = UUID()
+                cachedNavigation = nil
+            }
+        }
     }
     private var resultsAreSearch = false
     private(set) var historyRevision = UUID()
@@ -138,6 +143,7 @@ final class ClipboardStore {
     @ObservationIgnored private var queryTask: Task<Void, Never>?
     @ObservationIgnored private var queryGeneration = 0
     @ObservationIgnored private var publishedResult: (generation: Int, filter: ClipboardFilter, source: HistorySourceKey?)?
+    @ObservationIgnored private var cachedNavigation: NavigationIndex?
     @ObservationIgnored private var layoutRevision = UUID()
     @ObservationIgnored private var layoutCache = ClipboardHistoryLayout.Cache()
     @ObservationIgnored private var isPreparingPresentation = false
@@ -254,11 +260,43 @@ final class ClipboardStore {
         return layoutCache.layout(for: resultReferences, revision: layoutRevision)
     }
 
-    private var selectionOrder: [UUID] {
-        if isDebugMode { return filteredItems.map(\.id) }
-        let indexed = Set(resultReferences.map(\.id))
-        // Keep optimistic captures selectable until their write publishes the new index.
-        return items.filter { !indexed.contains($0.id) }.map(\.id) + resultReferences.map(\.id)
+    // Keep optimistic captures ahead of the persisted result until their write publishes.
+    // Page loads, deletes and new results invalidate this index. Moving focus does not.
+    private struct NavigationIndex {
+        let order: [UUID]
+        let offsets: [UUID: Int]
+        let loaded: Set<UUID>
+        let optimisticCount: Int
+
+        init(references: [ClipboardHistoryReference], items: [ClipboardItem]) {
+            let positions = Dictionary(uniqueKeysWithValues: references.enumerated().lazy.map { ($1.id, $0) })
+            let optimistic = items.compactMap { positions[$0.id] == nil ? $0.id : nil }
+            optimisticCount = optimistic.count
+            order = optimistic + references.map(\.id)
+            loaded = Set(items.map(\.id))
+            offsets = optimistic.isEmpty ? positions : Dictionary(uniqueKeysWithValues: order.enumerated().lazy.map { ($1, $0) })
+        }
+
+        func referenceOffset(for id: UUID) -> Int? {
+            guard let offset = offsets[id], offset >= optimisticCount else { return nil }
+            return offset - optimisticCount
+        }
+    }
+
+    private var navigation: NavigationIndex {
+        if isDebugMode { return NavigationIndex(references: historyReferences, items: filteredItems) }
+        if let cachedNavigation { return cachedNavigation }
+        let index = NavigationIndex(references: resultReferences, items: items)
+        cachedNavigation = index
+        return index
+    }
+
+    private var selectionOrder: [UUID] { navigation.order }
+
+    var selectedHistoryIDs: [UUID] {
+        let index = navigation
+        let references = historyReferences
+        return selectedIDs.compactMap(index.referenceOffset).sorted().map { references[$0].id }
     }
 
     var selectedItem: ClipboardItem? {
@@ -795,7 +833,8 @@ final class ClipboardStore {
 
     func select(_ id: UUID, command: Bool = false, shift: Bool = false) {
         selectsFirstResultOnReload = false
-        selection.select(id, in: selectionOrder, command: command, shift: shift)
+        let index = navigation
+        selection.select(id, in: index.order, command: command, shift: shift, indexOf: { index.offsets[$0] })
         hydrateSelection()
         copyError = nil
     }
@@ -857,37 +896,41 @@ final class ClipboardStore {
     }
 
     func moveSelection(to id: UUID, extending: Bool = false) {
+        let index = navigation
+        guard index.offsets[id] != nil else { return }
         selectsFirstResultOnReload = false
-        selection.move(to: id, in: selectionOrder, extending: extending)
+        selection.move(to: id, in: index.order, extending: extending, indexOf: { index.offsets[$0] })
         hydrateSelection()
         copyError = nil
     }
 
     func moveSelection(by offset: Int, extending: Bool = false) {
-        let order = selectionOrder
+        let index = navigation
+        let order = index.order
         guard !order.isEmpty else { return }
         selectsFirstResultOnReload = false
-        let current = order.firstIndex { $0 == selectedID } ?? (offset > 0 ? -1 : order.count)
+        let current = selectedID.flatMap { index.offsets[$0] } ?? (offset > 0 ? -1 : order.count)
         if offset > 0, current + offset >= order.count, canLoadBroaderMatches {
             let generation = queryGeneration
             navigationTask = Task { [weak self] in
                 guard let self else { return }
                 await loadBroaderMatches()
-                guard generation == queryGeneration, selectionOrder.count > order.count else { return }
-                moveSelection(to: selectionOrder[min(current + offset, selectionOrder.count - 1)], extending: extending)
+                guard generation == queryGeneration else { return }
+                let expanded = selectionOrder
+                guard expanded.count > order.count else { return }
+                moveSelection(to: expanded[min(current + offset, expanded.count - 1)], extending: extending)
             }
             return
         }
         moveSelection(to: order[min(max(current + offset, 0), order.count - 1)], extending: extending)
-        copyError = nil
     }
 
     private func hydrateSelection() {
         guard !isDebugMode else { return }
-        let loaded = Set(items.map(\.id))
-        let missing = resultReferences.indices.filter { selectedIDs.contains(resultReferences[$0].id)
-            && !loaded.contains(resultReferences[$0].id) }
-        guard let first = missing.first, let last = missing.last else { return }
+        let index = navigation
+        guard !selectedIDs.isSubset(of: index.loaded) else { return }
+        let missing = selectedIDs.subtracting(index.loaded).compactMap(index.referenceOffset)
+        guard let first = missing.min(), let last = missing.max() else { return }
         navigationTask = Task { await loadHistory(in: first..<(last + 1)) }
     }
 

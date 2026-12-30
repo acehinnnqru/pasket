@@ -372,13 +372,19 @@ actor ClipboardPersistence {
                 copiedAt: Date(timeIntervalSinceReferenceDate: ClipboardDatabase.real(row, 1)),
                 hasImagePreview: ClipboardDatabase.int(row, 2) != 0))
         }
-        let retained = references.filter { retainingIDs.contains($0.id) }.map(\.id)
-        let requested = Array(Set(references.prefix(max(0, limit)).map(\.id) + retained))
+        // The index is already unique and ordered. Only walk the tail for retained rows.
+        var requested = references.prefix(max(0, limit)).map(\.id)
+        if !retainingIDs.isEmpty {
+            requested += references.dropFirst(requested.count).compactMap { retainingIDs.contains($0.id) ? $0.id : nil }
+        }
         let summaries = try summaries(for: requested, in: database)
-        let page = ClipboardPage(items: references.compactMap { summaries[$0.id] }, matchingCount: references.count,
-                                 totalCount: try database.integer("SELECT COUNT(*) FROM items"),
-                                 imageBytes: try database.integer("SELECT COALESCE(SUM(image_bytes), 0) FROM items"),
-                                 textBytes: try database.integer("SELECT COALESCE(SUM(text_bytes), 0) FROM items"))
+        var page = ClipboardPage(items: requested.compactMap { summaries[$0] }, matchingCount: references.count,
+                                 totalCount: 0, imageBytes: 0, textBytes: 0)
+        try database.query("SELECT COUNT(*), COALESCE(SUM(image_bytes), 0), COALESCE(SUM(text_bytes), 0) FROM items") {
+            page.totalCount = ClipboardDatabase.int($0, 0)
+            page.imageBytes = ClipboardDatabase.int($0, 1)
+            page.textBytes = ClipboardDatabase.int($0, 2)
+        }
         completed = true
         return ClipboardResultSnapshot(references: references, page: page)
     }

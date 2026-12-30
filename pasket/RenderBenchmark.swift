@@ -14,6 +14,8 @@ final class RenderProbe: NSObject {
     var offset: CGFloat = 0
     var panelBodies = 0
     var viewportBodies = 0
+    var buttonBuilds = 0
+    var actionDurationsMS: [Double] = []
     var rowBodies = 0
     var previewBodies = 0
     private(set) var callbacks: [Double] = []
@@ -23,6 +25,8 @@ final class RenderProbe: NSObject {
     func reset() {
         panelBodies = 0
         viewportBodies = 0
+        buttonBuilds = 0
+        actionDurationsMS.removeAll(keepingCapacity: true)
         rowBodies = 0
         previewBodies = 0
         callbacks.removeAll(keepingCapacity: true)
@@ -87,6 +91,8 @@ private struct RenderSample: Encodable {
     let start, end: Double
     let callbacks, targets: [Double]
     let actions: Int
+    let buttonBuilds: Int
+    let actionDurationsMS: [Double]
     let bodies: [String: Int]
     let offset: Double
 }
@@ -121,8 +127,9 @@ extension AppBenchmark {
         print("  \(name)  \(actions) actions, \(probe.callbacks.count) callbacks")
         fflush(stdout)
         return RenderSample(start: start, end: end, callbacks: probe.callbacks, targets: probe.targets,
-                            actions: actions, bodies: ["panel": probe.panelBodies, "viewport": probe.viewportBodies,
-                                                      "row": probe.rowBodies, "preview": probe.previewBodies],
+                            actions: actions, buttonBuilds: probe.buttonBuilds, actionDurationsMS: probe.actionDurationsMS,
+                            bodies: ["panel": probe.panelBodies, "viewport": probe.viewportBodies,
+                                     "row": probe.rowBodies, "preview": probe.previewBodies],
                             offset: probe.offset)
     }
 
@@ -209,11 +216,13 @@ extension AppBenchmark {
                     timestamp: CACurrentMediaTime(), windowNumber: panel.windowNumber, context: nil, characters: key,
                     charactersIgnoringModifiers: key, isARepeat: steps > 0, keyCode: UInt16(down ? kVK_DownArrow : kVK_UpArrow))
                 else { throw CocoaError(.coderValueNotFound, userInfo: [NSLocalizedDescriptionKey: "Failed to create arrow key event"]) }
+                let start = CACurrentMediaTime()
                 if appOnly {
                     store.moveSelection(by: down ? 1 : -1)
                 } else {
                     NSApp.sendEvent(event)
                 }
+                probe.actionDurationsMS.append((CACurrentMediaTime() - start) * 1_000)
                 let expected = index + (down ? 1 : -1)
                 if store.selectedID != store.resultReferences[expected].id {
                     let actual = store.resultReferences.firstIndex { $0.id == store.selectedID }
@@ -229,8 +238,10 @@ extension AppBenchmark {
             while CACurrentMediaTime() < end {
                 let broad = steps.isMultiple(of: 2)
                 let query = broad ? "Project note" : "发布清单"
+                let start = CACurrentMediaTime()
                 store.query = query
                 await store.flush()
+                probe.actionDurationsMS.append((CACurrentMediaTime() - start) * 1_000)
                 let matches = broad ? store.matchingCount > count / 2 : store.matchingCount == (count + 19) / 20
                 try check(store.query == query && matches,
                           "Search \(steps + 1) got \(store.matchingCount) matches, query unchanged \(store.query == query), panel key \(panel.isKeyWindow)")

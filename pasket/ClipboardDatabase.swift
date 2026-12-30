@@ -32,7 +32,8 @@ nonisolated final class ClipboardDatabase {
                 guard let bytes = sqlite3_value_text(value) else { return "" }
                 return String(decoding: UnsafeBufferPointer(start: bytes, count: Int(sqlite3_value_bytes(value))), as: UTF8.self)
             }
-            sqlite3_result_double(context, matcher.rank(fields: (0..<4).map { string(values[$0]) }, imageText: string(values[4])))
+            let rank = matcher.rank(fieldCount: 4, field: { string(values[$0]) }, imageText: { string(values[4]) })
+            sqlite3_result_double(context, rank)
         }, nil, nil, { data in
             if let data { Unmanaged<ClipboardSearch.Matcher>.fromOpaque(data).release() }
         }) == SQLITE_OK else {

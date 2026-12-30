@@ -17,6 +17,8 @@ struct ContentView: View {
     var onRelaunch: () -> Void = {}
     let appearance: AppearancePreferences
     var historyWindows: HistoryWindows?
+    // A new root can supply different commands even when the same history is visible.
+    private let commandVersion = UUID()
     @State private var isCompactTimeline = false
     @State private var timelinePreview = TimelinePreview()
     @State private var hoverDetail: ClipboardItem?
@@ -884,8 +886,7 @@ struct ContentView: View {
 
     private func pastePositions(for marks: Set<UUID>) -> [UUID: Int] {
         guard !marks.isEmpty else { return [:] }
-        let selected = store.selectedIDs
-        let ids = store.historyReferences.compactMap { selected.contains($0.id) ? $0.id : nil }
+        let ids = store.selectedHistoryIDs
         var result: [UUID: Int] = [:]
         for (index, id) in ids.enumerated() where marks.contains(id) {
             result[id] = reversePasteOrder ? ids.count - index : index + 1
@@ -929,7 +930,13 @@ struct ContentView: View {
     @ViewBuilder
     private func historyRow(id: UUID, item: ClipboardItem?, number: String?, tile: Bool = false) -> some View {
         if let item {
-            historyButton(for: item, number: number, tile: tile)
+            let state = store.selection.rowState(for: id)
+            let inputs = HistoryButtonInputs(commands: commandVersion, item: item, selection: state,
+                                             number: number, tile: tile, feedback: pasteFeedback)
+            HistoryButtonContent(inputs: inputs) {
+                historyButton(for: item, selection: state, number: number, tile: tile)
+            }
+            .equatable()
         } else if store.failedHistoryIDs.contains(id) {
             Button { retryHistoryRow(id) } label: {
                 HStack(spacing: 6) {
@@ -965,7 +972,11 @@ struct ContentView: View {
         return NSEvent.modifierFlags
     }
 
-    private func historyButton(for item: ClipboardItem, number: String?, tile: Bool) -> some View {
+    private func historyButton(for item: ClipboardItem, selection: ClipboardSelection.RowState,
+                               number: String?, tile: Bool) -> some View {
+        #if PASKET_BENCHMARK
+        RenderProbe.active?.buttonBuilds += 1
+        #endif
         let title = store.captureFilters.displayTitle(for: item)
         return Button {
             let flags = historyClickModifiers
@@ -973,11 +984,8 @@ struct ContentView: View {
             previewFocus()
             restoreSearchFocus()
         } label: {
-            HistoryRow(item: item, title: title, isSelected: store.selectedIDs.contains(item.id),
-                       isFocused: store.selectedID == item.id,
-                       isMarked: store.markedIDs.contains(item.id)
-                           || (store.markedIDs.isEmpty && store.selectedIDs.count > 1
-                               && store.selectedIDs.contains(item.id)),
+            HistoryRow(item: item, title: title, isSelected: selection.selected,
+                       isFocused: selection.focused, isMarked: selection.marked,
                        pasteFeedback: pasteFeedback, number: number, thumbnail: store.thumbnails[item.id],
                        isUnavailable: store.unavailableItems.contains(item.id),
                        tile: tile ? .timeline : nil, query: store.query)
@@ -992,10 +1000,10 @@ struct ContentView: View {
         })
         .accessibilityLabel("\(title), \(item.kind.title), from \(item.source.name)")
         .accessibilityHint("Press \(number ?? "") to select this item", isEnabled: number != nil)
-        .accessibilityAddTraits(store.selectedIDs.contains(item.id) ? .isSelected : [])
+        .accessibilityAddTraits(selection.selected ? .isSelected : [])
         .task(id: item.copiedAt) { await store.loadThumbnail(for: item) }
         .contextMenu {
-            let ids = store.selectedIDs.contains(item.id) ? store.selectedIDs : [item.id]
+            let ids = selection.selected ? store.selectedIDs : [item.id]
             if ids.count == 1, let image = imageToSave(for: item) {
                 Button("Save Image…", systemImage: "square.and.arrow.down") { onSaveImage(image) }
                     .accessibilityIdentifier("saveClipboardImageFromRow")
@@ -2161,6 +2169,26 @@ private struct ClipboardMoreActionsMenu: View {
         }
         self.highlightedAction = actions[(current + offset + actions.count) % actions.count]
     }
+}
+
+private nonisolated struct HistoryButtonInputs: Equatable {
+    let commands: UUID
+    let item: ClipboardItem
+    let selection: ClipboardSelection.RowState
+    let number: String?
+    let tile: Bool
+    let feedback: Int
+}
+
+// Selection is projected per row before this boundary. Query, masking, thumbnail
+// and availability changes remain observable inside the button builder.
+private struct HistoryButtonContent<Content: View>: View, Equatable {
+    let inputs: HistoryButtonInputs
+    @ViewBuilder let content: () -> Content
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.inputs == rhs.inputs }
+
+    var body: some View { content() }
 }
 
 struct HistoryRowButtonStyle: ButtonStyle {

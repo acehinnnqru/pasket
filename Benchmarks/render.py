@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 
 import metal
-from run import APP, ROOT, build, output
+from run import APP, ROOT, build, output, summary
 
 
 SCENES = ("scroll", "keyboard", "search", "preview")
@@ -65,6 +65,16 @@ def summarize(raw):
             raise ValueError(f"Missing interaction or SwiftUI updates in {name}")
         scene = dict(seconds=end-start, actions=sample["actions"], body_evaluations=sample["bodies"],
                      main_callbacks=cadence(callbacks, period))
+        if "buttonBuilds" in sample:
+            scene["buttons_per_action"] = sample["buttonBuilds"] / sample["actions"]
+        if name in ("keyboard", "search") and "actionDurationsMS" in sample:
+            durations = sample["actionDurationsMS"]
+            if len(durations) != sample["actions"] or not all(math.isfinite(t) and t >= 0 for t in durations):
+                raise ValueError(f"Invalid action durations in {name}")
+            scene["action_ms"] = summary(durations)
+            if name == "search" and len(durations) > 1:
+                scene["broad_ms"] = summary(durations[::2])
+                scene["narrow_ms"] = summary(durations[1::2])
         if not app_only:
             frames = raw["previewFrames" if name == "preview" else "panelFrames"]
             stamps = [t for t in frames if start <= t < end]
@@ -121,6 +131,13 @@ def describe(result):
         counts = scene["body_evaluations"]
         print(f"{name:<24}{scene['actions']:9}" + "".join(f"{counts[k]:9}" for k in
               ("panel", "viewport", "row", "preview")))
+    for name, scene in result["summary"]["scenes"].items():
+        if "action_ms" in scene:
+            print(f"{name} buttons/action: {scene['buttons_per_action']:.2f}")
+            for key in ("action_ms", "broad_ms", "narrow_ms"):
+                if key in scene:
+                    times = scene[key]
+                    print(f"  {key} median {times['median']:.3f}, P95 {fmt(times['p95'])}")
     print("Reopen to flush (ms):", fmt(result["summary"]["show_to_flush_ms"]))
     print("First window frame (ms):", fmt(result["summary"]["first_window_frame_ms"]), flush=True)
 
@@ -141,7 +158,8 @@ def main():
             parser.error("Wake the display and unlock the Mac, or use --app-only for main-thread diagnostics")
     path = args.output or ROOT / ".build" / ("render-app.json" if args.app_only else "render.json")
     path.parent.mkdir(parents=True, exist_ok=True)
-    print("Building unsigned Release. The benchmark takes keyboard focus.", flush=True)
+    focus = "The benchmark takes keyboard focus." if not args.app_only else "App-only diagnostics."
+    print(f"Building unsigned Release. {focus}", flush=True)
     report = dict(version=build(), revision=output("git", "rev-parse", "HEAD"),
                   dirty=bool(output("git", "status", "--porcelain")),
                   date=datetime.datetime.now().astimezone().isoformat(), seconds=args.seconds,

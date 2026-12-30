@@ -45,7 +45,7 @@ nonisolated enum ClipboardFilter: String, CaseIterable, Identifiable, Sendable {
     var symbol: String { kind?.symbol ?? "list.bullet" }
 }
 
-nonisolated struct ClipboardSource: Codable, Sendable {
+nonisolated struct ClipboardSource: Codable, Equatable, Sendable {
     var name: String
     var bundleIdentifier: String?
     static let unknown = ClipboardSource(name: "Unknown App")
@@ -63,7 +63,7 @@ nonisolated struct ClipboardFile: Codable, Sendable, Equatable {
     }
 }
 
-nonisolated struct ClipboardImage: Codable, Sendable {
+nonisolated struct ClipboardImage: Codable, Equatable, Sendable {
     var fileName: String
     var thumbnailName: String
     var byteCount: Int
@@ -74,7 +74,7 @@ nonisolated struct ClipboardImage: Codable, Sendable {
     var isGIF: Bool { fileName.hasSuffix(".gif") }
 }
 
-nonisolated struct ClipboardItem: Identifiable, Codable, Sendable {
+nonisolated struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
     var id = UUID()
     var kind: ClipboardKind
     var title: String

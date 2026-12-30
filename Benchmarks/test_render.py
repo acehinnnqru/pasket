@@ -53,6 +53,24 @@ class FrameMetricsTests(unittest.TestCase):
         </node></root>""")
         self.assertEqual([r["duration"] for r in metal.rows(xml, 10)], ["80", "80"])
 
+    def test_action_costs_exclude_pauses_and_split_alternating_queries(self):
+        raw = dict(appOnly=True, show=0, flushed=0.1, panelFrames=[], samples={})
+        for name in render.SCENES:
+            raw["samples"][name] = dict(start=1, end=5, actions=3, bodies={"row": 2},
+                                        buttonBuilds=6, callbacks=[1, 2, 3, 4])
+        raw["samples"]["keyboard"]["actionDurationsMS"] = [0.1, 0.2, 0.5]
+        raw["samples"]["search"]["actionDurationsMS"] = [20, 60, 30]
+        scenes = render.summarize(raw)["scenes"]
+        self.assertEqual(scenes["keyboard"]["action_ms"]["median"], 0.2)
+        self.assertEqual(scenes["keyboard"]["buttons_per_action"], 2)
+        self.assertEqual(scenes["search"]["broad_ms"]["median"], 25)
+        self.assertEqual(scenes["search"]["narrow_ms"]["median"], 60)
+        self.assertIsNone(scenes["search"]["action_ms"]["p95"])
+        for invalid in ([1], [1, 2, float("nan")], [1, 2, -1]):
+            raw["samples"]["keyboard"]["actionDurationsMS"] = invalid
+            with self.assertRaises(ValueError):
+                render.summarize(raw)
+
     def test_gpu_overlap_and_missing_data(self):
         self.assertEqual(metal.overlap_ns(10, 50, [(8, 17), (10, 15), (16, 25), (45, 60)]), 20)
         markers = [{"subsystem": "com.acehinnnqru.pasket", "name": "Render Scroll",

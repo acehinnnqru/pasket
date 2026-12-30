@@ -489,12 +489,17 @@ after scrolling 100 points or changing height. Keyboard reveal and search expans
 use the exact visible bounds. Rows shared by successive ranges reuse their views until the
 parent supplies a new row builder or an observed value changes. Pending hover requests update
 the preview delay separately from the displayed panel.
+Each history button receives its own focus, selection and mark state. SwiftUI can reuse
+unaffected buttons when focus moves. Changes to the item, password masking, availability,
+thumbnails and query still update their rows.
 Dragging the native scrollbar to an unloaded position reads the corresponding
 50-item pages directly; it does not read every earlier page or expand the document as data arrives.
 Concurrent requests for the same page share one read, cancelled viewport tasks do not cancel that
 shared read, and results from obsolete queries or writes are discarded. Failed rows offer Retry.
-Selection uses the full result order, so keyboard navigation and Shift-selection include unloaded
-gaps. Selected ranges load their summaries before batch actions become available; copying resolves
+Selection caches the ordered IDs, offsets and loaded IDs until summaries or result references
+change. Keyboard navigation and Shift-selection include unloaded gaps. Newly captured items
+remain selectable ahead of the saved results until their write completes.
+Selected ranges load their summaries before batch actions become available. Copying resolves
 all selected identities against full saved records. Reloads refresh retained summaries by identity.
 A new search or filter starts with 50 summaries. On dismissal the store clears the query and
 source filter. When the opening criteria differ, it starts restoring the first page and the
@@ -507,9 +512,10 @@ Day labels update separately.
 Search runs against all saved records and their complete bodies, including records outside the
 loaded pages. Whitespace separates keywords; every keyword must match, in any order, across the
 title, body, source app name, or bundle identifier. Literal matching remains Unicode-aware and
-ignores case and diacritics. Fields are split at Unicode newline boundaries before any matching;
-a single keyword cannot combine characters from different fields or lines. Multiple keywords may
-match different lines or fields. This applies equally to text and newline-separated file paths.
+ignores case and diacritics. The SQLite matcher decodes fields on demand and can finish on a
+literal title hit. A single keyword cannot combine characters from different fields or cross
+Unicode newline boundaries. Multiple keywords may match different lines or fields.
+This applies equally to text and newline-separated file paths.
 
 **Search Text in Images** is off by default. Enabling it queues newly copied static images
 after history saves them. **Index Existing Images** queues older saved images separately,

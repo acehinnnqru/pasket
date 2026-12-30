@@ -28,13 +28,54 @@ nonisolated struct ClipboardSearch {
     // Use exact bytes and bound retained text to 256 KiB per matcher.
     final class Matcher {
         private let search: ClipboardSearch
+        private let singleLiteral: Bool
         private var missedLines = Set<[UInt8]>()
         private static let maxLineBytes = 2_048
         private static let maxLines = 128
 
-        init(_ search: ClipboardSearch) { self.search = search }
+        init(_ search: ClipboardSearch) {
+            self.search = search
+            // Repeated keywords collapse to one token but can still rank as a phrase.
+            singleLiteral = search.level == .literal && search.tokens.count == 1 && search.tokens[0].text == search.query
+        }
 
         func rank(fields: [String], imageText: @autoclosure () -> String = "") -> Double {
+            rank(fieldCount: fields.count, field: { fields[$0] }, imageText: imageText)
+        }
+
+        private func matchesLiteral(_ text: String) -> Bool {
+            guard !text.isEmpty else { return false }
+            let key = text.utf8.count <= Self.maxLineBytes ? Array(text.utf8) : nil
+            if let key, missedLines.contains(key) { return false }
+            if search.containsLiteral(search.query, in: text) { return true }
+            if let key {
+                if missedLines.count == Self.maxLines { missedLines.removeAll(keepingCapacity: true) }
+                missedLines.insert(key)
+            }
+            return false
+        }
+
+        // Read SQLite fields lazily. A title hit can finish before decoding the body or OCR.
+        func rank(fieldCount: Int, field: (Int) -> String, imageText: () -> String) -> Double {
+            if singleLiteral {
+                for index in 0..<fieldCount {
+                    let value = field(index)
+                    // Reuse misses for the title repeated at the start of a multiline body.
+                    // containsLiteral also checks Unicode line boundaries in unsplit fields.
+                    if value.utf8.contains(UInt8(ascii: "\n")) {
+                        if value.components(separatedBy: .newlines).contains(where: matchesLiteral) { return 3 }
+                    } else if matchesLiteral(value) { return 3 }
+                }
+                return search.containsLiteral(search.query, in: imageText()) ? 3 : 0
+            }
+            var fields: [String] = []
+            fields.reserveCapacity(fieldCount)
+            for index in 0..<fieldCount {
+                let value = field(index)
+                if index == 0, search.level == .literal, search.queryIsSingleLine,
+                   search.containsLiteral(search.query, in: value) { return 3 }
+                fields.append(value)
+            }
             guard search.tokens.count == 1 else { return search.rank(fields: fields, imageText: imageText()) }
             var lines = ClipboardSearch.lines(in: fields)
             lines.removeAll { $0.utf8.count <= Self.maxLineBytes && missedLines.contains(Array($0.utf8)) }
@@ -63,7 +104,7 @@ nonisolated struct ClipboardSearch {
     private func rank(lines fields: [String], imageText: () -> String) -> Double {
         if fields.contains(where: { $0.localizedStandardContains(query) }) { return 3 }
         let imageText = imageText()
-        if queryIsSingleLine, containsLiteral(query, inImageText: imageText) { return 3 }
+        if queryIsSingleLine, containsLiteral(query, in: imageText) { return 3 }
         var usesInitials = false
         var usesSubsequence = false
         var totalGap = 0
@@ -71,7 +112,7 @@ nonisolated struct ClipboardSearch {
         for token in tokens {
             if token.text != query {
                 if fields.contains(where: { $0.localizedStandardContains(token.text) }) { continue }
-                if containsLiteral(token.text, inImageText: imageText) { continue }
+                if containsLiteral(token.text, in: imageText) { continue }
             }
             guard level != .literal else { return 0 }
             // Separate keywords can match different lines. Only prune by a single
@@ -99,8 +140,8 @@ nonisolated struct ClipboardSearch {
         rank(fields: [item.title, item.content, item.source.name, item.source.bundleIdentifier ?? ""])
     }
 
-    private func containsLiteral(_ value: String, inImageText text: String) -> Bool {
-        // Search the transcript directly so a miss avoids constructing or folding every recognized line.
+    private func containsLiteral(_ value: String, in text: String) -> Bool {
+        // Search the whole field first. Only a match spanning a newline needs a per-line check.
         guard !text.isEmpty, let range = text.localizedStandardRange(of: value) else { return false }
         if text[range].unicodeScalars.contains(where: CharacterSet.newlines.contains) {
             return text.components(separatedBy: .newlines).contains { $0.localizedStandardContains(value) }

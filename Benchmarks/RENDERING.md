@@ -4,7 +4,7 @@ Run from the repository root on an unlocked Mac with Xcode selected. Leave
 the keyboard and pointer alone, keep both windows visible on the same
 display, and use the same refresh settings, power mode and appearance for
 comparisons. The driver uses the [isolated Release app and synthetic
-fixtures](README.md#fixtures-and-boundaries). It takes keyboard focus.
+fixtures](README.md#fixtures-and-boundaries). The default run takes keyboard focus.
 Run one driver at a time. The display test requests app activation during
 warm-up. Losing focus can close the panel and reset an active search.
 The driver rejects interrupted samples. Use `--sizes 10000` with a separate
@@ -71,8 +71,16 @@ are retained. No screen images, user history or video are written to disk.
   The P95 and P99 use nearest rank and require 20 and 100 intervals respectively.
 - **SwiftUI.** `body_evaluations` counts evaluations of ContentView, the
   viewport, HistoryRow and ClipboardImagePreview. One update can evaluate
-  many row bodies. These counts describe view work and can differ from GPU
-  draws. Compare action counts alongside totals.
+  many row bodies. `buttons_per_action` counts calls to the history button
+  builder divided by completed actions. SwiftUI can reuse a row body after
+  rebuilding the button around it. Neither count measures GPU draws.
+- **Action time.** `action_ms` measures synchronous event dispatch for an
+  arrow key, or the direct selection call in app-only mode. For search it
+  measures query assignment through `store.flush()`, including the wait for
+  results and selection detail. `broad_ms` and `narrow_ms` separate the two
+  alternating queries. These durations exclude the 33 and 20 ms pauses
+  between actions. P95 requires 20 observations per group. An action may
+  return before the corresponding frame appears.
 - **GPU.** `--gpu` repeats the workloads using the GPU and Points of Interest
   instruments after the timing runs. The driver matches scene signposts and
   active Metal intervals to the benchmark PID, clips to each scene and merges
@@ -83,10 +91,59 @@ are retained. No screen images, user history or video are written to disk.
   and XML exports are deleted after processing.
 - **App-only diagnostics.** This mode works without display refresh callbacks.
   It drives a 60 Hz main-queue timer, requests display updates and flushes
-  transactions. Navigation calls the store's selection action directly.
+  transactions. It shows the panel without requesting keyboard focus and
+  calls the store's selection action directly.
   Callback gaps describe main-thread availability under this workload.
   Window FPS, displayed-frame drops and first visible frame time are
   unavailable. The app still creates windows and runs SwiftUI.
+
+## Navigation and search on December 30, 2026
+
+The comparison used `python3 Benchmarks/render.py --app-only --seconds 8`
+on an Apple M1 Max with macOS 27.3.1 and Xcode 27.1. Both unsigned Release
+builds used the same timing and button probes. The control was `eb910a5`
+with those probes and the same app-only focus behavior. Each size ran once
+per build with the display asleep. Display attempts that lost focus or
+lacked complete window frames were excluded.
+
+| Items | Selection calls | Median (ms) | P95 (ms) | Buttons per call | Row bodies per call | Main P99 (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2,026 | 226 → 228 | 0.543 → 0.058 | 0.594 → 0.075 | 39.54 → 2.58 | 2.59 → 2.58 | 33.32 → 31.96 |
+| 10,000 | 213 → 235 | 2.461 → 0.058 | 2.698 → 0.078 | 40.45 → 2.62 | 2.61 → 2.62 | 34.19 → 30.90 |
+
+Caching navigation offsets removed the per-key scan of the result order.
+Projecting selection onto individual rows reduced button construction by
+about 94% at both sizes. Row body counts per call stayed close to 2.6.
+The selection timings cover the store call. The main queue continued to
+show much longer gaps, and these runs cannot measure key-to-display delay.
+
+| Items | Queries | Median (ms) | P95 (ms) | Project note median (ms) | 发布清单 median (ms) | Main P99 (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2,026 | 84 → 89 | 73.41 → 67.84 | 77.11 → 74.34 | 71.26 → 67.77 | 74.01 → 67.86 | 54.70 → 55.09 |
+| 10,000 | 47 → 55 | 151.15 → 129.98 | 167.23 → 136.07 | 135.84 → 113.83 | 162.82 → 130.74 | 59.30 → 59.23 |
+
+At 10,000 items the median for the broad title query fell 16% and the
+body query fell 20%. The matcher can stop decoding SQLite columns on a
+title hit and reuses misses for repeated lines within a query. The fixture
+repeats body text. The benefit can vary with the mix of titles and bodies.
+Search completed more actions in eight seconds while main-queue P99
+remained near 59 ms.
+
+The separate [app suite](README.md) ran with `--sizes 10000 --launches 1
+--samples 20`. Both panel scenarios ran with the display asleep. A run
+with the display awake during the panel tests was excluded. Each measured
+move starts at the first item after a warm reopen. It includes waiting for
+selection detail, updating the panel and flushing the transaction. This
+accounts for work outside the synchronous selection call measured above.
+
+| Scenario | Median (ms) | P95 (ms) |
+|---|---:|---:|
+| First move after opening | 25.48 → 19.33 | 28.08 → 20.62 |
+| Reopen after a search hit | 52.93 → 45.93 | 58.98 → 46.72 |
+| Reopen after a miss | 56.09 → 48.85 | 59.67 → 50.59 |
+| Broad query with panel update | 131.87 → 105.64 | 134.55 → 107.72 |
+| Body query with panel hidden | 167.12 → 132.15 | 184.76 → 132.95 |
+| No match across all three search levels | 448.06 → 408.47 | 484.49 → 415.62 |
 
 ## Scroll optimization on December 30, 2026
 

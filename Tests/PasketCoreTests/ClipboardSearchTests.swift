@@ -109,6 +109,37 @@ struct ClipboardSearchTests {
         #expect(ClipboardSearch("hlo world").rank(fields: ["hello world", "world hlo"]) == 2)
     }
 
+    @Test func aLiteralTitleHitSkipsTheRemainingColumns() {
+        for query in ["note", "Project note"] {
+            let matcher = ClipboardSearch.Matcher(ClipboardSearch(query, level: .literal))
+            var reads: [Int] = []
+            let rank = matcher.rank(fieldCount: 4, field: { index in
+                reads.append(index)
+                return index == 0 ? "Project note 10" : ""
+            }, imageText: { Issue.record("Unexpected OCR read"); return "" })
+            #expect(rank == 3)
+            #expect(reads == [0])
+        }
+    }
+
+    @Test func lazyLiteralMatchesKeepLineBoundariesKeywordRanksAndOCR() {
+        let cases = ["note", "note note", "note project", "note\nproject", "café", "发布清单", "ab", "a\0b", "👩‍💻"]
+        let titles = ["", "Project note 14", "a\rb", "a\0b", "a\u{2028}b", "NOTE", "发布", "ＣＡＦＥ", "note\r\nproject"]
+        let bodies = ["", "发布\n清单", "prefix\u{0085}发布清单", "CAFE\u{301}", "👩‍💻", "note\nproject", "a\nb"]
+        for query in cases {
+            let search = ClipboardSearch(query, level: .literal)
+            let matcher = ClipboardSearch.Matcher(search)
+            for title in titles {
+                for body in bodies {
+                    let fields = [title, body, "Demo", "example.project"]
+                    for ocr in ["", "OCR \(query)"] {
+                        #expect(matcher.rank(fields: fields, imageText: ocr) == search.rank(fields: fields, imageText: ocr))
+                    }
+                }
+            }
+        }
+    }
+
     @Test func repeatedMissesDoNotHideOtherLinesOrNewImageText() {
         let matcher = ClipboardSearch.Matcher(ClipboardSearch("lp"))
         let metadata = ["Terminal", "example.shell"]

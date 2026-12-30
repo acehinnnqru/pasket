@@ -265,7 +265,12 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         if let panel {
             positionPanel(panel)
             // Let the nonactivating panel borrow keyboard focus without deactivating the editor.
+            #if PASKET_BENCHMARK
+            // App-only diagnostics drive selection directly and need no keyboard focus.
+            panel.present(takingFocus: RenderProbe.active?.appOnly != true, reduceMotion: reduceMotion)
+            #else
             panel.present(takingFocus: true, reduceMotion: reduceMotion)
+            #endif
         }
         signposter.endInterval("History Panel Show", interval)
         if panel?.isVisible == true { historyStatistics.recordEvent() }

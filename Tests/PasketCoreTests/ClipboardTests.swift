@@ -7,6 +7,69 @@ import UniformTypeIdentifiers
 
 @Suite(.serialized) @MainActor
 struct ClipboardTests {
+    @Test func navigationFollowsChangesToLoadedPagesAndResultOrder() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        let now = Date()
+        let entries = (0..<120).map { index in
+            ClipboardItem.text("Row \(index) \(index.isMultiple(of: 2) ? "even" : "odd")",
+                               source: .unknown, at: now.addingTimeInterval(-Double(index)))
+        }
+        try await ClipboardPersistence(directory: fixture.directory).save(ClipboardHistory(items: entries))
+        await fixture.start()
+        store.moveSelection(by: 49)
+        store.toggleSelectionMark()
+        store.moveSelection(by: 1)
+        await store.flush()
+        #expect(store.selectedIDs == [entries[49].id, entries[50].id])
+        #expect(store.selectedHistoryIDs == [entries[49].id, entries[50].id])
+        #expect(store.selectedItem?.id == entries[50].id)
+        store.moveSelection(by: -3, extending: true)
+        #expect(store.selectedHistoryIDs == entries[47...50].map(\.id))
+        store.moveSelection(by: 1)
+        #expect(store.selectedHistoryIDs == [entries[48].id, entries[49].id])
+        store.prepareForPresentation()
+        #expect(store.items.count == 50)
+        store.moveSelection(by: 50)
+        await store.flush()
+        #expect(store.selectedItem?.id == entries[50].id)
+        store.query = "even"
+        await store.flush()
+        store.moveSelection(to: entries[0].id)
+        store.moveSelection(by: 1)
+        #expect(store.selectedID == entries[2].id)
+        store.delete(entries[2].id)
+        await store.flush()
+        store.moveSelection(to: entries[0].id)
+        store.moveSelection(by: 1)
+        #expect(store.selectedID == entries[4].id)
+        store.query = ""
+        await store.flush()
+        await fixture.copy("Newest copy")
+        store.moveSelection(to: entries[0].id)
+        store.moveSelection(by: -1)
+        #expect(store.selectedItem?.title == "Newest copy")
+        await fixture.cleanUp()
+    }
+
+    @Test func snapshotsKeepRequestedAndRetainedSummariesInIndexOrder() async throws {
+        let fixture = try Fixture()
+        let persistence = ClipboardPersistence(directory: fixture.directory)
+        let now = Date()
+        let entries = (0..<12).map {
+            ClipboardItem.text("Project note \($0)", source: .unknown, at: now.addingTimeInterval(-Double($0)))
+        }
+        try await persistence.save(ClipboardHistory(items: entries))
+        let snapshot = try await persistence.resultSnapshot(query: "Project note", filter: .all, limit: 3,
+            retainingIDs: [entries[9].id, entries[1].id, entries[5].id, UUID()], level: .literal)
+        #expect(snapshot.page.items.map(\.id) == [0, 1, 2, 5, 9].map { entries[$0].id })
+        #expect(snapshot.page.matchingCount == entries.count)
+        #expect(snapshot.page.totalCount == entries.count)
+        #expect(snapshot.page.textBytes == entries.reduce(0) { $0 + $1.textByteCount })
+        #expect(snapshot.page.imageBytes == 0)
+        await fixture.cleanUp()
+    }
+
     @Test func scrollbarJumpLoadsTheDestinationWithoutReadingInterveningPages() async throws {
         let fixture = try Fixture()
         let now = Date()

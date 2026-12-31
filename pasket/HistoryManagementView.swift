@@ -289,7 +289,7 @@ private struct ManagementPreview: View {
                     Text(sourceDescription).font(.system(size: 13, weight: .medium)).lineLimit(1)
                         .help(sourceDescription)
                     Spacer()
-                    Text(item.kind.title).font(.system(size: 11)).foregroundStyle(.secondary)
+                    ClipboardKindBadge(kind: item.kind)
                 }
                 Text(item.copiedAt.formatted(date: .long, time: .standard))
                     .font(.system(size: 12)).foregroundStyle(.secondary)

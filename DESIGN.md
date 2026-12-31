@@ -20,6 +20,7 @@ when the change belongs to every instance; avoid copying its implementation into
 | Component | Location | Responsibility |
 | --- | --- | --- |
 | `PasketShape` | [ContentView.swift](pasket/ContentView.swift) | Compact, control, card, and menu shapes |
+| `PasketBadgeStyle`, `ClipboardKindBadge` | [ContentView.swift](pasket/ContentView.swift) | Noninteractive badges for Setup and the item type in both history previews |
 | `PasketButtonStyle` | [ContentView.swift](pasket/ContentView.swift) | Standard buttons and their interaction states |
 | `pasketButtonIcon()` | [ContentView.swift](pasket/ContentView.swift) | Centered icon frame for buttons, independent of symbol dimensions |
 | `PasketPicker`, `PasketPickerOverlay` | [ContentView.swift](pasket/ContentView.swift) | Single-selection dropdowns and their window-level presentation |
@@ -70,6 +71,12 @@ containers use the menu shape and `ClipboardMenuSurface`, sharing the material, 
 and shadow of paste and more-action menus.
 Accent-color swatches remain circular, and status pills may use a capsule. Do not force
 these semantic shapes into the rounded-rectangle scale.
+
+Use `PasketBadgeStyle` for the Setup and preview type badges. Its capsule uses
+11-point medium text, 8-point horizontal padding and a 22-point height to keep
+content steady when the symbol changes. Use a neutral primary fill at 0.08 opacity
+on Liquid Glass for contrast and 0.045 in Classic. Keep Setup secondary and use
+primary text for the preview type with a 4-point gap after its symbol.
 
 Existing specialized surfaces are outside the shared shape migration:
 toast cards use 14 points with a 9-point icon background; chart
@@ -265,6 +272,12 @@ and preserve selection, hover, focus, keyboard navigation and accessible labels.
   Each window has a 6-point drag target on either side, clear of the rounded corners.
   Remember their widths separately. A smaller display can constrain either width
   without changing the saved preference.
+- Keep `ClipboardKindBadge` above the scrolling content so the type stays visible.
+  Use the clipboard kind's symbol and title. In Timeline, align the badge with
+  the leading edge of the preview content and omit the duplicate Type row.
+  Use 20-point horizontal and 16-point vertical insets with 16 points between
+  blocks to align the badge with search and preserve room for the preview.
+  In Management, keep the badge at the trailing end of the source row.
 - Below 760 points in Timeline, prioritize search and the primary footer actions.
   Hide paging hints, shorten Select Recent and Options to their shortcuts, and in
   Normal mode show the selection count in place of the history count when multiple

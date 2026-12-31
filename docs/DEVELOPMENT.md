@@ -304,8 +304,9 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   resuming collection while clipboard access is denied offers to open System Settings.
   Opening history and background checks after setup do not display permission dialogs or toasts.
   Cancelling keeps saved history available; granting permission never replays a previous paste.
-- The detail preview shows only content. Images fit the available space without scrolling;
-  metadata and file access controls sit in the table below, which scrolls independently when needed.
+- Timeline and Management show the clipboard type above the preview. An image copied
+  as a file keeps its File badge. Images fit the available space without scrolling.
+  Timeline shows the remaining metadata in an independently scrolling table below.
   Long table values are truncated; hover to see the complete value.
 - Settings groups preferences under General, Shortcuts, History, Privacy, and Appearance.
   Click the header magnifier or press Command-F to search across groups. The sidebar

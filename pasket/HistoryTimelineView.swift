@@ -396,7 +396,7 @@ struct HistoryBatchTime: View {
                     if ids.count > 1 {
                         Button(action: toggle) {
                             Image(systemName: isMarked ? "checkmark.circle.fill" : "circle.dotted")
-                                .frame(width: 14, height: 16)
+                                .pasketButtonIcon()
                         }
                         .buttonStyle(PasketButtonStyle(isActive: isMarked))
                         .controlSize(.small).focusable(false)
@@ -473,7 +473,7 @@ struct TimelineStamp: ViewModifier {
                                         Circle().fill(focused ? Color.accentColor : Color.secondary.opacity(0.55))
                                             .frame(width: 7, height: 7)
                                     }
-                                }.frame(width: 14, height: 16)
+                                }.pasketButtonIcon()
                             }
                             .foregroundStyle(.secondary)
                         }

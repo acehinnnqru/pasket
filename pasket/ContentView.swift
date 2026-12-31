@@ -621,6 +621,13 @@ struct ContentView: View {
         }
     }
 
+    private func iconLabel(_ command: HistoryCommand, @ViewBuilder icon: () -> some View) -> some View {
+        HStack(spacing: 6) {
+            icon().pasketButtonIcon()
+            commandHint(command)
+        }
+    }
+
     @ViewBuilder
     private var searchInput: some View {
         if isNormalMode {
@@ -751,10 +758,7 @@ struct ContentView: View {
         return HStack(spacing: 4) {
             if filtered {
                 Button(action: resetFilter) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "xmark.circle.fill")
-                        commandHint(.resetFilter)
-                    }
+                    iconLabel(.resetFilter) { Image(systemName: "xmark.circle.fill") }
                 }
                 .focusable(false)
                 .accessibilityIdentifier("resetClipboardFilter")
@@ -763,13 +767,14 @@ struct ContentView: View {
             }
             Button { toggleMenu(.filter) } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 15))
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .font(.system(size: 15))
+                        .pasketButtonIcon()
                     if !isNormalMode {
                         Text(title).lineLimit(1).frame(maxWidth: 168)
                     }
                     commandHint(.filter)
                 }
-                .frame(minHeight: 18)
             }
             .buttonStyle(PasketButtonStyle(isActive: filtered || presentedMenu == .filter))
             .focusable(false)
@@ -779,6 +784,7 @@ struct ContentView: View {
             .accessibilityHint("Show content types and source apps")
             .help(filtered ? title : "Filter by content type and source app")
         }
+        .controlSize(isNormalMode ? .large : .regular)
         .fixedSize()
     }
 
@@ -1112,11 +1118,8 @@ struct ContentView: View {
         let isCollecting = !store.isPaused && store.canToggleCollection && !store.clipboardAccessDenied
 
         return Button(action: toggleCollection) {
-            HStack(spacing: 6) {
-                ClipboardCollectionIndicator(isCollecting: isCollecting)
-                    .frame(width: 16, height: 16)
-                    .accessibilityHidden(true)
-                commandHint(.collection)
+            iconLabel(.collection) {
+                ClipboardCollectionIndicator(isCollecting: isCollecting).accessibilityHidden(true)
             }
         }
         .buttonStyle(PasketButtonStyle())
@@ -1133,7 +1136,7 @@ struct ContentView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             if store.hasRecentCopies(at: context.date) {
                 Button(action: selectRecentCopies) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         if !isCompactTimeline && !(shortcuts.vimModeEnabled && store.selectedIDs.count > 1) {
                             Text("Select Recent")
                         }
@@ -1141,8 +1144,6 @@ struct ContentView: View {
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
-                    .font(.system(size: 12))
-                    .frame(minHeight: 18)
                 }
                 .buttonStyle(PasketButtonStyle())
                 .fixedSize()
@@ -1191,7 +1192,8 @@ struct ContentView: View {
     }
 
     private var footer: some View {
-        let multiple = store.selectedIDs.count > 1
+        let selectedCount = store.selectedIDs.count
+        let multiple = selectedCount > 1
         let compactSelection = multiple && isCompactTimeline && isNormalMode
         let pasteTitle = multiple ? (store.canCombineSelection ? "Paste Together" : "Start Paste Queue") : "Paste"
         return HStack(spacing: 6) {
@@ -1210,14 +1212,11 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                     .help("Change history limits in Settings → History. New text entries are limited to \(store.retentionSettings.maximumTextCharacters.formatted()) characters.")
             }
-            Spacer()
+            Spacer(minLength: 0)
             selectRecentControl
             let pinned = appearance.keepTimelinePreviewOpen
             Button(action: togglePreview) {
-                HStack(spacing: 6) {
-                    Image(systemName: pinned ? "eye.fill" : "eye")
-                    commandHint(.inspect)
-                }
+                iconLabel(.inspect) { Image(systemName: pinned ? "eye.fill" : "eye") }
             }
             .buttonStyle(PasketButtonStyle(isActive: pinned))
             .focusable(false).fixedSize()
@@ -1226,21 +1225,23 @@ struct ContentView: View {
             .accessibilityLabel(pinned ? "Unpin Preview" : "Keep Preview Open")
             .accessibilityAddTraits(pinned ? .isSelected : [])
             .accessibilityIdentifier("toggleHistoryPreview")
-            if store.selectedIDs.count > 1 {
-                Text("\(store.selectedIDs.count) Selected")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            if multiple {
+                let summary = Text("\(selectedCount) Selected")
+                ViewThatFits(in: .horizontal) {
+                    summary.fixedSize()
+                    Label("\(selectedCount)", systemImage: "checkmark")
+                        .accessibilityLabel(summary)
+                }
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .help(summary)
             }
             Button(role: .destructive) {
                 requestDeletion(store.selectedIDs)
                 restoreSearchFocus()
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "trash").frame(width: 16)
-                    commandHint(.delete)
-                }
+                iconLabel(.delete) { Image(systemName: "trash") }
             }
             .buttonStyle(PasketButtonStyle())
-            .font(.system(size: 12))
             .focusable(false)
             .fixedSize()
             .disabled(store.isDebugMode || store.selectedItem == nil || store.isLoading || store.isStorageBlocked
@@ -1248,12 +1249,12 @@ struct ContentView: View {
             .help(shortcuts.deletionShortcut.map { "Delete selected history entries (\($0.displayName))" }
                   ?? "Delete selected history entries")
             .accessibilityIdentifier("deleteSelectedClipboardItem")
-            .accessibilityLabel("Delete \(store.selectedIDs.count) selected items")
+            .accessibilityLabel("Delete \(selectedCount) selected items")
             Button(action: copySelection) {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Text(compactSelection ? (store.canCombineSelection ? "Paste" : "Queue") : pasteTitle)
                     if isNormalMode { commandHint(.paste) }
-                    else { Image(systemName: "return").foregroundStyle(.secondary) }
+                    else { Image(systemName: "return").foregroundStyle(.secondary).pasketButtonIcon() }
                 }
                 .font(.system(size: 12, weight: .medium))
             }
@@ -1264,14 +1265,14 @@ struct ContentView: View {
             .help("Paste selected content into your previous app")
             .accessibilityLabel(pasteTitle)
             .accessibilityIdentifier("copyClipboardItem")
-            if !store.selectedIDs.isEmpty {
+            if selectedCount > 0 {
                 Button {
                     toggleMenu(.options)
                 } label: {
                     HStack(spacing: 6) {
                         if !isNormalMode && !isCompactTimeline { Text("Options") }
                         if isNormalMode && keymap.hint(.options) != nil { commandHint(.options) }
-                        else { Text("⌥").foregroundStyle(.secondary) }
+                        else { Text("⌥").foregroundStyle(.secondary).pasketButtonIcon() }
                     }
                     .font(.system(size: 12, weight: .medium))
                 }
@@ -1279,19 +1280,15 @@ struct ContentView: View {
                 .focusable(false)
                 .fixedSize()
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("clipboardPanel")) } action: { pasteControlFrame = $0 }
-                .help(store.selectedIDs.count == 1 ? "Hold Option (⌥) to show item options"
+                .help(selectedCount == 1 ? "Hold Option (⌥) to show item options"
                       : "Hold Option (⌥) to show pin and paste options, then press a shortcut to choose")
-                .accessibilityLabel(store.selectedIDs.count == 1 ? "Item options" : "Paste actions and options")
+                .accessibilityLabel(selectedCount == 1 ? "Item options" : "Paste actions and options")
                 .accessibilityIdentifier("clipboardPasteActions")
             }
             Button {
                 toggleMenu(.more)
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "ellipsis")
-                        .frame(width: 16, height: 16)
-                    commandHint(.more)
-                }
+                iconLabel(.more) { Image(systemName: "ellipsis") }
             }
             .buttonStyle(PasketButtonStyle(isActive: presentedMenu == .more))
             .focusable(false)
@@ -1305,6 +1302,7 @@ struct ContentView: View {
             .accessibilityLabel("More actions")
             .accessibilityIdentifier("clipboardMoreActions")
         }
+        .controlSize(isNormalMode ? .large : .regular)
         .lineLimit(1)
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
@@ -2382,6 +2380,22 @@ enum PasketShape {
     }
 }
 
+extension View {
+    // Keep the symbol centered at its natural size. Text and shortcuts sit outside this frame.
+    func pasketButtonIcon() -> some View {
+        frame(width: 14, height: 16)
+    }
+}
+
+private struct PasketButtonLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon.pasketButtonIcon().accessibilityHidden(true)
+            configuration.title
+        }
+    }
+}
+
 struct PasketButtonStyle: ButtonStyle {
     var isProminent = false
     var isActive = false
@@ -2392,7 +2406,11 @@ struct PasketButtonStyle: ButtonStyle {
     @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let isSmall = controlSize == .small || controlSize == .mini
+        let sizing: (verticalPadding: CGFloat, minimumHeight: CGFloat) = switch controlSize {
+        case .mini, .small: (4, 26)
+        case .large, .extraLarge: (6, 34)
+        default: (6, 28)
+        }
         let isDestructive = configuration.role == .destructive
         let isInteracting = isEnabled && (isHovered || configuration.isPressed)
         let tint: Color = isDestructive ? .red
@@ -2404,11 +2422,12 @@ struct PasketButtonStyle: ButtonStyle {
             : isProminent || isActive ? 0.12 : hasBackground ? 0.07 : 0
 
         configuration.label
+            .labelStyle(PasketButtonLabelStyle())
             .font(.system(size: 12, weight: .regular))
             .foregroundStyle(tint)
             .padding(.horizontal, 9)
-            .padding(.vertical, isSmall ? 4 : 6)
-            .frame(minHeight: isSmall ? 26 : nil)
+            .padding(.vertical, sizing.verticalPadding)
+            .frame(minHeight: sizing.minimumHeight)
             .background {
                 PasketShape.control
                     .fill(tint.opacity(backgroundOpacity))
@@ -2568,7 +2587,7 @@ struct PasketCloseButton: View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 12, weight: .medium))
-                .frame(width: 14, height: 16)
+                .pasketButtonIcon()
         }
         .buttonStyle(PasketButtonStyle())
         .help(help)

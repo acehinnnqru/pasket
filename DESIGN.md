@@ -165,21 +165,19 @@ Settings switches. It defines:
 - An explanation below the title row, separated by 4 points.
 - A full-width layout with insets supplied by the containing row or sheet card.
 
-An optional accessory belongs immediately before the switch in the title row.
-Use it for a secondary action that depends on the setting, such as **Keymaps…**
-when Vim mode is enabled. Keep the switch aligned with other switches.
-
 Use one **Show Clipboard History** shortcut to open Timeline. Keep the search field
 and filter controls together. With a single history view, the space previously
 used by the view switcher is available for search and navigation hints.
 Management opens as a separate window from the menu bar or More actions.
 
-The Keymaps sheet uses the dialog insets below and a
-520-by-472 frame to fit the parent Settings window and show all navigation
-bindings together. Keep the action groups in a scroll view and the recording
-status, reset, cancel and save actions in the fixed footer. Use the standard
-small button style and keycaps. Keep per-action reset buttons aligned and
-disable them for unchanged defaults.
+Use the space below **Vim mode** for either the standard navigation hints or
+the editable Vim keymaps. When the switch turns on, bring the switch and
+first group of keys into view together. Keep all groups in the Settings scroll
+view so the list has one scroll position. Use flat sections, the shortcut row
+insets, shared keycaps and aligned reset buttons. Disable resets for unchanged
+defaults. Keep recording feedback and draft actions in the fixed footer so
+they remain available while scrolling. Mark pending edits in the sidebar and
+section heading and keep them across searches and category changes.
 
 Do not mix a standalone labeled switch with a manually aligned switch row for equivalent
 settings. Keep native checkboxes for inline choices such as Unlimited; they serve a

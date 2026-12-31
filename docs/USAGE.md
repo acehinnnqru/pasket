@@ -117,10 +117,11 @@ Press **f** to filter. Press **a** to focus the source apps, move with **j/k** o
 You can also press **1–6** directly after **f** to pick a type. **Escape** cancels
 the menu and **r** resets both filters. Use **o** for Options or **m** for more actions.
 
-To change the bindings, click **Keymaps…** beside the enabled Vim mode switch.
-Click a key and press its replacement. For example, assigning **f** to Search
-swaps it with **Filter by type or app**. Choose **1–9** or **Control-1–9** for row selection.
-Click **Save** to apply your changes. Turning Vim mode off keeps your keymap.
+When you turn on **Vim mode**, editable keymaps replace the navigation hints
+below the switch. Click a key and press its replacement. For example, assigning
+**f** to Search swaps it with **Filter by type or app**. Choose **1–9** or
+**Control-1–9** for row selection. Click **Save Keymaps** to apply your changes.
+Turning Vim mode off keeps your saved keymap.
 
 ## Copy part of an entry
 

@@ -19,13 +19,15 @@ struct ShortcutSettingsView: View {
     @State private var searchFocused = false
     @State private var highlightedResult: SettingsItem?
     @State private var presentedPicker: SettingsPicker?
-    @State private var showsKeymaps = false
     @State private var showsDiscardConfirmation = false
     #if PASKET_DIRECT
     @State private var showsUpdates = false
     #endif
 
     // Keep edits and deletion confirmations alive when a search hides the corresponding rows.
+    @State private var keymapDraft: HistoryKeymap?
+    @State private var recordingKey: HistoryCommand?
+    @State private var keymapFeedback: KeymapFeedback?
     @State private var draft = HistoryRetentionDraft(.default)
     @State private var focusedField: SettingsItem?
     @State private var deviceNameDraft: String?
@@ -34,6 +36,11 @@ struct ShortcutSettingsView: View {
 
     private enum SettingsPicker: Equatable {
         case typeFilter, appearance, motion, sourceApp, sourceDevice
+    }
+
+    private enum KeymapFeedback {
+        case swapped(HistoryCommand, HistoryCommand)
+        case error(String)
     }
 
     var body: some View {
@@ -76,7 +83,7 @@ struct ShortcutSettingsView: View {
                 searchFocused = false
             }
         }
-        .onWindowEscape(enabled: !shortcuts.isRecording && !showsDiscardConfirmation) {
+        .onWindowEscape(enabled: !shortcuts.isRecording && recordingKey == nil && !showsDiscardConfirmation) {
             if presentedPicker != nil { presentedPicker = nil }
             else if navigation.query != nil { exitSearch() }
             else { requestClose() }
@@ -99,21 +106,17 @@ struct ShortcutSettingsView: View {
                 if !navigation.isSearching { navigation.search(nil) }
             }
         }
-        .alert("Discard changes to history limits?", isPresented: $showsDiscardConfirmation) {
+        .alert("Discard changes to \(pendingEdits)?", isPresented: $showsDiscardConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Discard", role: .destructive, action: onClose)
         } message: {
-            Text("Your saved limits will stay in effect.")
+            Text("Your saved settings will stay in effect.")
         }
         .sheet(isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })) {
             if let plan = confirmation {
                 confirmationSheet(plan)
                     .presentationBackground(.clear)
             }
-        }
-        .sheet(isPresented: $showsKeymaps) {
-            HistoryKeymapView(shortcuts: shortcuts)
-                .presentationBackground(.clear)
         }
         .sheet(isPresented: Binding(
             get: { shortcuts.isRecording },
@@ -130,9 +133,19 @@ struct ShortcutSettingsView: View {
         #endif
     }
 
+    private var hasLimitEdits: Bool {
+        !store.isLoading && draft.settings != store.retentionSettings
+    }
+
+    private var pendingEdits: String {
+        if keymapDraft == nil { return "history limits" }
+        return hasLimitEdits ? "history limits and Vim keymaps" : "Vim keymaps"
+    }
+
     private func requestClose() {
+        stopKeyRecording()
         saveDeviceName()
-        if !store.isLoading && draft.settings != store.retentionSettings {
+        if hasLimitEdits || keymapDraft != nil {
             showsDiscardConfirmation = true
         } else {
             onClose()
@@ -219,6 +232,12 @@ struct ShortcutSettingsView: View {
 
     private func handleKey(_ event: NSEvent, results: SettingsNavigation.Results) -> Bool {
         guard !shortcuts.isRecording, !showsDiscardConfirmation else { return false }
+        if let recordingKey {
+            guard !event.isARepeat else { return true }
+            if event.keyCode == kVK_Escape { stopKeyRecording() }
+            else { assign(HistoryKeymap.key(for: event) ?? "", to: recordingKey) }
+            return true
+        }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let editor = event.window?.firstResponder as? NSTextView
         if editor?.hasMarkedText() == true { return false }
@@ -292,7 +311,7 @@ struct ShortcutSettingsView: View {
 
     private func categoryButton(_ category: SettingsCategory?, selected: Bool, count: Int?) -> some View {
         let title = category?.rawValue ?? "All Results"
-        let unsaved = category == .history && hasChanges
+        let unsaved = (category == .history && hasLimitChanges) || (category == .shortcuts && keymapDraft != nil)
         return Button { select(category) } label: {
             HStack(spacing: 8) {
                 Image(systemName: category?.symbol ?? "list.bullet")
@@ -324,7 +343,7 @@ struct ShortcutSettingsView: View {
 
     private func settingsContent(_ results: SettingsNavigation.Results) -> some View {
         SettingsScrollView(category: navigation.category, terms: navigation.terms, scope: results.selected,
-                           highlighted: highlightedResult) {
+                           highlighted: highlightedResult, expandedGroup: shortcuts.vimModeEnabled ? .navigation : nil) {
             VStack(alignment: .leading, spacing: navigation.isSearching ? 12 : 24) {
                 ForEach(results.sections) { section in
                     settingsSection(section, showCategory: results.selected == nil)
@@ -348,7 +367,7 @@ struct ShortcutSettingsView: View {
         let group = section.id
         return VStack(alignment: .leading, spacing: 0) {
             SettingsSectionHeader(title: group.rawValue, category: showCategory ? group.category : nil,
-                                  showsUnsavedChanges: group == .limits && hasChanges)
+                                  unsavedIdentifier: unsavedIdentifier(for: group))
                 .padding(.bottom, 6)
 
             if group == .limits, store.needsRetentionReview {
@@ -379,6 +398,12 @@ struct ShortcutSettingsView: View {
         }
     }
 
+    private func unsavedIdentifier(for group: SettingsGroup) -> String? {
+        if group == .limits && hasLimitChanges { return "historyLimitsUnsaved" }
+        if group == .navigation && keymapDraft != nil { return "historyKeymapsUnsaved" }
+        return nil
+    }
+
     @ViewBuilder
     private func sectionNotes(_ group: SettingsGroup) -> some View {
         switch group {
@@ -391,7 +416,12 @@ struct ShortcutSettingsView: View {
                     .accessibilityIdentifier("shortcutSettingsError")
             }
         case .navigation:
-            if !navigation.isSearching { panelControls.padding(.top, 10) }
+            if shortcuts.vimModeEnabled {
+                historyKeymaps
+                    .padding(.top, 12)
+            } else {
+                panelControls.padding(.top, 10)
+            }
         case .limits:
             limitNotes
         case .imageSearch:
@@ -438,8 +468,16 @@ struct ShortcutSettingsView: View {
     }
 
     private func footer(_ results: SettingsNavigation.Results) -> some View {
-        HStack(spacing: 10) {
-            if navigation.isSearching {
+        let shortcutsOnly = results.sections.allSatisfy { $0.id.category == .shortcuts }
+        let hasKeymapStatus = recordingKey != nil || keymapFeedback != nil
+        let showsKeymapActions = shortcuts.vimModeEnabled && results.items.contains(.vim)
+            && (shortcutsOnly || keymapDraft != nil || hasKeymapStatus)
+        let showsLimits = results.showsLimits && (!navigation.isSearching || hasLimitChanges)
+        return HStack(spacing: 10) {
+            if showsKeymapActions && hasKeymapStatus {
+                keymapStatus
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if navigation.isSearching {
                 let count = results.items.count
                 Text(count == 1 ? "1 setting" : "\(count) settings").monospacedDigit()
                     .accessibilityIdentifier("settingsResultCount")
@@ -449,9 +487,13 @@ struct ShortcutSettingsView: View {
                     .accessibilityIdentifier("settingsAppVersion")
             }
             Spacer()
-            if results.showsLimits && (!navigation.isSearching || hasChanges) {
+            if showsKeymapActions {
+                keymapActions(showReset: shortcutsOnly)
+                    .fixedSize()
+            }
+            if showsLimits {
                 limitActions
-            } else if navigation.isSearching {
+            } else if navigation.isSearching && recordingKey == nil {
                 Button(action: exitSearch) {
                     HStack(spacing: 6) {
                         ShortcutKeycap(key: "esc")
@@ -459,9 +501,9 @@ struct ShortcutSettingsView: View {
                     }
                 }
                 .buttonStyle(PasketButtonStyle())
-            } else if navigation.category == .shortcuts {
+            } else if !showsKeymapActions && navigation.category == .shortcuts {
                 Text("Shortcuts save only after confirmation.")
-            } else {
+            } else if !showsKeymapActions {
                 Text("↑ ↓  Navigate").font(.system(size: 11))
                 #if PASKET_DIRECT
                 updatesButton
@@ -841,22 +883,18 @@ struct ShortcutSettingsView: View {
     private var vimRow: some View {
         SettingsToggleRow(
             title: SettingsItem.vim.rawValue,
-            detail: "Open history in Normal mode with numbered rows and keyboard controls. Press \(shortcuts.historyKeymap[.insert]) to search and Esc to go back.",
+            detail: vimDetail,
             isOn: $shortcuts.vimModeEnabled,
             accessibilityIdentifier: "historyVimMode"
-        ) {
-            if shortcuts.vimModeEnabled {
-                Button {
-                    focusedField = nil
-                    showsKeymaps = true
-                } label: {
-                    Label("Keymaps…", systemImage: "keyboard")
-                }
-                .buttonStyle(PasketButtonStyle(hasBackground: true))
-                .accessibilityIdentifier("historyVimKeymaps")
-                .help("Customize Vim mode shortcuts")
-            }
+        )
+    }
+
+    private var vimDetail: String {
+        if shortcuts.vimModeEnabled {
+            return "Click a key to change it. Choosing an assigned key swaps the two actions."
         }
+        if keymapDraft != nil { return "Turn on Vim mode to review your unsaved keymaps." }
+        return "Open history in Normal mode with numbered rows and keyboard controls."
     }
 
     private func shortcutRow(_ action: GlobalShortcutManager.RecordingAction, description: String, icon: Image) -> some View {
@@ -910,11 +948,9 @@ struct ShortcutSettingsView: View {
 
     private var panelControls: some View {
         HStack(spacing: 12) {
-            let map = shortcuts.historyKeymap
-            panelControl(keys: shortcuts.vimModeEnabled ? "\(map[.down]) \(map[.up])" : "↑ ↓", title: "Navigate")
-            if shortcuts.vimModeEnabled { panelControl(keys: map[.insert], title: "Search") }
+            panelControl(keys: "↑ ↓", title: "Navigate")
             panelControl(keys: "↩", title: "Paste")
-            panelControl(keys: "esc", title: shortcuts.vimModeEnabled ? "Back" : "Dismiss")
+            panelControl(keys: "esc", title: "Dismiss")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 2)
@@ -1000,8 +1036,8 @@ struct ShortcutSettingsView: View {
         store.isDebugMode || store.isStorageBlocked || store.isLoading || store.isApplyingRetention
     }
 
-    private var hasChanges: Bool {
-        !store.isLoading && (store.needsRetentionReview || draft.settings != store.retentionSettings)
+    private var hasLimitChanges: Bool {
+        hasLimitEdits || (!store.isLoading && store.needsRetentionReview)
     }
 
     @ViewBuilder
@@ -1073,7 +1109,7 @@ struct ShortcutSettingsView: View {
             if store.isApplyingRetention { ProgressView().controlSize(.small) }
             Button("Apply Limits") { apply() }
                 .buttonStyle(PasketButtonStyle(isProminent: true))
-                .disabled(!hasChanges || draft.settings == nil)
+                .disabled(!hasLimitChanges || draft.settings == nil)
                 .accessibilityIdentifier("applyHistoryLimits")
         }
         .disabled(limitsDisabled)
@@ -1183,18 +1219,177 @@ struct ShortcutSettingsView: View {
     }
 }
 
+private extension ShortcutSettingsView {
+    var editedKeymap: HistoryKeymap { keymapDraft ?? shortcuts.historyKeymap }
+
+    var historyKeymaps: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            keymapSection("Navigation", [.insert, .down, .up, .halfPageDown, .halfPageUp, .numbers])
+            keymapSection("History", [.filter, .resetFilter, .broaderMatches, .visual, .inspect, .options, .more, .collection, .delete])
+            keymapSection("Paste queue and notifications", [.pasteNext, .cancelQueue, .noticeAction, .dismissNotice])
+            keymapSection("Menu actions", HistoryCommand.allCases.filter(\.menuOnly))
+            SettingsLabel(title: "Fixed keys", detail: "Return pastes from history or confirms a menu choice. Esc goes back. Tab marks a row and Shift-Tab selects recent copies. In Visual mode, extend with h/j/k/l or arrows and copy with y.")
+        }
+        .buttonStyle(PasketButtonStyle())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Vim keymaps")
+        .accessibilityIdentifier("historyVimKeymaps")
+        .onDisappear { stopKeyRecording() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            if recordingKey != nil { stopKeyRecording() }
+        }
+        .onChange(of: searchFocused || focusedField != nil || presentedPicker != nil || shortcuts.isRecording) { _, active in
+            if active && recordingKey != nil { stopKeyRecording() }
+        }
+    }
+
+    func keymapActions(showReset: Bool) -> some View {
+        HStack(spacing: 8) {
+            if showReset {
+                Button("Restore Defaults") {
+                    stopKeyRecording()
+                    stageKeymap(HistoryKeymap())
+                }
+                .disabled(editedKeymap.overrides.isEmpty)
+                .accessibilityIdentifier("resetHistoryKeymaps")
+            }
+            Button("Cancel") {
+                stopKeyRecording()
+                keymapDraft = nil
+            }
+            .disabled(keymapDraft == nil && recordingKey == nil && keymapFeedback == nil)
+            .help("Discard unsaved Vim keymap changes")
+            .accessibilityIdentifier("cancelHistoryKeymaps")
+            Button("Save Keymaps") {
+                guard let keymapDraft else { return }
+                shortcuts.saveHistoryKeymap(keymapDraft)
+                self.keymapDraft = nil
+                stopKeyRecording()
+            }
+            .buttonStyle(PasketButtonStyle(isProminent: true))
+            .keyboardShortcut(searchFocused || focusedField != nil || presentedPicker != nil ? nil : .defaultAction)
+            .disabled(recordingKey != nil || keymapDraft == nil)
+            .accessibilityIdentifier("saveHistoryKeymaps")
+        }
+        .buttonStyle(PasketButtonStyle())
+    }
+
+    @ViewBuilder var keymapStatus: some View {
+        switch keymapFeedback {
+        case .error(let error):
+            Label(error, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange).accessibilityIdentifier("historyKeymapError")
+        case .swapped(let command, let other):
+            let message = "Swapped \(command.title) and \(other.title)."
+            Label(navigation.isSearching ? "Swapped with \(other.title)." : message, systemImage: "checkmark.circle")
+                .accessibilityLabel(message)
+                .help(message)
+        case nil:
+            if let recordingKey {
+                Text("Press a key for \(recordingKey.title). Esc cancels recording.")
+                    .foregroundStyle(Color.accentColor)
+            }
+        }
+    }
+
+    func keymapSection(_ title: String, _ commands: [HistoryCommand]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsSectionHeader(title: title)
+                .padding(.bottom, 6)
+            ForEach(commands, id: \.self) { command in
+                if command != commands.first { Divider().opacity(0.35) }
+                HStack(spacing: 8) {
+                    SettingsTitle(title: command.title).font(.system(size: 13, weight: .medium))
+                    Spacer(minLength: 12)
+                    if command == .numbers {
+                        ForEach(["1–9", "⌃1–9"], id: \.self) { keys in
+                            Button { assign(keys, to: command) } label: { ShortcutKeycap(key: keys) }
+                                .buttonStyle(PasketButtonStyle(isActive: editedKeymap[command] == keys))
+                                .accessibilityLabel(keys == "1–9" ? "Number keys" : "Control and number keys")
+                                .accessibilityAddTraits(editedKeymap[command] == keys ? .isSelected : [])
+                                .accessibilityIdentifier(keys == "1–9" ? "historyRowsPlain" : "historyRowsControl")
+                        }
+                    } else {
+                        recordButton(command)
+                    }
+                    Button { assign(command.defaultKey, to: command) } label: {
+                        Image(systemName: "arrow.uturn.backward").pasketButtonIcon()
+                    }
+                    .disabled(editedKeymap[command] == command.defaultKey)
+                    .help("Restore default (\(command.defaultKey))")
+                    .accessibilityLabel("Restore \(command.title) to default")
+                    .accessibilityIdentifier("resetHistoryKey.\(command.rawValue)")
+                }
+                .padding(.vertical, 9)
+            }
+        }
+    }
+
+    func recordButton(_ command: HistoryCommand) -> some View {
+        let listening = recordingKey == command
+        let key = editedKeymap[command]
+        let owner = shortcuts.reservedHistoryKeys(queueActive: true)[key]
+        return Button {
+            stopKeyRecording()
+            if !listening {
+                searchFocused = false
+                focusedField = nil
+                shortcuts.setRecordingHistoryKey(true)
+                recordingKey = command
+            }
+        } label: {
+            if listening {
+                Text("Press a key…").frame(height: 22)
+            } else {
+                HStack(spacing: 6) {
+                    if owner != nil { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
+                    ShortcutKeycap(key: key)
+                }
+            }
+        }
+        .buttonStyle(PasketButtonStyle(isActive: listening))
+        .help(owner.map { "Also assigned to \($0), which takes priority when active." } ?? "Record a key for \(command.title)")
+        .accessibilityLabel("Change \(command.title) key")
+        .accessibilityValue(listening ? "Recording" : key)
+        .accessibilityIdentifier("historyKey.\(command.rawValue)")
+    }
+
+    func assign(_ key: String, to command: HistoryCommand) {
+        var map = editedKeymap
+        do {
+            let swapped = try map.assign(key, to: command, reservedBy: shortcuts.reservedHistoryKeys(queueActive: true))
+            stopKeyRecording()
+            stageKeymap(map)
+            if let swapped { keymapFeedback = .swapped(command, swapped) }
+        } catch {
+            keymapFeedback = .error(error.localizedDescription)
+        }
+    }
+
+    func stageKeymap(_ map: HistoryKeymap) {
+        keymapDraft = map == shortcuts.historyKeymap ? nil : map
+    }
+
+    func stopKeyRecording() {
+        shortcuts.setRecordingHistoryKey(false)
+        recordingKey = nil
+        keymapFeedback = nil
+    }
+}
+
 // Keep the last reading position in each category independent of temporary search results.
 private struct SettingsScrollView<Content: View>: View {
     let category: SettingsCategory
     let terms: [String]
     let scope: SettingsCategory?
     let highlighted: SettingsItem?
+    let expandedGroup: SettingsGroup?
     @ViewBuilder var content: () -> Content
     @State private var offsets: [SettingsCategory: CGFloat] = [:]
 
     var body: some View {
         let offset = terms.isEmpty ? offsets[category, default: 0] : 0
-        Page(position: ScrollPosition(y: offset), highlighted: highlighted, content: content)
+        Page(position: ScrollPosition(y: offset), highlighted: highlighted, expandedGroup: expandedGroup, content: content)
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 max(0, geometry.contentOffset.y + geometry.contentInsets.top)
             } action: { _, offset in
@@ -1208,6 +1403,7 @@ private struct SettingsScrollView<Content: View>: View {
     private struct Page: View {
         @State var position: ScrollPosition
         let highlighted: SettingsItem?
+        let expandedGroup: SettingsGroup?
         let content: () -> Content
 
         var body: some View {
@@ -1216,6 +1412,9 @@ private struct SettingsScrollView<Content: View>: View {
                     .scrollPosition($position)
                     .onChange(of: highlighted, initial: true) {
                         if let highlighted { proxy.scrollTo(highlighted, anchor: .center) }
+                    }
+                    .onChange(of: expandedGroup) {
+                        if let expandedGroup { proxy.scrollTo(expandedGroup, anchor: .top) }
                     }
             }
         }
@@ -1499,191 +1698,6 @@ struct PasketSetupView: View {
         setup.refresh(hasShortcut: shortcuts.hasHistoryShortcut)
     }
 
-}
-
-struct HistoryKeymapView: View {
-    let shortcuts: GlobalShortcutManager
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft: HistoryKeymap
-    @State private var recording: HistoryCommand?
-    @State private var message: String?
-    @State private var error: String?
-
-    init(shortcuts: GlobalShortcutManager) {
-        self.shortcuts = shortcuts
-        _draft = State(initialValue: shortcuts.historyKeymap)
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "keyboard").foregroundStyle(.secondary)
-                Text("Keymaps").font(.system(size: 16, weight: .medium))
-                Spacer()
-                if draft != shortcuts.historyKeymap {
-                    Text("Unsaved changes").font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            Divider().opacity(0.5)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    section("Navigation", [.insert, .down, .up, .halfPageDown, .halfPageUp, .numbers])
-                    section("History", [.filter, .resetFilter, .broaderMatches, .visual, .inspect, .options, .more, .collection, .delete])
-                    section("Paste queue and notifications", [.pasteNext, .cancelQueue, .noticeAction, .dismissNotice])
-                    section("Menu actions", HistoryCommand.allCases.filter(\.menuOnly))
-                    SettingsLabel(title: "Fixed keys", detail: "Return pastes from history or confirms a menu choice. Esc goes back. Tab marks a row and Shift-Tab selects recent copies. In Visual mode, extend with h/j/k/l or arrows and copy with y.")
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 16)
-                .controlSize(.small)
-            }
-            Divider().opacity(0.5)
-            VStack(alignment: .leading, spacing: 12) {
-                status
-                    .font(.system(size: 12))
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    Button("Restore Defaults") {
-                        stopRecording()
-                        draft = HistoryKeymap()
-                        message = "Default keys restored. Save to apply them."
-                    }
-                    .disabled(draft.overrides.isEmpty)
-                    .accessibilityIdentifier("resetHistoryKeymaps")
-                    Spacer()
-                    Button("Cancel") { dismiss() }
-                        .accessibilityIdentifier("cancelHistoryKeymaps")
-                    Button("Save") {
-                        shortcuts.saveHistoryKeymap(draft)
-                        dismiss()
-                    }
-                    .buttonStyle(PasketButtonStyle(isProminent: true))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(recording != nil || draft == shortcuts.historyKeymap)
-                    .accessibilityIdentifier("saveHistoryKeymaps")
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-        }
-        .frame(width: 520, height: 472)
-        .buttonStyle(PasketButtonStyle())
-        .modifier(PasketSurface())
-        .background { ShortcutEventMonitor(onKeyDown: handleKey) }
-        .onDisappear { shortcuts.setRecordingHistoryKey(false) }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            if recording != nil { stopRecording() }
-        }
-    }
-
-    @ViewBuilder private var status: some View {
-        if let error {
-            Label(error, systemImage: "exclamationmark.triangle")
-                .foregroundStyle(.orange).accessibilityIdentifier("historyKeymapError")
-        } else if let recording {
-            Text("Press a key for \(recording.title). Esc cancels recording.")
-                .foregroundStyle(Color.accentColor)
-        } else if let message {
-            Label(message, systemImage: "checkmark.circle").foregroundStyle(.secondary)
-        } else {
-            Text("Click a key to change it. Choosing an assigned key swaps the two actions.")
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func section(_ title: String, _ commands: [HistoryCommand]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SettingsSectionHeader(title: title)
-            VStack(spacing: 12) {
-                ForEach(commands, id: \.self) { command in
-                    HStack(spacing: 8) {
-                        Text(command.title).font(.system(size: 13, weight: .medium))
-                        Spacer(minLength: 12)
-                        if command == .numbers {
-                            ForEach(["1–9", "⌃1–9"], id: \.self) { keys in
-                                Button { assign(keys, to: command) } label: { ShortcutKeycap(key: keys) }
-                                    .buttonStyle(PasketButtonStyle(isActive: draft[command] == keys))
-                                    .accessibilityLabel(keys == "1–9" ? "Number keys" : "Control and number keys")
-                                    .accessibilityAddTraits(draft[command] == keys ? .isSelected : [])
-                                    .accessibilityIdentifier(keys == "1–9" ? "historyRowsPlain" : "historyRowsControl")
-                            }
-                        } else {
-                            recordButton(command)
-                        }
-                        Button { assign(command.defaultKey, to: command) } label: {
-                            Image(systemName: "arrow.uturn.backward").pasketButtonIcon()
-                        }
-                        .disabled(draft[command] == command.defaultKey)
-                        .help("Restore default (\(command.defaultKey))")
-                        .accessibilityLabel("Restore \(command.title) to default")
-                        .accessibilityIdentifier("resetHistoryKey.\(command.rawValue)")
-                    }
-                }
-            }
-            .padding(12)
-            .modifier(SettingsCard())
-        }
-    }
-
-    private func recordButton(_ command: HistoryCommand) -> some View {
-        let listening = recording == command
-        let key = draft[command]
-        let owner = shortcuts.reservedHistoryKeys(queueActive: true)[key]
-        return Button {
-            stopRecording()
-            if !listening {
-                shortcuts.setRecordingHistoryKey(true)
-                recording = command
-            }
-        } label: {
-            if listening {
-                Text("Press a key…").frame(height: 22)
-            } else {
-                HStack(spacing: 6) {
-                    if owner != nil { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
-                    ShortcutKeycap(key: key)
-                }
-            }
-        }
-        .buttonStyle(PasketButtonStyle(isActive: listening))
-        .help(owner.map { "Also assigned to \($0), which takes priority when active." } ?? "Record a key for \(command.title)")
-        .accessibilityLabel("Change \(command.title) key")
-        .accessibilityValue(listening ? "Recording" : key)
-        .accessibilityIdentifier("historyKey.\(command.rawValue)")
-    }
-
-    private func handleKey(_ event: NSEvent) -> Bool {
-        if Int(event.keyCode) == kVK_Escape {
-            if !event.isARepeat {
-                if recording == nil { dismiss() } else { stopRecording() }
-            }
-            return true
-        }
-        guard let recording else { return false }
-        if !event.isARepeat {
-            assign(HistoryKeymap.key(for: event) ?? "", to: recording)
-        }
-        return true
-    }
-
-    private func assign(_ key: String, to command: HistoryCommand) {
-        do {
-            let swapped = try draft.assign(key, to: command, reservedBy: shortcuts.reservedHistoryKeys(queueActive: true))
-            stopRecording()
-            if let swapped { message = "Swapped \(command.title) and \(swapped.title). Save to apply." }
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func stopRecording() {
-        shortcuts.setRecordingHistoryKey(false)
-        recording = nil
-        message = nil
-        error = nil
-    }
 }
 
 struct ShortcutRecordingView: View {
@@ -2118,25 +2132,14 @@ struct UpdateSettingsView: View {
 }
 #endif
 
-private struct SettingsToggleRow<Accessory: View>: View {
+private struct SettingsToggleRow: View {
     let title: String
     let detail: String
     @Binding var isOn: Bool
     let accessibilityIdentifier: String
-    let accessory: Accessory
-
-    init(title: String, detail: String, isOn: Binding<Bool>, accessibilityIdentifier: String,
-         @ViewBuilder accessory: () -> Accessory = { EmptyView() }) {
-        self.title = title
-        self.detail = detail
-        _isOn = isOn
-        self.accessibilityIdentifier = accessibilityIdentifier
-        self.accessory = accessory()
-    }
 
     var body: some View {
         SettingsControlRow(title: title, detail: detail) {
-            accessory
             Toggle(title, isOn: $isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
@@ -2235,7 +2238,7 @@ private struct SettingsTitle: View {
 struct SettingsSectionHeader: View {
     let title: String
     var category: SettingsCategory?
-    var showsUnsavedChanges = false
+    var unsavedIdentifier: String?
 
     var body: some View {
         HStack(spacing: 4) {
@@ -2246,11 +2249,11 @@ struct SettingsSectionHeader: View {
             }
             SettingsTitle(title: title)
             Spacer()
-            if showsUnsavedChanges {
+            if let unsavedIdentifier {
                 Text("Unsaved changes")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.orange)
-                    .accessibilityIdentifier("historyLimitsUnsaved")
+                    .accessibilityIdentifier(unsavedIdentifier)
             }
         }
         .font(.system(size: 12, weight: .medium))

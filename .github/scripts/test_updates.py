@@ -22,7 +22,7 @@ def release(tag, draft=False):
         "tag_name": tag,
         "draft": draft,
         "published_at": "2026-12-01T12:00:00Z",
-        "body": "Faster search & <better> previews",
+        "body": "## Faster search\n\n- Preview `<text>` & [more](https://example.com/)",
         "assets": [{"name": dmg_name(tag) + suffix} for suffix in ("", ".sig")],
     }
 
@@ -78,6 +78,8 @@ class TestFeed(unittest.TestCase):
             self.assertEqual(beta.findtext("s:version", namespaces=NS), "22")
             self.assertEqual(beta.findtext("s:shortVersionString", namespaces=NS), preview[1:])
             self.assertEqual(beta.findtext("description"), release(preview)["body"])
+            for item in (beta, stable):
+                self.assertEqual(item.find("description").get(f"{{{SPARKLE}}}format"), "markdown")
             enclosure = beta.find("enclosure")
             self.assertTrue(enclosure.get("url").endswith(f"/{preview}/{dmg_name(preview)}"))
             self.assertEqual(enclosure.get(f"{{{SPARKLE}}}edSignature"), "sig")

@@ -244,8 +244,8 @@ travels with the GitHub release so retries can verify the same bytes.
 
 After a non-alpha release goes live, the serialized Pages job rebuilds the
 [appcast](../.github/scripts/appcast.py) from published releases with signatures.
-It checks the latest stable image and any newer beta or RC, includes the GitHub
-release notes as plain text, and signs and verifies the feed before deployment.
+It checks the latest stable image and any newer beta or RC, embeds the GitHub
+release notes as Markdown, and signs and verifies the feed before deployment.
 Re-running an older job cannot promote an older beta over a newer stable release.
 If only deployment fails, rerun the failed Pages job in the existing run.
 

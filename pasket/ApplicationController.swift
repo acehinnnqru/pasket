@@ -276,6 +276,8 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             #else
             panel.present(takingFocus: true, reduceMotion: reduceMotion)
             #endif
+            // Register the Normal mode key monitor before dispatching the first key.
+            if newPanel && shortcuts.vimModeEnabled { panel.contentView?.layoutSubtreeIfNeeded() }
         }
         signposter.endInterval("History Panel Show", interval)
         if panel?.isVisible == true { historyStatistics.recordEvent() }

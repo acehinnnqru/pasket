@@ -313,6 +313,18 @@ final class ClipboardStore {
         return !isDebugMode && selectedDetail?.id == item.id && selectedDetail?.copiedAt == item.copiedAt
             ? selectedDetail : item
     }
+    var canSelectText: Bool {
+        guard !isDebugMode, !isLoading, !isSearching, !storageBlocked,
+              let item = selectedItem, [.text, .link, .email].contains(item.kind),
+              !item.content.isEmpty else { return false }
+        return !captureFilters.maskPasswords || item.passwordMask == nil
+    }
+    // Visual mode needs the full text, including characters beyond the history summary.
+    var selectableTextItem: ClipboardItem? {
+        guard let item = selectedDetail, item.id == selectedID, item.copiedAt == selectedItem?.copiedAt,
+              canSelectText else { return nil }
+        return item
+    }
     var isStorageBlocked: Bool { storageBlocked }
     var canToggleCollection: Bool { !isDebugMode && !isLoading && !isStorageBlocked }
     var canCopySelection: Bool {
@@ -1082,6 +1094,55 @@ final class ClipboardStore {
         return copied
     }
 
+    private func writeText(_ text: String, concealed: Bool) throws {
+        let representation = NSPasteboardItem()
+        guard representation.setString(text, forType: .string),
+              !concealed || representation.setData(Data(), forType: .concealed) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([representation]) else { throw CocoaError(.fileWriteUnknown) }
+        copiedChangeCount = pasteboard.changeCount
+    }
+
+    func copyTextSelection(_ text: String) -> Bool {
+        guard let original = selectableTextItem, !isCopying, !pasteQueue.isPasting, !text.isEmpty else { return false }
+        guard text.contains(where: { !$0.isWhitespace }) else {
+            copyError = "Select at least one non-space character."
+            return false
+        }
+        guard text.dropFirst(retentionSettings.maximumTextCharacters).isEmpty else {
+            copyError = "Select up to \(retentionSettings.maximumTextCharacters.formatted()) characters."
+            return false
+        }
+        var item = ClipboardItem.text(text, source: original.source, at: .now)
+        item.deviceID = syncPreferences.deviceID
+        item.isConcealed = original.isConcealed
+        guard !captureFilters.excludesApp(item.source.bundleIdentifier),
+              !captureFilters.skipPasswords || item.passwordMask == nil else {
+            copyError = "Your privacy settings exclude this selection from history."
+            return false
+        }
+        pasteQueue.cancel()
+        copiedChangeCount = nil
+        defer { monitor.checkpoint() }
+        do {
+            try writeText(text, concealed: item.isConcealed == true)
+        } catch {
+            copyError = "Could not copy the selected text."
+            return false
+        }
+        query = ""
+        if let kind = filter.kind, kind != item.kind { filter = .all }
+        insert(item, isExternalCopy: false)
+        selectedID = items.first?.id
+        // The save can reuse a duplicate ID outside the current page. Have an immediate
+        // Return wait for that same refresh before resolving the normal paste target.
+        selectsFirstResultOnReload = true
+        isSearching = true
+        return true
+    }
+
     private func copyItems(_ requestedIDs: [UUID]? = nil, separator: ClipboardTextSeparator = .newline,
                            reversed: Bool = false, mergeLayout: ClipboardImageMergeLayout? = nil,
                            mergeStyle: ClipboardImageMergeStyle = .init(),
@@ -1194,14 +1255,7 @@ final class ClipboardStore {
                 }
             default:
                 let text = fullItems.map(\.content).joined(separator: separator.value)
-                let representation = NSPasteboardItem()
-                guard representation.setString(text, forType: .string) else { throw CocoaError(.fileWriteUnknown) }
-                if fullItems.contains(where: { $0.isConcealed == true }) {
-                    guard representation.setData(Data(), forType: .concealed) else { throw CocoaError(.fileWriteUnknown) }
-                }
-                pasteboard.clearContents()
-                guard pasteboard.writeObjects([representation]) else { throw CocoaError(.fileWriteUnknown) }
-                copiedChangeCount = pasteboard.changeCount
+                try writeText(text, concealed: fullItems.contains { $0.isConcealed == true })
             }
             monitor.checkpoint()
             let now = Date()

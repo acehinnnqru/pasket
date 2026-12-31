@@ -96,7 +96,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   both bindings. Registration failures leave the dialog open with the draft intact
   and the saved bindings unchanged.
 - By default the search field receives focus whenever the panel opens. Search the complete saved content or
-  source app and filter by type. Arrow keys and row clicks change the selected entry while keeping
+  source app and filter by type or app. Arrow keys and row clicks change the selected entry while keeping
   the search field focused, so you can continue typing immediately.
 - History opens in Timeline on the screen containing the pointer. Older view and
   cursor preferences are ignored. No database migration is required.
@@ -113,7 +113,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   fade out over 80 ms unless motion is reduced. Re-entering a row or the preview
   cancels dismissal. Entering search, changing filters or opening a menu cancels
   automatic preview immediately.
-- The eye or **v** in Normal mode immediately pins the preview to the focused row
+- The eye or **Shift-V** in Normal mode immediately pins the preview to the focused row
   and follows subsequent selection changes, including within a marked group.
   Repeat to unpin and return to automatic previews. Both controls update
   **Settings → General → Keep Timeline preview open** immediately. The setting
@@ -138,8 +138,9 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   new folder chosen via a directory picker. It excludes bookmarks and fingerprints.
 - **Settings → Shortcuts → Vim mode** is off by default. The switch saves immediately.
   When enabled, each new presentation opens in Normal mode. Press **i** or click the search
-  area to enter Insert mode. Letters and digits now edit the query. **Escape** keeps the query
-  and returns to Normal mode. **Escape** then dismisses history and its preview together.
+  area to enter Insert mode and focus the field immediately. Letters and digits now edit
+  the query. **Escape** keeps the query and returns to Normal mode. **Escape** then
+  dismisses history and its preview together.
   Closing a menu restores the mode it opened from. Keyboard commands are local to history and leave the configured
   shortcuts, active dialogs and Live Text selection controls in place.
 - **Keymaps…** appears beside the enabled Vim mode switch. Click a binding to
@@ -157,7 +158,16 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   and **Return** keep their usual functions. **1–9** select a single row for preview, replacing
   any previous selection. The list shows up to nine complete rows in both Normal and Insert
   modes. Only Normal mode numbers the rows. A failed row's number retries loading.
-  **b** requests broader matches when available. **v** pins or unpins the preview.
+  **b** requests broader matches when available. **Shift-V** pins or unpins the preview.
+- **v** opens the focused entry's full, unmasked text in Visual mode. Images,
+  files and masked passwords have no Select action. **h/j/k/l** and arrow keys
+  extend the selection by character or displayed line. **0** and **$** go to the
+  line boundaries. **Space** starts a new selection at the active character,
+  **o** switches ends and **Command-A** selects all. **Escape** cancels.
+  **Return** has no action in Visual mode. **y** or **Command-C** copies the
+  selection, clears the search and any incompatible type filter, and focuses
+  the first entry in Normal mode. The source app stays the same. A duplicate
+  moves to the top. A subsequent **Return** uses the usual history paste path.
 - In Normal mode **Control-D** moves down four entries and **Control-U** moves up
   four. Both repeat when held. Paging keeps marks and preserves the selected
   row's on-screen number when possible, even across dates or with a paste queue.
@@ -171,7 +181,12 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
 - **f** opens the type and source filters, **r** resets both, **o** opens Options and **m** opens More.
   In a menu, use **j/k** and **Return** or the key shown beside an enabled action.
   Menu shortcuts temporarily take the place of the row numbers. **Escape** backs out one level.
-  **Shift-D** deletes the selection, with confirmation for multiple entries. Holding it
+- In the filter menu, **a** or **→** focuses the current source or **All Apps**.
+  **t** or **←** focuses the current type. In Normal mode, **j/k** and **↓/↑** wrap
+  within that column. **Return** applies the highlighted choice, **Escape** cancels
+  and **1–6** choose a type directly. Custom movement keys take precedence over
+  the fixed **a** and **t** shortcuts.
+- Outside menus, **Shift-D** deletes the selection, with confirmation for multiple entries. Holding it
   does not repeat deletion. **c** toggles collection, **n** pastes the next queued item,
   **x** cancels the queue, **t** dismisses a notification and **a** uses its action.
 - Click to select one entry, Command-click to toggle individual entries, and Shift-click to select
@@ -885,16 +900,26 @@ For the desktop smoke test:
    Existing saved shortcuts must be preserved and skip unnecessary shortcut guidance.
    Dismiss history and copy `Pasket interaction check 2000` from a text editor.
 2. With Vim mode off, open history using your shortcut or the menu bar. Search should accept typing immediately.
-   Enable Vim mode temporarily. In **Keymaps…**, assign **f** to Search and check Filter by type
-   changes to **i**. Choose **Control-1–9**, save, reopen and verify the keycaps and actions.
+   Enable Vim mode temporarily. In **Keymaps…**, assign **f** to Search and check that
+   **Filter by type or app** changes to **i**. Choose **Control-1–9**, save, reopen
+   and verify the keycaps and actions.
    Cancel an edit, reopen, restore defaults and save. Verify **j/k** move the selection without typing and
-   **i** followed by `jk1` enters all three characters. Check Escape retains the query, then closes.
+   **i** immediately followed by `jk1` enters all three characters without a click.
+   Check Escape retains the query, then closes.
+   On a multiline entry press **v**, move to the middle with **j/l** and start
+   a new selection with **Space**. Extend it across a line break and swap ends
+   with **o**. Check Return leaves the selection intact and Escape restores
+   the list with the same focus and marks. Repeat with **y** and immediately
+   press Return. Check only the selected text is pasted and appears first on reopen.
    Reopen from Insert mode and confirm it starts in Normal mode. Turn the wheel one tick
    and verify the preview stays put. Press **1** to select the former second row. Try a
    fast burst, reverse direction and check the new numbers. Verify **Control-D** and
    **Control-U** move four items with and without a paste queue. Check focus, marks
-   and numbering at both ends. Open **f** and use a numbered option,
-   then reset with **r**. Test **j/k**, Return and Escape in the menus. Disable Vim mode and
+   and numbering at both ends. Open **f** and use a numbered option. Press **f** then
+   **a**, move through the apps with **j/k** and press Return. Check the type stays set.
+   Reopen with **f**, press **a** and verify the current app is in view. Check both ends
+   wrap within the column. Press **t** to switch back and Escape to cancel. Reset with **r**.
+   Test **j/k**, Return and Escape in the other menus. Disable Vim mode and
    reopen to confirm search focus returns.
 3. Search `interaction check`, select the entry, and press Return.
 4. With event-posting permission granted, confirm the panel closes, the item is pasted exactly once
@@ -977,13 +1002,13 @@ For the desktop smoke test:
    full content, the selected row stays put and the search field keeps focus.
    Move out and back during the fade to verify the preview stays open. Move out
    again and check that it closes. With Reduce Motion, only the grace period remains.
-   Browse quickly with arrow keys, then pin the preview with the eye or **v**.
+   Browse quickly with arrow keys, then pin the preview with the eye or **Shift-V**.
    Check that the time gutter, image strips, selection and paste order stay in place.
    Drag and double-click each window edge and verify the widths after reopening.
    Check the secondary display and a narrower screen. Press Escape once with an
    automatic or pinned preview and verify both windows close. Enable **Keep Timeline
    preview open** and reopen history. Verify the preview appears immediately. Press
-   **v** in Normal mode to unpin, check the switch turned off and reopen to verify
+   **Shift-V** in Normal mode to unpin, check the switch turned off and reopen to verify
    automatic previews. Click the eye and check the switch turned back on.
    On a profile that previously used the two-column view, check that the shortcut
    and menu bar both open Timeline with the saved preview preference and widths.

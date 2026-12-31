@@ -255,6 +255,11 @@ and preserve selection, hover, focus, keyboard navigation and accessible labels.
   380-by-222 content area, 12-point padding and a 160-point type column to fit
   all six options with keycaps alongside a scrollable source list. Cap the trigger
   label at 168 points so a long app name leaves space for search.
+  Keep the two column headings visible while apps scroll. In Normal mode, place
+  **t** and **a** keycaps beside the headings. Use the 22-point keycap height
+  for both headings so the rows stay aligned even when a shortcut is unavailable.
+  Give the keyboard target the history row's accent outline to distinguish it
+  from the two applied filters, which keep their active button styling.
 - Timeline keeps the date headers, time gutter and image strips during search.
   Use a 22-point first day header and 32 points for later days, with a thin rule.
   Reserve 96 points for a localized time and a 7-point marker. Center the line under
@@ -445,6 +450,14 @@ entry until activated. Insert mode restores the editable field and an **esc** hi
 Group the four-row shortcuts with the single-row navigation hints. Hide shortcuts
 claimed by another action and hide the paging hints while a menu owns navigation.
 Reserve the number column while a menu is open to keep titles stable.
+
+For selectable text, show **Select text** and its keycap beside the Normal mode
+navigation hints. Visual mode temporarily uses the full panel for the focused
+entry so wrapped lines have room and list shortcuts stay out of the way.
+Keep the preview preference intact. Use the preview's 14-point text and
+3-point line spacing, the native text selection highlight and an underline
+on the moving endpoint. Show movement hints in the header and keep Visual,
+selection controls, Cancel and Copy in the footer.
 
 Vim mode uses up to nine fixed positions for the nine digit keys. Numbered rows keep
 the same 8-point inset and 3-point gaps. Divide the available height evenly,

@@ -1518,10 +1518,10 @@ struct HistoryKeymapView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     section("Navigation", [.insert, .down, .up, .halfPageDown, .halfPageUp, .numbers])
-                    section("History", [.filter, .resetFilter, .broaderMatches, .inspect, .options, .more, .collection, .delete])
+                    section("History", [.filter, .resetFilter, .broaderMatches, .visual, .inspect, .options, .more, .collection, .delete])
                     section("Paste queue and notifications", [.pasteNext, .cancelQueue, .noticeAction, .dismissNotice])
                     section("Menu actions", HistoryCommand.allCases.filter(\.menuOnly))
-                    SettingsLabel(title: "Fixed keys", detail: "Return pastes or confirms. Esc goes back. Tab marks a row and Shift-Tab selects recent copies. Arrow keys and numbered menu choices stay available.")
+                    SettingsLabel(title: "Fixed keys", detail: "Return pastes from history or confirms a menu choice. Esc goes back. Tab marks a row and Shift-Tab selects recent copies. In Visual mode, extend with h/j/k/l or arrows and copy with y.")
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 16)

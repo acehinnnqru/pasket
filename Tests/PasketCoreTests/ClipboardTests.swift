@@ -1658,6 +1658,96 @@ struct ClipboardTests {
         await fixture.cleanUp()
     }
 
+    @Test func visualCopySelectsOnlyTheNewFirstEntryBeforeAnImmediatePaste() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        await fixture.start()
+        let selection = "👩🏽‍💻 你好\nsecond line"
+        let original = String(repeating: "x", count: 550) + selection + " suffix"
+        await fixture.copy(original)
+        await fixture.copy("other marked item")
+        store.prepareForPresentation()
+        await store.flush()
+        store.toggleSelectionMark()
+        store.moveSelection(by: 1)
+        await store.loadSelection()
+        #expect(store.selectedIDs.count == 2)
+        #expect(store.selectableTextItem?.content == original)
+        #expect(store.copyTextSelection(selection))
+        #expect(store.selectedItem?.content == selection)
+        #expect(store.markedIDs.isEmpty)
+        #expect(store.selectedIDs.count == 1)
+        #expect(fixture.pasteboard.string(forType: .string) == selection)
+        #expect(await store.copySelection())
+        #expect(fixture.pasteboard.string(forType: .string) == selection)
+        store.pollClipboard()
+        await store.flush()
+        #expect(store.totalCount == 3)
+        #expect(store.selectedID == store.resultReferences.first?.id)
+        #expect(store.selectedItem?.content == selection)
+        await fixture.restart()
+        #expect(fixture.store.items.first?.content == selection)
+        #expect(fixture.store.totalCount == 3)
+        await fixture.cleanUp()
+    }
+
+    @Test func visualCopyResolvesDuplicatesOutsideTheCurrentSearchAndTypeFilter() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        await fixture.start()
+        await fixture.copy("example.org")
+        let existing = try #require(store.items.first?.id)
+        await fixture.copy("https://example.org/notes")
+        store.prepareForPresentation()
+        store.query = "notes"
+        store.filter = .links
+        await store.flush()
+        #expect(store.items.count == 1)
+        let link = try #require(store.selectableTextItem)
+        store.sourceFilter = HistorySourceKey(link.source)
+        await store.flush()
+        #expect(store.copyTextSelection("example.org"))
+        #expect(await store.copySelection())
+        await store.flush()
+        #expect(store.query.isEmpty)
+        #expect(store.filter == .all)
+        #expect(store.sourceFilter == HistorySourceKey(link.source))
+        #expect(store.items.map(\.id) == [existing, link.id])
+        #expect(store.selectedID == existing)
+        #expect(fixture.pasteboard.string(forType: .string) == "example.org")
+        #expect(store.copyTextSelection("example.org"))
+        await store.flush()
+        #expect(store.selectedID == existing)
+        #expect(store.totalCount == 2)
+        await fixture.cleanUp()
+    }
+
+    @Test func visualCopyRespectsMaskingExclusionsAndConcealedMarkers() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        await fixture.start()
+        fixture.write("concealed text")
+        #expect(fixture.pasteboard.setData(Data(), forType: .concealed))
+        store.pollClipboard()
+        await store.flush()
+        let initial = fixture.pasteboard.changeCount
+        #expect(!store.canSelectText)
+        #expect(!store.copyTextSelection("text"))
+        store.captureFilters.maskPasswords = false
+        #expect(store.canSelectText)
+        store.captureFilters.skipPasswords = true
+        #expect(!store.copyTextSelection("text"))
+        #expect(fixture.pasteboard.changeCount == initial)
+        store.captureFilters.skipPasswords = false
+        #expect(store.copyTextSelection("text"))
+        #expect(fixture.pasteboard.types?.contains(.concealed) == true)
+        await store.flush()
+        #expect(store.selectedItem?.isConcealed == true)
+        store.captureFilters.maskPasswords = true
+        #expect(!store.canSelectText)
+        await fixture.cleanUp()
+    }
+
     @Test func copyingPreviewTextKeepsTheOriginalImagePasteable() async throws {
         let fixture = try Fixture()
         await fixture.start()
@@ -1668,6 +1758,8 @@ struct ClipboardTests {
         await fixture.store.flush()
         let image = try #require(fixture.store.selectedItem)
 
+        #expect(!fixture.store.canSelectText)
+        #expect(!fixture.store.copyTextSelection("image"))
         #expect(fixture.store.copyImagePreviewText("端口已使用 EADDRINUSE"))
         #expect(fixture.pasteboard.string(forType: .string) == "端口已使用 EADDRINUSE")
         fixture.store.pollClipboard()

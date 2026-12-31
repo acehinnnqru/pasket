@@ -28,8 +28,8 @@ Keep text, links, email addresses, images, and file references in one searchable
 history. Search saved text or the source app with keywords, initials, or fuzzy
 matches (`hlo` finds `hello`). Ordinary matches appear first; scroll to the end or choose
 **Find broader matches** to expand the search. Empty levels expand automatically, and fuzzy
-matches stay within a line with limited character gaps. Filter by content type, browse entries grouped by
-date, and preview text and images before choosing what to paste.
+matches stay within a line with limited character gaps. Filter by content type or source app,
+browse entries grouped by date, and preview text and images before choosing what to paste.
 
 On Macs that support Live Text, drag over words in a static image preview to copy
 them as text. Turn on **Search Text in Images** in Settings → History to find newly saved
@@ -81,7 +81,7 @@ Click a timestamp to mark a group. To mark one entry, click its circle or press
 
 When you open Timeline, the first entry previews automatically after a brief pause.
 Hover over another entry or use the arrow keys to preview it. Hovering leaves
-your paste selection alone. Use the eye button or **v** in Vim Normal mode
+your paste selection alone. Use the eye button or **Shift-V** in Vim Normal mode
 to keep the preview open as you move through entries.
 Use either control again to return to automatic previews. Both update
 **Settings → General → Keep Timeline preview open**.
@@ -111,14 +111,23 @@ Vim mode shows up to nine complete rows. Turn the wheel slowly to move one row
 at a time or spin faster to cover more ground. The numbers follow the visible
 entries while the current selection stays put.
 
-Press **i** or click the search field to type. **Escape** keeps your search and
+Press **i** or click the search field to start typing immediately. **Escape** keeps your search and
 returns to Normal mode. Press **Escape** again to close history.
-Keycaps show the available actions. Try **f** to filter, **o** for Options,
-or **m** for more actions. Each menu shows its own shortcuts.
+
+Press **v** on text, a link or an email address to enter Visual mode. Use **h/j/k/l**
+or the arrow keys to extend the selection. Press **Space** to start again at the
+underlined character, or **o** to move the other end. Press **y** to copy the text
+and focus it at the top of history. You're back in Normal mode, where **Return**
+pastes the new entry. **Escape** cancels the selection.
+
+Press **f** to filter. Press **a** to focus the source apps, move with **j/k** or
+**↓/↑**, then press **Return** to apply. **t** returns to content types.
+You can also press **1–6** directly after **f** to pick a type. **Escape** cancels
+the menu and **r** resets both filters. Use **o** for Options or **m** for more actions.
 
 To change the bindings, click **Keymaps…** beside the enabled Vim mode switch.
 Click a key and press its replacement. For example, assigning **f** to Search
-swaps it with Filter by type. Choose **1–9** or **Control-1–9** for row selection.
+swaps it with **Filter by type or app**. Choose **1–9** or **Control-1–9** for row selection.
 Click **Save** to apply your changes. Turning Vim mode off keeps your keymap.
 
 ### Keep a copy in view

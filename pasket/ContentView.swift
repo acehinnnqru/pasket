@@ -38,12 +38,18 @@ struct ContentView: View {
         let text: String
     }
 
+    private struct VisualSession {
+        let target: PreviewIdentity
+        var selection: HistoryVisualSelection?
+        var pending: [HistoryVisualCommand] = []
+    }
+
     private var selectionIdentity: PreviewIdentity? {
         store.selectedItem.map(identity)
     }
 
     private var previewItem: ClipboardItem? {
-        guard store.isPresented else { return nil }
+        guard store.isPresented, keyboardMode != .visual else { return nil }
         guard !isDialogPresented,
               let id = timelinePreview.displayedID(focus: store.selectedID, pinned: appearance.keepTimelinePreviewOpen)
         else { return nil }
@@ -61,6 +67,7 @@ struct ContentView: View {
 
     @FocusState private var searchFocused: Bool
     @State private var editingPresentation: UUID?
+    @State private var visual: VisualSession?
     @State private var rowWindow = HistoryRowWindow()
     @State private var previewTextSelection: PreviewTextSelection?
     @State private var presentedMenu: HistoryMenu?
@@ -84,9 +91,15 @@ struct ContentView: View {
     @State private var startsQueueAfterSetup = false
 
     private var isMenuPresented: Bool { presentedMenu != nil }
+    private var activeVisual: VisualSession? {
+        guard let visual, shortcuts.vimModeEnabled, store.isPresented,
+              visual.target == selectionIdentity, store.canSelectText else { return nil }
+        return visual
+    }
     private var keyboardMode: HistoryKeyboardMode {
-        HistoryKeyboardMode(enabled: shortcuts.vimModeEnabled, presentation: store.presentationID,
-                            editing: editingPresentation)
+        if activeVisual != nil { return .visual }
+        return HistoryKeyboardMode(enabled: shortcuts.vimModeEnabled, presentation: store.presentationID,
+                                   editing: editingPresentation)
     }
     private var isNormalMode: Bool { keyboardMode == .normal }
     private var canNavigate: Bool { searchFocused || (isNormalMode && selectedPreviewText == nil) }
@@ -204,14 +217,27 @@ struct ContentView: View {
 
     private var historyLayout: some View {
         VStack(spacing: 0) {
-            searchBar
-            if store.pasteQueue.isActive {
-                queueStatus
-                Divider().opacity(0.5)
+            if let session = activeVisual {
+                if let selection = session.selection {
+                    visualContent(selection)
+                } else {
+                    ProgressView("Loading text…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .task {
+                            if store.selectableTextItem == nil { await store.loadSelection() }
+                            if !Task.isCancelled { loadVisualText() }
+                        }
+                }
+            } else {
+                searchBar
+                if store.pasteQueue.isActive {
+                    queueStatus
+                    Divider().opacity(0.5)
+                }
+                contentArea
+                if shortcuts.vimModeEnabled { notices.fixedSize(horizontal: false, vertical: true) }
+                footer
             }
-            contentArea
-            if shortcuts.vimModeEnabled { notices.fixedSize(horizontal: false, vertical: true) }
-            footer
         }
         .buttonStyle(PasketButtonStyle())
         .background {
@@ -220,11 +246,12 @@ struct ContentView: View {
                     isOptionHeld = false
                     dismissMenus()
                 }
-                searchFocused = isKey && !isNormalMode && !isMenuPresented && !isDialogPresented
+                if isKey { restoreSearchFocus() } else { searchFocused = false }
             }
         }
         .background {
             ShortcutEventMonitor(onFlagsChanged: { event in
+                guard keyboardMode != .visual else { return }
                 let held = event.modifierFlags.contains(.option)
                 guard held != isOptionHeld else { return }
                 isOptionHeld = held
@@ -238,6 +265,7 @@ struct ContentView: View {
                 }
             }) { event in
                 guard !isDialogPresented, !shortcuts.isRecording else { return false }
+                if keyboardMode == .visual { return handleVisualKey(event) }
                 if let text = selectedPreviewText {
                     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
                     if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
@@ -347,13 +375,57 @@ struct ContentView: View {
     }
 
     private func restoreSearchFocus() {
-        searchFocused = !isNormalMode && !isDialogPresented && !isMenuPresented
+        searchFocused = (keyboardMode == .standard || keyboardMode == .insert) && !isDialogPresented && !isMenuPresented
+    }
+
+    private func beginVisual() {
+        guard store.canSelectText, let target = selectionIdentity else { return }
+        timelinePreview.cancelAutomatic()
+        previewTextSelection = nil
+        let selection = store.selectableTextItem.map { HistoryVisualSelection(text: $0.content) }
+        visual = VisualSession(target: target, selection: selection)
+    }
+
+    private func loadVisualText() {
+        guard let session = activeVisual, session.selection == nil else { return }
+        guard let item = store.selectableTextItem else { visual = nil; return }
+        let selection = HistoryVisualSelection(text: item.content)
+        visual = VisualSession(target: session.target, selection: selection)
+        for command in session.pending { applyVisualCommand(command) }
+    }
+
+    private func copyVisualSelection() {
+        guard let selection = activeVisual?.selection, store.copyTextSelection(selection.selectedText) else { return }
+        visual = nil
+        rowWindow.reset()
+    }
+
+    private func handleVisualKey(_ event: NSEvent) -> Bool {
+        guard let command = HistoryVisualCommand(event: event, using: keymap) else {
+            // Keep Return, row numbers and other history commands out of text selection.
+            return event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+        }
+        if event.isARepeat, [.cancel, .copy, .swapEnds].contains(command) { return true }
+        applyVisualCommand(command)
+        return true
+    }
+
+    private func applyVisualCommand(_ command: HistoryVisualCommand) {
+        if command == .cancel { visual = nil }
+        else if let selection = activeVisual?.selection {
+            if command == .copy { copyVisualSelection() }
+            else { selection.apply(command) }
+        } else {
+            // Rapid navigation can reach Visual before the focused item's detail read completes.
+            visual?.pending.append(command)
+        }
     }
 
     private func beginSearch() {
         timelinePreview.cancelAutomatic()
         previewTextSelection = nil
         editingPresentation = store.presentationID
+        restoreSearchFocus()
     }
 
     private func endSearch() {
@@ -425,6 +497,7 @@ struct ContentView: View {
             if store.canLoadBroaderMatches, !store.isLoadingBroaderMatches, !store.isSearching {
                 Task { await store.loadBroaderMatches() }
             }
+        case .visual: beginVisual()
         case .inspect: togglePreview()
         case .pasteNext:
             if store.pasteQueue.isActive, !store.pasteQueue.isPasting, !store.isCopying {
@@ -439,11 +512,15 @@ struct ContentView: View {
         case .numbers, .pin, .saveImage, .deleteUnavailable, .clearHistory, .settings, .background, .roundedCorners, .back:
             return false // Handled by numbered rows or the focused menu.
         }
+        // Lay out text and install the field editor or menu monitor before the next keystroke.
+        if command == .insert || command == .visual || isMenuPresented {
+            event.window?.contentView?.layoutSubtreeIfNeeded()
+        }
         return true
     }
 
     private var allowsAutomaticPreview: Bool {
-        store.isPresented && !appearance.keepTimelinePreviewOpen
+        store.isPresented && keyboardMode != .visual && !appearance.keepTimelinePreviewOpen
             && !isMenuPresented && !isDialogPresented
     }
 
@@ -495,6 +572,9 @@ struct ContentView: View {
             }
         }
         .task(id: selectionIdentity) { if store.isPresented { await store.loadSelection() } }
+        .onChange(of: keyboardMode) {
+            if keyboardMode != .visual { visual = nil }
+        }
         .onChange(of: allowsAutomaticPreview) {
             if !allowsAutomaticPreview { timelinePreview.cancelAutomatic() }
         }
@@ -586,6 +666,7 @@ struct ContentView: View {
         }
         .onExitCommand {
             if isMenuPresented { dismissMenus() }
+            else if keyboardMode == .visual { visual = nil }
             else if keyboardMode == .insert { endSearch() }
             else { onDismiss() }
         }
@@ -665,9 +746,6 @@ struct ContentView: View {
                     navigate(by: -1)
                     return .handled
                 }
-                .onAppear {
-                    if keyboardMode == .insert { searchFocused = true }
-                }
             if keyboardMode == .insert {
                 Button(action: endSearch) {
                     HStack(spacing: 6) {
@@ -690,6 +768,59 @@ struct ContentView: View {
         }
         hints.append(isMenuPresented ? "Escape goes back" : "Tab toggles selection")
         return hints.joined(separator: ". ")
+    }
+
+    @ViewBuilder
+    private func visualContent(_ selection: HistoryVisualSelection) -> some View {
+        HStack(spacing: 8) {
+            Text("Select text").font(.system(size: 16, weight: .medium))
+            Text(store.selectedItem?.source.name ?? "").lineLimit(1).foregroundStyle(.secondary)
+            Spacer()
+            HStack(spacing: 4) {
+                ForEach(["h", "j", "k", "l"], id: \.self) { ShortcutKeycap(key: $0) }
+                Text("Extend").padding(.leading, 4)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Extend the selection with H, J, K, L or the arrow keys")
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        Divider().opacity(0.5)
+        HistoryVisualTextView(selection: selection)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+        notices.fixedSize(horizontal: false, vertical: true)
+        Divider().opacity(0.5)
+        HStack(spacing: 6) {
+            Text("Visual")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .accessibilityLabel("Visual mode")
+            Button { selection.apply(.restart) } label: {
+                HStack(spacing: 6) { Text("Start here"); ShortcutKeycap(key: "Space") }
+            }
+            .help("Start a new selection at the underlined character")
+            Button { selection.apply(.swapEnds) } label: {
+                HStack(spacing: 6) { Text("Switch end"); ShortcutKeycap(key: "o") }
+            }
+            .help("Move the other end of the selection")
+            Spacer()
+            Button { visual = nil } label: {
+                HStack(spacing: 6) { Text("Cancel"); ShortcutKeycap(key: "esc") }
+            }
+            Button(action: copyVisualSelection) {
+                HStack(spacing: 6) { Text("Copy"); ShortcutKeycap(key: "y") }
+            }
+            .buttonStyle(PasketButtonStyle(isProminent: true))
+            .accessibilityHint("Copy the selection and focus it at the top of history")
+            .accessibilityIdentifier("copyHistoryTextSelection")
+        }
+        .controlSize(.large)
+        .lineLimit(1)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
     }
 
     private var searchBar: some View {
@@ -757,6 +888,18 @@ struct ContentView: View {
         let filtered = store.filter != .all || store.sourceFilter != nil
         let title = filterTitle
         return HStack(spacing: 4) {
+            if isNormalMode, !isMenuPresented, store.canSelectText {
+                Button(action: beginVisual) {
+                    HStack(spacing: 6) {
+                        Text("Select text")
+                        commandHint(.visual)
+                    }
+                }
+                .focusable(false)
+                .help("Select text in this entry")
+                .accessibilityLabel("Select text")
+                .accessibilityIdentifier("selectHistoryText")
+            }
             if filtered {
                 Button(action: resetFilter) {
                     iconLabel(.resetFilter) { Image(systemName: "xmark.circle.fill") }
@@ -1469,6 +1612,22 @@ struct ContentView: View {
     private func dismissMenus() {
         presentedMenu = nil
         restoreSearchFocus()
+    }
+}
+
+private struct HistoryVisualTextView: NSViewRepresentable {
+    let selection: HistoryVisualSelection
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.documentView = selection.view
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        if scrollView.documentView !== selection.view { scrollView.documentView = selection.view }
     }
 }
 

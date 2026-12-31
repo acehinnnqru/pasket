@@ -10,10 +10,15 @@ nonisolated struct ClipboardHistoryReference: Identifiable, Equatable, Sendable 
 
 nonisolated struct ClipboardHistoryLayout {
     static let pageSize = 50
-    static let overscan: Double = 200
     static let footerHeight: Double = 50
+    static let rowHeight: Double = 36
+    static let managementStripHeight: Double = 132
     static let spacing: Double = 3
     static let inset: Double = 8
+    // Render one full-height image strip past each edge. Look further ahead for
+    // summaries so a page usually arrives before its first button is built.
+    static let overscan = managementStripHeight
+    static let prefetch = 2 * overscan
 
     struct Entry: Identifiable {
         enum ID: Hashable {
@@ -34,6 +39,7 @@ nonisolated struct ClipboardHistoryLayout {
         var maxY: Double { y + height }
     }
 
+    let management: Bool
     let entries: [Entry]
     let height: Double
     private let itemEntries: [UUID: Int]
@@ -79,15 +85,16 @@ nonisolated struct ClipboardHistoryLayout {
                         ids.append(references[start].id)
                         start += 1
                     }
-                    append(.images(ids), index: index, height: management ? 132 : 90, batch: batch)
+                    append(.images(ids), index: index, height: management ? Self.managementStripHeight : 90, batch: batch)
                 } else {
                     let id = references[start].id
                     itemEntries[id] = entries.count
-                    append(.item(id), index: start, height: 36, batch: batch)
+                    append(.item(id), index: start, height: Self.rowHeight, batch: batch)
                     start += 1
                 }
             }
         }
+        self.management = management
         self.entries = entries
         self.itemEntries = itemEntries
         height = y - (entries.isEmpty ? 0 : Self.spacing) + Self.inset

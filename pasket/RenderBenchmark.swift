@@ -113,10 +113,14 @@ private struct RenderRun: Encodable {
 }
 
 extension AppBenchmark {
-    fileprivate func renderScenario(_ name: StaticString, probe: RenderProbe, panel: NSPanel,
+    fileprivate func renderScenario(_ name: StaticString, probe: RenderProbe, panel: NSWindow,
                                     seconds: Int, work: (Double) async throws -> Int) async throws -> RenderSample {
         try await Task.sleep(for: .milliseconds(250))
-        try check(panel.isVisible && (probe.appOnly || panel.isKeyWindow) && store.isPresented, "Panel focus before \(name)")
+        func ready() -> Bool {
+            panel.isVisible && (probe.appOnly || panel.isKeyWindow)
+                && (panel === controller.benchmarkPanel ? store.isPresented : controller.benchmarkManagement?.loading == false)
+        }
+        try check(ready(), "Panel focus before \(name)")
         let poster = HistoryPerformance.signposter
         probe.reset()
         let signpost = poster.beginInterval(name, id: poster.makeSignpostID())
@@ -125,7 +129,7 @@ extension AppBenchmark {
         probe.step = nil
         let end = CACurrentMediaTime()
         poster.endInterval(name, signpost)
-        try check(panel.isVisible && (probe.appOnly || panel.isKeyWindow) && store.isPresented && store.storageError == nil,
+        try check(ready() && store.storageError == nil,
                   "Panel focus after \(name)")
         try check(actions > 0 && probe.callbacks.count > 2, "No display link or actions in \(name)")
         print("  \(name)  \(actions) actions, \(probe.callbacks.count) callbacks")
@@ -138,11 +142,66 @@ extension AppBenchmark {
                             offset: probe.offset)
     }
 
+    // Drive the native clip view so the measurement doesn't include a SwiftUI
+    // ScrollPosition write for every timer tick. No focus or frame capture.
+    private func compareScrolling(seconds: Int) async throws {
+        func timeline(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, let document = scroll.documentView,
+               document.bounds.height > 3_200 { return scroll }
+            return view.subviews.lazy.compactMap { timeline(in: $0) }.first
+        }
+
+        var results: [String: RenderSample] = [:]
+        for management in [false, true] {
+            let probe = RenderProbe()
+            RenderProbe.active = probe
+            if management { controller.showManagement() } else { controller.showPanel() }
+            let deadline = ContinuousClock.now + .seconds(10)
+            while management && controller.benchmarkManagement?.loading != false && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try await Task.sleep(for: .milliseconds(500))
+            let window = management ? NSApp.windows.first { $0.title == "Pasket Management" } : controller.benchmarkPanel
+            guard let window, let root = window.contentView, let scroll = timeline(in: root),
+                  let document = scroll.documentView else { throw CocoaError(.coderValueNotFound) }
+            let range = min(3_200, document.bounds.height - scroll.contentView.bounds.height)
+            let name = management ? "management" : "timeline"
+            results[name] = try await renderScenario("Native Scroll", probe: probe, panel: window, seconds: seconds) { end in
+                let timer = DispatchSource.makeTimerSource(queue: .main)
+                timer.schedule(deadline: .now(), repeating: .nanoseconds(8_333_333))
+                var peak: CGFloat = 0
+                timer.setEventHandler {
+                    let start = CACurrentMediaTime()
+                    let distance = (start - (end - Double(seconds))) * 2_400
+                    let y = range - abs(range - distance.truncatingRemainder(dividingBy: 2 * range))
+                    probe.sample()
+                    scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                    window.displayIfNeeded()
+                    CATransaction.flush()
+                    probe.actionDurationsMS.append((CACurrentMediaTime() - start) * 1_000)
+                    peak = max(peak, probe.offset)
+                }
+                timer.resume()
+                defer { timer.cancel() }
+                try await Task.sleep(for: .seconds(seconds))
+                try check(peak > 300 && probe.viewportBodies > 0 && probe.rowBodies > 0, "Scrolling " + name)
+                return probe.callbacks.count
+            }
+            if management { window.close() } else { controller.hidePanel(restorePreviousApplication: false) }
+        }
+        try JSONEncoder().encode(results).write(to: directory.appending(path: "render.json"), options: .atomic)
+    }
+
     func render(seconds: Int) async throws {
         guard let panel = controller.benchmarkPanel, let probe = RenderProbe.active else {
             throw CocoaError(.coderValueNotFound, userInfo: [NSLocalizedDescriptionKey: "Missing benchmark panel"])
         }
         defer { RenderProbe.active = nil }
+        if probe.appOnly && ProcessInfo.processInfo.environment["PASKET_BENCH_SCROLL_ONLY"] == "1" {
+            try await compareScrolling(seconds: seconds)
+            return
+        }
         let appOnly = probe.appOnly
         // Acquire focus before warm-up so the nonactivating panel doesn't
         // have to borrow it from another app for the full set of scenarios.

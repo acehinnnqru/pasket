@@ -7,6 +7,16 @@ import render
 
 
 class FrameMetricsTests(unittest.TestCase):
+    def test_native_scroll_measures_both_windows_and_excludes_idle_time(self):
+        sample = dict(callbacks=[0, 0.008, 0.024], actionDurationsMS=[1, 2, 3], bodies={"row": 2})
+        raw = dict(timeline=sample, management=sample.copy())
+        scenes = render.scroll_summary(raw)["scenes"]
+        self.assertEqual(scenes["timeline"]["total_update_ms"], 6)
+        self.assertEqual(scenes["management"]["main_callbacks"]["long_gap_percent"], 50)
+        raw["management"]["actionDurationsMS"] = [1.0]
+        with self.assertRaises(ValueError):
+            render.scroll_summary(raw)
+
     def test_slow_intervals_and_percentile_thresholds(self):
         # 98 one-slot gaps followed by one two-slot and one four-slot gap.
         times = list(range(99)) + [100, 104]

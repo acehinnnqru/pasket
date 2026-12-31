@@ -24,6 +24,7 @@ when the change belongs to every instance; avoid copying its implementation into
 | `PasketPicker`, `PasketPickerOverlay` | [ContentView.swift](pasket/ContentView.swift) | Single-selection dropdowns and their window-level presentation |
 | `PasketPickerLabel`, `PasketPickerMenu` | [ContentView.swift](pasket/ContentView.swift) | Shared trigger labels and option menus for Management, Settings, and statistics |
 | `PasketCloseButton` | [ContentView.swift](pasket/ContentView.swift) | Window and notification close controls |
+| `HistoryTimeline`, `HistoryButtonContent` | [HistoryTimelineView.swift](pasket/HistoryTimelineView.swift) | Shared Timeline and Management dates, groups, image strips and row labels |
 | `PasketWindow` | [ApplicationController.swift](pasket/ApplicationController.swift) | Transparent, borderless windows that can take keyboard focus and stay open when the app deactivates |
 | `PasketWindowHeader`, `PasketWindowIcon`, `onWindowEscape` | [PasketWindowViews.swift](pasket/PasketWindowViews.swift) | Draggable heading, icon, close button and Escape handling for standalone windows |
 | `PasketMenuItemStyle` | [ContentView.swift](pasket/ContentView.swift) | Custom menu item geometry, colors, feedback, and selected traits |
@@ -234,9 +235,12 @@ loading summaries within a level keeps its range fixed.
 
 `ClipboardHistoryLayout` reserves space for every day, group, row and image strip
 with a 3-point gap and an 8-point outer inset. Only rows near the viewport are
-instantiated. Loading and retry placeholders occupy the same space as the loaded
-content. Thumbnail arrival must not resize it. Keep the title and source on one
-line and preserve selection, hover, focus, keyboard navigation and accessible labels.
+instantiated. `HistoryTimeline` uses the indexed geometry to place them in both
+windows. Keep the panel's inline time gutter and Management's separate group
+headers in their reserved spaces so loading a page cannot displace a row.
+Loading and retry placeholders occupy the same space as the loaded content.
+Thumbnail arrival must not resize it. Keep the title and source on one line
+and preserve selection, hover, focus, keyboard navigation and accessible labels.
 
 - Timeline starts at 680 by 520 so the default preview fits alongside a centered
   timeline on a 1440-point display. The filter menu uses a

@@ -143,7 +143,7 @@ extension AppBenchmark {
               let other = store.items.dropFirst().first(where: { $0.image?.width == 1280 }) else {
             throw ClipboardStorageError.invalidImage
         }
-        let thumbnail = try await measure("image.thumbnail") { try await store.managementImage(item, thumbnail: true) }
+        let thumbnail = try await measure("image.thumbnail") { try await store.historyImage(item, thumbnail: true) }
         try check(thumbnail?.size.width == 480, "Thumbnail")
         try await measure("image.preview") { await store.loadPreview(for: item) }
         try check(store.previewID == item.id && store.previewImage != nil, "Image preview")

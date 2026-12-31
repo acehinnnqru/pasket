@@ -198,6 +198,142 @@ struct HistorySourceIcon: View {
     }
 }
 
+// Both windows use the same ordered entries. The panel puts group actions in
+// the time gutter, while Management reserves a header above each group.
+struct HistoryTimeline<Cell: View, Footer: View>: View {
+    let layout: ClipboardHistoryLayout
+    let now: Date
+    let focus: UUID?
+    let marks: Set<UUID>
+    let revision: UUID
+    let isSearchingHistory: Bool
+    let load: (Range<Int>) async -> Void
+    let toggle: ([UUID]) -> Void
+    var canExpand = false
+    var expanding = false
+    var expand: () async -> Void = {}
+    @ViewBuilder var footer: () -> Footer
+    @ViewBuilder var cell: (_ id: UUID, _ tile: Bool) -> Cell
+
+    var body: some View {
+        ClipboardHistoryViewport(layout: layout, selectedID: focus, revision: revision, load: load,
+                                 isSearchingHistory: isSearchingHistory, reuseSearchRows: !layout.management,
+                                 canLoadBroaderMatches: canExpand, isLoadingBroaderMatches: expanding,
+                                 loadBroaderMatches: expand, footer: footer) { entry in
+            switch entry.id {
+            case .day(let date):
+                TimelineDateHeading(date: date, now: now)
+            case .batch(let time, let ids):
+                HistoryBatchHeader(time: time, ids: ids, isMarked: marks.isSuperset(of: ids)) { toggle(ids) }
+            case .item(let id):
+                row(entry) { cell(id, false) }
+            case .images(let ids):
+                row(entry) {
+                    HStack(spacing: 8) {
+                        ForEach(ids, id: \.self) { id in
+                            cell(id, true).frame(width: layout.management ? nil : 115)
+                        }
+                        if layout.management {
+                            ForEach(ids.count..<3, id: \.self) { _ in Color.clear }
+                        } else {
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func row<Content: View>(_ entry: ClipboardHistoryLayout.Entry, @ViewBuilder content: () -> Content) -> some View {
+        if layout.management {
+            content().modifier(TimelineRail())
+        } else {
+            content().modifier(TimelineStamp(entry: entry, layout: layout, marks: marks, focus: focus, toggle: toggle))
+        }
+    }
+}
+
+nonisolated struct HistoryButtonInputs: Equatable {
+    let commands: UUID
+    let item: ClipboardItem
+    let selection: ClipboardSelection.RowState
+    var number: String? = nil
+    let tile: Bool
+    var feedback = 0
+    let query: String
+}
+
+// Keep the window's actions outside the label. A change to another row's
+// selection doesn't rebuild this button. Masking and device names stay live.
+struct HistoryButtonContent<Content: View>: View, Equatable {
+    let inputs: HistoryButtonInputs
+    let store: ClipboardStore
+    var management: HistoryManagement?
+    @ViewBuilder let content: (HistoryRow) -> Content
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.inputs == rhs.inputs }
+
+    // Keep the displayed entry alive even if a very tall window shows more
+    // images than the cache retains. Completion only updates this child.
+    private struct ThumbnailContent: View {
+        let entry: HistoryThumbnails.Entry
+        let draw: (HistoryThumbnails.Entry) -> Content
+
+        var body: some View { draw(entry) }
+    }
+
+    var body: some View {
+        #if PASKET_BENCHMARK
+        let _ = RenderProbe.active?.buttonBuilds += 1
+        #endif
+        let item = inputs.item
+        if item.hasImagePreview {
+            let cache = management?.thumbnails ?? store.thumbnails
+            let entry = cache.entry(for: item, keeping: management?.focus ?? store.selectedID)
+            ThumbnailContent(entry: entry) { content(label($0)) }
+                .task(id: ObjectIdentifier(entry)) {
+                    if let management {
+                        await management.loadThumbnail(for: item, entry: entry)
+                    } else {
+                        await store.loadThumbnail(for: item, entry: entry)
+                    }
+                }
+        } else {
+            content(label(nil))
+        }
+    }
+
+    private func label(_ thumbnail: HistoryThumbnails.Entry?) -> HistoryRow {
+        let item = inputs.item
+        let selection = inputs.selection
+        let unavailable = management == nil
+            ? (item.kind == .file || item.kind == .image) && store.unavailableItems.contains(item.id)
+            : thumbnail?.failed == true
+        return HistoryRow(item: item, title: store.captureFilters.displayTitle(for: item),
+                          sourceDescription: store.syncPreferences.sourceDescription(for: item),
+                          isSelected: selection.selected, isFocused: selection.focused, isMarked: selection.marked,
+                          pasteFeedback: inputs.feedback, number: inputs.number, thumbnail: thumbnail?.image,
+                          isUnavailable: unavailable,
+                          tile: inputs.tile ? (management == nil ? .timeline : .management) : nil, query: inputs.query)
+    }
+}
+
+struct HistoryRowRetry: View {
+    var number: String?
+    let retry: () -> Void
+
+    var body: some View {
+        Button(action: retry) {
+            HStack(spacing: 6) {
+                Text("Retry loading history")
+                if let number { ShortcutKeycap(key: number) }
+            }
+        }
+        .buttonStyle(PasketButtonStyle())
+    }
+}
+
 struct HistoryBatchHeader: View {
     let time: Date
     let ids: [UUID]

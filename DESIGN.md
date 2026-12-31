@@ -451,6 +451,14 @@ Group the four-row shortcuts with the single-row navigation hints. Hide shortcut
 claimed by another action and hide the paging hints while a menu owns navigation.
 Reserve the number column while a menu is open to keep titles stable.
 
+For selectable text, show **Select text** and its keycap beside the Normal mode
+navigation hints. Visual mode temporarily uses the full panel for the focused
+entry so wrapped lines have room and list shortcuts stay out of the way.
+Keep the preview preference intact. Use the preview's 14-point text and
+3-point line spacing, the native text selection highlight and an underline
+on the moving endpoint. Show movement hints in the header and keep Visual,
+selection controls, Cancel and Copy in the footer.
+
 Vim mode uses up to nine fixed positions for the nine digit keys. Numbered rows keep
 the same 8-point inset and 3-point gaps. Divide the available height evenly,
 allowing at least 30 points per row for the date and time. Reduce the number of

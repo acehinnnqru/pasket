@@ -113,7 +113,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   fade out over 80 ms unless motion is reduced. Re-entering a row or the preview
   cancels dismissal. Entering search, changing filters or opening a menu cancels
   automatic preview immediately.
-- The eye or **v** in Normal mode immediately pins the preview to the focused row
+- The eye or **Shift-V** in Normal mode immediately pins the preview to the focused row
   and follows subsequent selection changes, including within a marked group.
   Repeat to unpin and return to automatic previews. Both controls update
   **Settings → General → Keep Timeline preview open** immediately. The setting
@@ -158,7 +158,16 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   and **Return** keep their usual functions. **1–9** select a single row for preview, replacing
   any previous selection. The list shows up to nine complete rows in both Normal and Insert
   modes. Only Normal mode numbers the rows. A failed row's number retries loading.
-  **b** requests broader matches when available. **v** pins or unpins the preview.
+  **b** requests broader matches when available. **Shift-V** pins or unpins the preview.
+- **v** opens the focused entry's full, unmasked text in Visual mode. Images,
+  files and masked passwords have no Select action. **h/j/k/l** and arrow keys
+  extend the selection by character or displayed line. **0** and **$** go to the
+  line boundaries. **Space** starts a new selection at the active character,
+  **o** switches ends and **Command-A** selects all. **Escape** cancels.
+  **Return** has no action in Visual mode. **y** or **Command-C** copies the
+  selection, clears the search and any incompatible type filter, and focuses
+  the first entry in Normal mode. The source app stays the same. A duplicate
+  moves to the top. A subsequent **Return** uses the usual history paste path.
 - In Normal mode **Control-D** moves down four entries and **Control-U** moves up
   four. Both repeat when held. Paging keeps marks and preserves the selected
   row's on-screen number when possible, even across dates or with a paste queue.
@@ -897,6 +906,11 @@ For the desktop smoke test:
    Cancel an edit, reopen, restore defaults and save. Verify **j/k** move the selection without typing and
    **i** immediately followed by `jk1` enters all three characters without a click.
    Check Escape retains the query, then closes.
+   On a multiline entry press **v**, move to the middle with **j/l** and start
+   a new selection with **Space**. Extend it across a line break and swap ends
+   with **o**. Check Return leaves the selection intact and Escape restores
+   the list with the same focus and marks. Repeat with **y** and immediately
+   press Return. Check only the selected text is pasted and appears first on reopen.
    Reopen from Insert mode and confirm it starts in Normal mode. Turn the wheel one tick
    and verify the preview stays put. Press **1** to select the former second row. Try a
    fast burst, reverse direction and check the new numbers. Verify **Control-D** and
@@ -988,13 +1002,13 @@ For the desktop smoke test:
    full content, the selected row stays put and the search field keeps focus.
    Move out and back during the fade to verify the preview stays open. Move out
    again and check that it closes. With Reduce Motion, only the grace period remains.
-   Browse quickly with arrow keys, then pin the preview with the eye or **v**.
+   Browse quickly with arrow keys, then pin the preview with the eye or **Shift-V**.
    Check that the time gutter, image strips, selection and paste order stay in place.
    Drag and double-click each window edge and verify the widths after reopening.
    Check the secondary display and a narrower screen. Press Escape once with an
    automatic or pinned preview and verify both windows close. Enable **Keep Timeline
    preview open** and reopen history. Verify the preview appears immediately. Press
-   **v** in Normal mode to unpin, check the switch turned off and reopen to verify
+   **Shift-V** in Normal mode to unpin, check the switch turned off and reopen to verify
    automatic previews. Click the eye and check the switch turned back on.
    On a profile that previously used the two-column view, check that the shortcut
    and menu bar both open Timeline with the saved preview preference and widths.

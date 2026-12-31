@@ -57,7 +57,7 @@ struct HistoryKeyboardTests {
             (kVK_ANSI_I, "i", .insert), (kVK_ANSI_J, "j", .down), (kVK_ANSI_K, "k", .up),
             (kVK_ANSI_F, "f", .filter), (kVK_ANSI_R, "r", .resetFilter), (kVK_ANSI_O, "o", .options),
             (kVK_ANSI_M, "m", .more), (kVK_ANSI_C, "c", .collection), (kVK_ANSI_B, "b", .broaderMatches),
-            (kVK_ANSI_N, "n", .pasteNext), (kVK_ANSI_X, "x", .cancelQueue), (kVK_ANSI_V, "v", .inspect),
+            (kVK_ANSI_N, "n", .pasteNext), (kVK_ANSI_X, "x", .cancelQueue), (kVK_ANSI_V, "v", .visual),
             (kVK_ANSI_A, "a", .noticeAction), (kVK_ANSI_T, "t", .dismissNotice),
             (kVK_Return, "\r", .paste), (kVK_ANSI_KeypadEnter, "\u{3}", .paste), (kVK_Escape, "\u{1B}", .escape)
         ]
@@ -66,15 +66,106 @@ struct HistoryKeyboardTests {
             #expect(HistoryKeyboardMode.normal.command(for: input) == command)
             #expect(HistoryKeyboardMode.standard.command(for: input) == nil)
             #expect(HistoryKeyboardMode.insert.command(for: input) == (command == .escape ? .escape : nil))
+            #expect(HistoryKeyboardMode.visual.command(for: input) == (command == .escape ? .escape : nil))
             #expect(command.repeats == (command == .up || command == .down))
             for flags: NSEvent.ModifierFlags in [.command, .option, .control, .shift] {
-                #expect(HistoryKeyboardMode.normal.command(for: try event(code, key, flags)) == nil)
+                let expected: HistoryCommand? = command == .visual && flags == .shift ? .inspect : nil
+                #expect(HistoryKeyboardMode.normal.command(for: try event(code, key, flags)) == expected)
             }
         }
         #expect(HistoryKeyboardMode.normal.command(for: try event(kVK_ANSI_D, "d")) == nil)
         #expect(HistoryKeyboardMode.normal.command(for: try event(kVK_Delete, "\u{7f}")) == nil)
         #expect(HistoryKeyboardMode.normal.command(for: try event(kVK_ANSI_D, "D", .shift)) == .delete)
         #expect(!HistoryCommand.delete.repeats)
+    }
+
+    @Test func visualModeKeepsPreviouslyAssignedPreviewAndShiftVKeys() throws {
+        let swapped = HistoryKeymap(saved: ["inspect": "i", "insert": "v"])
+        #expect(swapped[.inspect] == "i")
+        #expect(swapped[.insert] == "v")
+        #expect(swapped[.visual] == "⇧V")
+        let shifted = HistoryKeymap(saved: ["down": "⇧V", "up": "z"])
+        #expect(shifted[.down] == "⇧V")
+        #expect(shifted[.up] == "z")
+        #expect(shifted[.inspect] == "v")
+        #expect(shifted[.visual] == "⌃V")
+        #expect(HistoryKeymap(saved: shifted.overrides) == shifted)
+        var custom = HistoryKeymap()
+        try custom.assign("s", to: .visual)
+        #expect(HistoryKeyboardMode.normal.command(for: try event(kVK_ANSI_S, "s"), using: custom) == .visual)
+        #expect(HistoryVisualCommand(event: try event(kVK_ANSI_S, "s"), using: custom) == .cancel)
+    }
+
+    @Test func visualKeysNeverTriggerRowActionsOrPaste() throws {
+        let map = HistoryKeymap()
+        for (code, text) in [(kVK_Return, "\r"), (kVK_ANSI_KeypadEnter, "\u{3}"), (kVK_ANSI_1, "1")] {
+            let input = try event(code, text)
+            #expect(HistoryVisualCommand(event: input, using: map) == nil)
+            #expect(HistoryKeyboardMode.visual.rowTarget(for: input, visibleIDs: [UUID()]) == nil)
+        }
+        #expect(HistoryVisualCommand(event: try event(kVK_ANSI_Y, "y"), using: map) == .copy)
+        #expect(HistoryVisualCommand(event: try event(kVK_ANSI_C, "c", .command), using: map) == .copy)
+        #expect(HistoryVisualCommand(event: try event(kVK_Escape, "\u{1b}"), using: map) == .cancel)
+        #expect(HistoryVisualCommand(event: try event(kVK_ANSI_V, "v"), using: map) == .cancel)
+        #expect(HistoryVisualCommand(event: try event(kVK_ANSI_J, "j"), using: map) == .down)
+        #expect(HistoryVisualCommand(event: try event(kVK_RightArrow, "\u{f703}"), using: map) == .right)
+        #expect(HistoryVisualCommand(event: try event(kVK_ANSI_4, "$", .shift), using: map) == .lineEnd)
+    }
+
+    @Test func visualSelectionKeepsWholeCharactersAndCanMoveEitherEnd() {
+        let selection = HistoryVisualSelection(text: "1👩🏽‍💻你好e\u{301}2")
+        #expect(selection.selectedText == "1")
+        selection.apply(.left)
+        selection.apply(.right)
+        #expect(selection.selectedText == "1👩🏽‍💻")
+        selection.apply(.restart)
+        selection.apply(.right)
+        selection.apply(.right)
+        #expect(selection.selectedText == "👩🏽‍💻你好")
+        selection.apply(.swapEnds)
+        selection.apply(.right)
+        #expect(selection.selectedText == "你好")
+        selection.apply(.swapEnds)
+        selection.apply(.right)
+        #expect(selection.selectedText == "你好e\u{301}")
+        selection.apply(.restart)
+        selection.apply(.left)
+        #expect(selection.selectedText == "好e\u{301}")
+        selection.apply(.selectAll)
+        selection.apply(.right)
+        #expect(selection.selectedText == "1👩🏽‍💻你好e\u{301}2")
+    }
+
+    @Test func visualSelectionMovesAcrossLinesAndBackWithoutSplittingNewlines() {
+        let selection = HistoryVisualSelection(text: "abc\r\ndef\nghi")
+        selection.view.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+        selection.apply(.down)
+        #expect(selection.selectedText == "abc\r\nd")
+        selection.apply(.restart)
+        selection.apply(.lineEnd)
+        #expect(selection.selectedText == "def")
+        selection.apply(.lineStart)
+        selection.apply(.left)
+        #expect(selection.selectedText == "\r\nd")
+        selection.apply(.right)
+        selection.apply(.up)
+        #expect(selection.selectedText == "abc\r\nd")
+    }
+
+    @Test func visualSelectionCanStartAtANativeTextSelectionAndFollowSoftWraps() {
+        let text = String(repeating: "abc ", count: 24)
+        let selection = HistoryVisualSelection(text: text)
+        selection.view.frame = CGRect(x: 0, y: 0, width: 100, height: 200)
+        selection.view.setSelectedRange(NSRange(location: 4, length: 2))
+        selection.apply(.right)
+        #expect(selection.selectedText == "abc")
+        selection.apply(.lineStart)
+        selection.apply(.restart)
+        selection.apply(.down)
+        #expect(selection.selectedText.count > 4)
+        #expect(selection.selectedText.count < text.count)
+        selection.apply(.up)
+        #expect(selection.selectedText == "a")
     }
 
     @Test func onlyPlainVisibleNumbersSelectInNormalMode() throws {

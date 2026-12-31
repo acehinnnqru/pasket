@@ -81,7 +81,7 @@ Click a timestamp to mark a group. To mark one entry, click its circle or press
 
 When you open Timeline, the first entry previews automatically after a brief pause.
 Hover over another entry or use the arrow keys to preview it. Hovering leaves
-your paste selection alone. Use the eye button or **v** in Vim Normal mode
+your paste selection alone. Use the eye button or **Shift-V** in Vim Normal mode
 to keep the preview open as you move through entries.
 Use either control again to return to automatic previews. Both update
 **Settings → General → Keep Timeline preview open**.
@@ -113,6 +113,12 @@ entries while the current selection stays put.
 
 Press **i** or click the search field to start typing immediately. **Escape** keeps your search and
 returns to Normal mode. Press **Escape** again to close history.
+
+Press **v** on text, a link or an email address to enter Visual mode. Use **h/j/k/l**
+or the arrow keys to extend the selection. Press **Space** to start again at the
+underlined character, or **o** to move the other end. Press **y** to copy the text
+and focus it at the top of history. You're back in Normal mode, where **Return**
+pastes the new entry. **Escape** cancels the selection.
 
 Press **f** to filter. Press **a** to focus the source apps, move with **j/k** or
 **↓/↑**, then press **Return** to apply. **t** returns to content types.

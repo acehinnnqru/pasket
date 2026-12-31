@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 enum HistoryKeyboardMode {
-    case standard, normal, insert
+    case standard, normal, insert, visual
 
     init(enabled: Bool, presentation: UUID, editing: UUID?) {
         if !enabled { self = .standard }
@@ -67,7 +67,7 @@ enum HistoryFilterChoice: Hashable {
 // Identifiers stay stable across key changes and are used for preference storage.
 nonisolated enum HistoryCommand: String, CaseIterable {
     case insert, down, up, halfPageDown, halfPageUp, numbers
-    case filter, resetFilter, options, more, collection, broaderMatches, inspect, delete
+    case filter, resetFilter, options, more, collection, broaderMatches, visual, inspect, delete
     case pasteNext, cancelQueue, dismissNotice, noticeAction
     case pin, saveImage, deleteUnavailable, clearHistory, settings, background, roundedCorners, back
     case paste, escape
@@ -86,7 +86,8 @@ nonisolated enum HistoryCommand: String, CaseIterable {
         case .more: ("Open More", "m")
         case .collection: ("Pause or resume collection", "c")
         case .broaderMatches: ("Find broader matches", "b")
-        case .inspect: ("Toggle preview", "v")
+        case .visual: ("Select text", "v")
+        case .inspect: ("Toggle preview", "⇧V")
         case .delete: ("Delete selection", "⇧D")
         case .pasteNext: ("Paste next", "n")
         case .cancelQueue: ("Cancel paste queue", "x")
@@ -137,6 +138,18 @@ struct HistoryKeymap: Equatable {
         for command in HistoryCommand.allCases {
             if let key = saved[command.rawValue], Self.valid(key, for: command) {
                 set(key, for: command)
+            }
+        }
+        // Older keymaps could assign Shift-V or swap the original preview key with another command.
+        if saved[HistoryCommand.visual.rawValue] == nil {
+            if overrides[HistoryCommand.inspect.rawValue] == nil, conflict(for: .inspect) != nil {
+                set("v", for: .inspect)
+            }
+            if conflict(for: .visual) != nil {
+                for key in ["⇧V", "⌃V"] + "abcdefghijklmnopqrstuvwxyz".map(String.init) {
+                    set(key, for: .visual)
+                    if conflict(for: .visual) == nil { break }
+                }
             }
         }
         if HistoryCommand.allCases.contains(where: { conflict(for: $0) != nil }) { overrides = [:] }

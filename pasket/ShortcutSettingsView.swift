@@ -11,7 +11,6 @@ struct ShortcutSettingsView: View {
     @Bindable var loginItem: LoginItemPreferences
     @Bindable var imageSavePreferences: ClipboardImageSavePreferences
     var onChooseImageSaveFolder: () -> Void = {}
-    var onChooseSyncFolder: () -> Void = {}
     var onChooseExcludedApps: () -> Void = {}
     var onClose: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -41,7 +40,6 @@ struct ShortcutSettingsView: View {
         let results = navigation.results(
             excludedApps: store.captureFilters.excludedApps,
             folderName: navigation.isSearching ? imageSavePreferences.directoryURL?.lastPathComponent : nil,
-            syncFolderName: store.syncPreferences.folder?.name,
             deviceName: store.syncPreferences.isEnabled ? store.syncPreferences.displayName : nil
         )
         let showsImageSearch = results.sections.contains { $0.id == .imageSearch }
@@ -571,20 +569,11 @@ struct ShortcutSettingsView: View {
             : "Skip Passwords is off. Confidential text and detected passwords sync in full, even when masked."
         SettingsToggleRow(
             title: SettingsItem.sync.rawValue,
-            detail: "Sync new text, links, email addresses, and images through a private iCloud Drive folder. \(passwordDetail)",
-            isOn: Binding(get: { sync.isEnabled }, set: { enabled in
-                if enabled && sync.folder == nil { onChooseSyncFolder() }
-                else { sync.setEnabled(enabled) }
-            }),
+            detail: "Sync new text, links, email addresses, and images across Macs using the same Apple Account. \(passwordDetail)",
+            isOn: Binding(get: { sync.isEnabled }, set: sync.setEnabled),
             accessibilityIdentifier: "iCloudSync"
         )
         if sync.isEnabled {
-            SettingsControlRow(title: "iCloud Drive Folder", detail: sync.folder?.name) {
-                Button("Change…", action: onChooseSyncFolder)
-                    .buttonStyle(PasketButtonStyle())
-                    .accessibilityLabel("Change iCloud Drive folder")
-                    .accessibilityIdentifier("chooseSyncFolder")
-            }
             if store.isPaused {
                 Text("Sync resumes when you resume collection.")
                     .font(.system(size: 11))
@@ -669,7 +658,7 @@ struct ShortcutSettingsView: View {
             case .skip:
                 SettingsToggleRow(
                     title: item.rawValue,
-                    detail: "Skip new confidential text and detected passwords when collecting, sending, or receiving copies. Existing entries stay in history and iCloud Drive.",
+                    detail: "Skip new confidential text and detected passwords when collecting, sending, or receiving copies. Existing entries stay in history and iCloud.",
                     isOn: $filters.skipPasswords,
                     accessibilityIdentifier: "skipLikelyPasswords"
                 )

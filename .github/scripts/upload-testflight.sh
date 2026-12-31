@@ -6,6 +6,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/distribution-log.sh"
 distribution_stage preflight configuration
 source "$(dirname "${BASH_SOURCE[0]}")/signing-keychain.sh"
 signing_require_runner
+source "$(dirname "${BASH_SOURCE[0]}")/distribution-profile.sh"
 
 # Build distributable files with public read access without relaxing credential permissions.
 distribution_build() (
@@ -24,20 +25,13 @@ python3 .github/scripts/version.py check "$RELEASE_TAG"
 work_directory="$(mktemp -d "$RUNNER_TEMP/pasket-testflight.XXXXXX")"
 key_path="$work_directory/AuthKey.p8"
 archive_path="$work_directory/pasket.xcarchive"
-profile_paths=()
 cleanup() {
   local result=$?
   local cleanup_failed=0
-  local profile_path
   trap - EXIT
   distribution_finish "$result"
   distribution_stage cleanup cleanup
-  # macOS Bash 3.2 treats an empty array expansion as unset under nounset.
-  if [[ ${#profile_paths[@]} -gt 0 ]]; then
-    for profile_path in "${profile_paths[@]}"; do
-      rm -f "$profile_path" || cleanup_failed=1
-    done
-  fi
+  cleanup_profiles || cleanup_failed=1
   signing_keychain_cleanup || cleanup_failed=1
   rm -rf "$work_directory" || cleanup_failed=1
   distribution_finish "$cleanup_failed"
@@ -51,9 +45,6 @@ trap cleanup EXIT
 distribution_stage signing signing
 signing_keychain_prepare app-store "$work_directory" \
   APP_STORE_CERTIFICATES_BASE64 APP_STORE_CERTIFICATES_PASSWORD
-distribution_error=provisioning
-printf '%s' "$APP_STORE_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$work_directory/profile.provisionprofile"
-distribution_error=signing
 printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$key_path"
 
 # Installer identities are not code-signing identities; query the basic policy.
@@ -70,25 +61,8 @@ distribution_error=signing
 signing_keychain_ready
 
 distribution_stage provisioning provisioning
-security cms -D -i "$work_directory/profile.provisionprofile" > "$work_directory/profile.plist"
-bundle_id=com.acehinnnqru.pasket
-profile_uuid="$(python3 -B .github/scripts/testflight.py "$work_directory/profile.plist" \
-  "$APPLE_TEAM_ID" "$bundle_id" "$app_identities" "$installer_identities" "$work_directory/ExportOptions.plist" "$RELEASE_TAG")"
-# Support both current Xcode and the legacy provisioning profile directory.
-for profile_directory in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
-  mkdir -p "$profile_directory"
-  profile_path="$profile_directory/$profile_uuid.provisionprofile"
-  if [[ -L "$profile_path" ]]; then
-    exit 1
-  elif [[ -f "$profile_path" ]] && cmp -s "$work_directory/profile.provisionprofile" "$profile_path"; then
-    # An identical preinstalled profile belongs to the runner; leave it in place.
-    continue
-  elif [[ -e "$profile_path" ]]; then
-    exit 1
-  fi
-  profile_paths+=("$profile_path")
-  cp "$work_directory/profile.provisionprofile" "$profile_path"
-done
+prepare_profile app-store APP_STORE_PROVISIONING_PROFILE_BASE64 "$app_identities" \
+  "$installer_identities" "$work_directory/ExportOptions.plist" "$RELEASE_TAG"
 
 distribution_stage archive archive
 distribution_build -project pasket.xcodeproj -scheme pasket -configuration Release \
@@ -105,6 +79,8 @@ app_path="$archive_path/Products/Applications/pasket.app"
 chmod -R a+rX "$app_path"
 architectures="$(lipo -archs "$app_path/Contents/MacOS/pasket")"
 bash .github/scripts/verify-store.sh "$app_path"
+codesign -d --entitlements - --xml "$app_path" > "$work_directory/signed.plist"
+verify_profile
 for architecture in arm64 x86_64; do
   if [[ " $architectures " != *" $architecture "* ]]; then
     exit 1

@@ -46,6 +46,7 @@ jobs:
           bash -n .github/scripts/release-macos.sh
           bash -n .github/scripts/upload-testflight.sh
           bash -n .github/scripts/signing-keychain.sh
+          bash -n .github/scripts/distribution-profile.sh
 
       - name: Run core tests
         run: xcrun swift test

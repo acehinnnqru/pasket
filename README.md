@@ -42,9 +42,10 @@ were using. **Escape** closes history and its floating preview together.
 
 ### Sync new copies between Macs
 
-**Settings → General → iCloud → Sync Clipboard History** is off by default. Turn it on
-on each Mac and choose the same private folder in iCloud Drive. Anyone with
-access to that folder can read the copies.
+Sign in to the same Apple Account on each Mac and enable iCloud Drive for Pasket.
+Then turn on **Settings → General → iCloud → Sync Clipboard History** on each Mac.
+Sync is off by default. Pasket uses its own private iCloud container automatically.
+There’s no folder to choose or manage in Finder.
 
 On other Macs, each synced copy shows the source app and device name, such as
 **Safari · Office Mac**. **Device Name** follows your Mac’s computer name by

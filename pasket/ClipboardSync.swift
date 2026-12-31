@@ -2,69 +2,39 @@ import Foundation
 import Observation
 import SystemConfiguration
 
-// A folder choice is local to this installation. Pending copies must never follow
-// a user from one folder to another.
-nonisolated struct ClipboardSyncFolder: Codable, Sendable {
-    // A renewed security-scoped bookmark can have different bytes. Only
-    // reconnect pending transfers when the underlying directory still matches.
-    struct Identity: Codable, Sendable, Equatable {
-        let volume: String
-        let file: UInt64
-        let created: Date
+// The queue ID stays local. An unavailable account must never send pending
+// clipboard data to a different Apple Account that uses the same container URL.
+nonisolated struct ClipboardSyncAccount: Codable, Sendable {
+    typealias Token = any NSCoding & NSCopying & NSObjectProtocol
 
-        init?(_ url: URL) {
-            guard let values = try? url.resourceValues(forKeys: [.volumeUUIDStringKey, .fileIdentifierKey, .creationDateKey]),
-                  let volume = values.volumeUUIDString, let file = values.fileIdentifier,
-                  let created = values.creationDate else { return nil }
-            self.volume = volume
-            self.file = file
-            self.created = created
+    let id: UUID
+    private let identity: Data
+
+    init?(_ token: Token) {
+        guard let data = try? NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: false) else {
+            return nil
         }
+        id = UUID()
+        identity = data
     }
 
-    var id: UUID
-    let name: String
-    let bookmark: Data
-    var identity: Identity?
-
-    static func selected(_ url: URL) throws -> Self {
-        try validate(url)
-        let bookmark = try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil,
-                                            relativeTo: nil)
-        return Self(id: UUID(), name: url.lastPathComponent, bookmark: bookmark, identity: Identity(url))
-    }
-
-    static func validate(_ url: URL) throws {
-        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isUbiquitousItemKey,
-                                                     .ubiquitousItemIsSharedKey, .isSymbolicLinkKey])
-        guard values.isDirectory == true, values.isSymbolicLink != true,
-              values.isUbiquitousItem == true, values.ubiquitousItemIsShared != true else {
-            throw ClipboardSyncError.privateFolderRequired
+    func matches(_ token: Token) -> Bool {
+        // FileManager promises NSCoding, but not every token supports secure decoding.
+        if token is NSSecureCoding,
+           let previous = try? NSKeyedUnarchiver.unarchivedObject(ofClasses: [type(of: token as AnyObject)], from: identity) {
+            return token.isEqual(previous)
         }
-    }
-
-    func open() throws -> URL {
-        var stale = false
-        let url = try URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutMounting, .withoutUI],
-                          relativeTo: nil, bookmarkDataIsStale: &stale)
-        guard !stale, url.startAccessingSecurityScopedResource() else { throw ClipboardSyncError.folderUnavailable }
-        do {
-            try Self.validate(url)
-            return url
-        } catch {
-            url.stopAccessingSecurityScopedResource()
-            throw error
-        }
+        return identity == (try? NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: false))
     }
 }
 
 nonisolated enum ClipboardSyncError: LocalizedError {
-    case privateFolderRequired, folderUnavailable, invalidRecord
+    case noAccount, containerUnavailable, invalidRecord
 
     var errorDescription: String? {
         switch self {
-        case .privateFolderRequired: "Choose a private folder in iCloud Drive. Shared folders can expose your history."
-        case .folderUnavailable: "Choose the iCloud Drive folder again to restore access."
+        case .noAccount: "Sign in to your Apple Account and turn on iCloud Drive for Pasket in System Settings."
+        case .containerUnavailable: "Pasket can’t access iCloud Drive. Check your iCloud settings and try again."
         case .invalidRecord: "Pasket couldn’t read a synced copy. Other copies can still sync."
         }
     }
@@ -75,13 +45,14 @@ final class ClipboardSyncPreferences {
     @ObservationIgnored private let defaults: UserDefaults
     private let computerName: () -> String?
     @ObservationIgnored var onChange: (() -> Void)?
-    private static let folderKey = "clipboardSyncFolder"
-    private static let enabledKey = "clipboardSyncEnabled"
+    private static let accountsKey = "clipboardSyncAccounts"
+    private static let enabledKey = "clipboardICloudSyncEnabled"
     private static let idKey = "clipboardSyncDeviceID"
     private static let nameKey = "clipboardSyncDeviceName"
     private static let namesKey = "clipboardSyncKnownDevices"
 
-    private(set) var folder: ClipboardSyncFolder?
+    @ObservationIgnored private var accounts: [ClipboardSyncAccount]
+    @ObservationIgnored private var currentAccount: (token: ClipboardSyncAccount.Token, account: ClipboardSyncAccount)?
     private(set) var isEnabled: Bool
     let deviceID: UUID
     private(set) var customDeviceName: String
@@ -92,11 +63,10 @@ final class ClipboardSyncPreferences {
          computerName: @escaping () -> String? = { SCDynamicStoreCopyComputerName(nil, nil) as String? }) {
         self.defaults = defaults
         self.computerName = computerName
-        let folder = defaults.data(forKey: Self.folderKey).flatMap {
-            try? PropertyListDecoder().decode(ClipboardSyncFolder.self, from: $0)
-        }
-        self.folder = folder
-        isEnabled = folder != nil && defaults.bool(forKey: Self.enabledKey)
+        accounts = defaults.data(forKey: Self.accountsKey).flatMap {
+            try? PropertyListDecoder().decode([ClipboardSyncAccount].self, from: $0)
+        } ?? []
+        isEnabled = defaults.bool(forKey: Self.enabledKey)
         if let saved = defaults.string(forKey: Self.idKey), let id = UUID(uuidString: saved) {
             deviceID = id
         } else {
@@ -149,18 +119,25 @@ final class ClipboardSyncPreferences {
         return "\(item.source.name) · \(name)"
     }
 
-    func enable(in selection: ClipboardSyncFolder) throws {
-        var folder = selection
-        if let previous = self.folder, let identity = previous.identity, selection.identity == identity {
-            folder.id = previous.id
+    func account(for token: ClipboardSyncAccount.Token?) -> ClipboardSyncAccount? {
+        guard isEnabled, let token else { return nil }
+        if let currentAccount, currentAccount.token.isEqual(token) { return currentAccount.account }
+        let account: ClipboardSyncAccount
+        if let saved = accounts.first(where: { $0.matches(token) }) {
+            account = saved
+        } else {
+            guard let new = ClipboardSyncAccount(token),
+                  let data = try? PropertyListEncoder().encode(accounts + [new]) else { return nil }
+            accounts.append(new)
+            defaults.set(data, forKey: Self.accountsKey)
+            account = new
         }
-        defaults.set(try PropertyListEncoder().encode(folder), forKey: Self.folderKey)
-        self.folder = folder
-        setEnabled(true)
+        currentAccount = (token, account)
+        return account
     }
 
     func setEnabled(_ enabled: Bool) {
-        isEnabled = enabled && folder != nil
+        isEnabled = enabled
         if isEnabled { refreshSystemName() }
         defaults.set(isEnabled, forKey: Self.enabledKey)
         onChange?()
@@ -194,7 +171,6 @@ nonisolated struct ClipboardSyncRecord: Codable, Sendable {
     let text: String?
     let image: Data?
     // A short code may only be identifiable by its original pasteboard marker.
-    // Older records don't contain this field.
     var isConcealed: Bool?
 
     static let maximumBytes = ClipboardLimits.imageBytes + 64 * 1_024
@@ -207,17 +183,24 @@ nonisolated struct ClipboardSyncRecord: Codable, Sendable {
 }
 
 nonisolated struct ClipboardSyncTarget: Sendable {
-    let folderID: UUID
+    let accountID: UUID
     let skipPasswords: Bool
 }
 
 // Keep file coordination (including iCloud download waits) off the UI and database
 // actors. Each event has its own immutable file so devices never edit a shared index.
 actor ClipboardSyncDrive {
-    private let openFolder: @Sendable (ClipboardSyncFolder) throws -> URL
+    nonisolated let identityToken: @Sendable () -> ClipboardSyncAccount.Token?
+    private let containerURL: @Sendable () -> URL?
 
-    init(openFolder: @escaping @Sendable (ClipboardSyncFolder) throws -> URL = { try $0.open() }) {
-        self.openFolder = openFolder
+    init(identityToken: @escaping @Sendable () -> ClipboardSyncAccount.Token? = {
+        FileManager.default.ubiquityIdentityToken
+    }, containerURL: @escaping @Sendable () -> URL? = {
+        // Both distribution channels declare a single iCloud Documents container.
+        FileManager.default.url(forUbiquityContainerIdentifier: nil)
+    }) {
+        self.identityToken = identityToken
+        self.containerURL = containerURL
     }
 
     struct Result: Sendable {
@@ -227,24 +210,23 @@ actor ClipboardSyncDrive {
         var error: String?
     }
 
-    func exchange(in folder: ClipboardSyncFolder, persistence: ClipboardPersistence,
+    func exchange(in account: ClipboardSyncAccount, persistence: ClipboardPersistence,
                   device: ClipboardSyncDevice, skipPasswords: Bool, excludedApps: Set<String>) async -> Result {
         var result = Result()
         do {
             try Task.checkCancellation()
-            let directory = try openFolder(folder)
-            defer { directory.stopAccessingSecurityScopedResource() }
-            let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [])
+            let directory = try ClipboardSyncDirectory(account: account, identityToken: identityToken,
+                                                       containerURL: containerURL)
             var candidates = [UUID: URL]()
             var localProfile: URL?
-            for url in files {
+            for url in try directory.files() {
                 guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { continue }
                 if url.pathExtension == "pasketclip" { candidates[id] = url }
                 guard url.pathExtension == "pasketdevice" else { continue }
                 try Task.checkCancellation()
                 if id == device.id { localProfile = url; continue }
                 do {
-                    if let data = try readData(url, maximumBytes: ClipboardSyncDevice.maximumNameBytes),
+                    if let data = try directory.readData(url, maximumBytes: ClipboardSyncDevice.maximumNameBytes),
                        let name = String(data: data, encoding: .utf8), !name.isEmpty,
                        name == ClipboardSyncDevice.normalizedName(name) {
                         result.deviceNames[id.uuidString] = name
@@ -252,32 +234,33 @@ actor ClipboardSyncDrive {
                 } catch { result.error = error.localizedDescription }
             }
             do {
-                try publish(device, existing: localProfile, in: directory)
+                try directory.publish(device, existing: localProfile)
             } catch { result.error = error.localizedDescription }
-            let plan = try await persistence.syncPlan(in: folder.id, candidates: Array(candidates.keys))
+            try directory.checkAccess()
+            let plan = try await persistence.syncPlan(in: account.id, candidates: Array(candidates.keys))
             for id in plan.removals {
-                try Task.checkCancellation()
+                try directory.checkAccess()
                 do {
-                    try remove(file(id, in: directory))
+                    try directory.remove(id)
                     try await persistence.didRemoveUpload(id)
                 } catch { result.error = error.localizedDescription }
             }
             for id in plan.uploads {
-                try Task.checkCancellation()
+                try directory.checkAccess()
                 do {
                     guard let record = try await persistence.outgoingRecord(id, deviceID: device.id,
                                                                             skipPasswords: skipPasswords),
                           !excludedApps.contains(record.source.bundleIdentifier?.lowercased() ?? "") else { continue }
-                    try write(record, to: file(id, in: directory))
+                    try directory.write(record, id: id)
                     try await persistence.didUpload(id)
                 } catch { result.error = error.localizedDescription }
             }
 
             for id in plan.downloads {
-                try Task.checkCancellation()
+                try directory.checkAccess()
                 do {
-                    guard let url = candidates[id], let record = try read(url) else { continue }
-                    try Task.checkCancellation()
+                    guard let url = candidates[id], let record = try directory.read(url) else { continue }
+                    try directory.checkAccess()
                     if let item = try await persistence.receive(record, id: id, skipPasswords: skipPasswords,
                                                                 excludedApps: excludedApps) {
                         result.changed = true
@@ -288,35 +271,79 @@ actor ClipboardSyncDrive {
         } catch { result.error = error.localizedDescription }
         return result
     }
+}
 
-    private func file(_ id: UUID, in directory: URL) -> URL {
-        directory.appending(path: id.uuidString + ".pasketclip")
+// A path alone can refer to another account after sign-out. Recheck the
+// identity after container lookup and after waiting for file coordination.
+private nonisolated struct ClipboardSyncDirectory {
+    private let url: URL
+    private let token: ClipboardSyncAccount.Token
+    private let identityToken: @Sendable () -> ClipboardSyncAccount.Token?
+
+    init(account: ClipboardSyncAccount, identityToken: @escaping @Sendable () -> ClipboardSyncAccount.Token?,
+         containerURL: () -> URL?) throws {
+        guard let token = identityToken(), account.matches(token) else { throw ClipboardSyncError.noAccount }
+        guard let root = containerURL() else { throw ClipboardSyncError.containerUnavailable }
+        self.token = token
+        self.identityToken = identityToken
+        // Keep records outside Documents, away from user-facing iCloud Drive files.
+        url = root.appending(path: "Clipboard", directoryHint: .isDirectory)
+        try checkAccess()
+        let manager = FileManager.default
+        if !manager.fileExists(atPath: url.path) {
+            try coordinate(url, writing: []) { destination in
+                if !manager.fileExists(atPath: destination.path) {
+                    try manager.createDirectory(at: destination, withIntermediateDirectories: false)
+                }
+            }
+        }
+    }
+
+    func files() throws -> [URL] {
+        try coordinate(url) { directory in
+            let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .ubiquitousItemIsSharedKey]
+            let values = try directory.resourceValues(forKeys: keys)
+            guard values.isDirectory == true, values.isSymbolicLink != true, values.ubiquitousItemIsShared != true else {
+                throw ClipboardSyncError.containerUnavailable
+            }
+            return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [])
+        }
+    }
+
+    func checkAccess() throws {
+        try Task.checkCancellation()
+        guard token.isEqual(identityToken()) else { throw ClipboardSyncError.noAccount }
+    }
+
+    private func file(_ id: UUID) -> URL {
+        url.appending(path: id.uuidString + ".pasketclip")
     }
 
     // Each installation owns one small UTF-8 file. Renaming never rewrites
     // immutable clips or triggers a new copy event.
-    private func publish(_ device: ClipboardSyncDevice, existing: URL?, in directory: URL) throws {
+    func publish(_ device: ClipboardSyncDevice, existing: URL?) throws {
         let data = Data(device.name.utf8)
         guard !data.isEmpty, data.count <= ClipboardSyncDevice.maximumNameBytes else { throw ClipboardSyncError.invalidRecord }
         if let existing {
             guard let previous = try readData(existing, maximumBytes: ClipboardSyncDevice.maximumNameBytes),
                   previous != data else { return }
         }
-        let url = existing ?? directory.appending(path: device.id.uuidString + ".pasketdevice")
-        try coordinate(url, writing: .forReplacing) { destination in
+        let profile = existing ?? url.appending(path: device.id.uuidString + ".pasketdevice")
+        try coordinate(profile, writing: .forReplacing) { destination in
             try data.write(to: destination, options: .atomic)
         }
     }
 
-    private func write(_ record: ClipboardSyncRecord, to url: URL) throws {
+    func write(_ record: ClipboardSyncRecord, id: UUID) throws {
         let data = try PropertyListEncoder().encode(record)
         guard data.count <= ClipboardSyncRecord.maximumBytes else { throw ClipboardSyncError.invalidRecord }
-        try coordinate(url, writing: .forReplacing) { destination in
+        try coordinate(file(id), writing: .forReplacing) { destination in
             try data.write(to: destination, options: .atomic)
         }
     }
 
-    private func remove(_ url: URL) throws {
+    func remove(_ id: UUID) throws {
+        let url = file(id)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         try coordinate(url, writing: .forDeleting) { destination in
             guard try destination.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
@@ -326,7 +353,7 @@ actor ClipboardSyncDrive {
         }
     }
 
-    private func read(_ url: URL) throws -> ClipboardSyncRecord? {
+    func read(_ url: URL) throws -> ClipboardSyncRecord? {
         guard let data = try readData(url, maximumBytes: ClipboardSyncRecord.maximumBytes) else { return nil }
         guard let record = try? PropertyListDecoder().decode(ClipboardSyncRecord.self, from: data) else {
             throw ClipboardSyncError.invalidRecord
@@ -334,7 +361,7 @@ actor ClipboardSyncDrive {
         return record
     }
 
-    private func readData(_ url: URL, maximumBytes: Int) throws -> Data? {
+    func readData(_ url: URL, maximumBytes: Int) throws -> Data? {
         let values = try url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey, .isSymbolicLinkKey])
         guard values.isSymbolicLink != true else { throw ClipboardSyncError.invalidRecord }
         if values.ubiquitousItemDownloadingStatus == .notDownloaded {
@@ -362,7 +389,7 @@ actor ClipboardSyncDrive {
         let coordinator = NSFileCoordinator()
         func access(_ location: URL) {
             result = Swift.Result {
-                try Task.checkCancellation()
+                try checkAccess()
                 return try body(location)
             }
         }
@@ -372,7 +399,7 @@ actor ClipboardSyncDrive {
             coordinator.coordinate(readingItemAt: url, error: &error, byAccessor: access)
         }
         if let error { throw error }
-        guard let result else { throw ClipboardSyncError.folderUnavailable }
+        guard let result else { throw ClipboardSyncError.containerUnavailable }
         return try result.get()
     }
 }

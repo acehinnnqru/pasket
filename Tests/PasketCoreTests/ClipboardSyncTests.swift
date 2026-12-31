@@ -5,6 +5,37 @@ import Synchronization
 
 @Suite @MainActor
 struct ClipboardSyncTests {
+    @Test func cloudColorsFollowKnownDeviceIDsAcrossRenamesAndRelaunches() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let ids = [UUID(), UUID(), UUID()].sorted { $0.uuidString < $1.uuidString }
+        // Upgrade from a cache that only stored names, including two identical names.
+        fixture.defaults.set([ids[1].uuidString: "Mac", ids[2].uuidString: "Mac"],
+                             forKey: "clipboardSyncKnownDevices")
+        let preferences = ClipboardSyncPreferences(defaults: fixture.defaults)
+        let copies = ids.map { id in
+            var item = ClipboardItem.text("copy", source: .unknown, at: .now)
+            item.deviceID = id
+            return item
+        }
+        var local = copies[0]
+        local.deviceID = preferences.deviceID
+        #expect(preferences.sourceLabel(for: local).device == nil)
+        #expect(preferences.sourceLabel(for: copies[0]).device == nil)
+        let first = try #require(preferences.sourceLabel(for: copies[1]).device)
+        let second = try #require(preferences.sourceLabel(for: copies[2]).device)
+        #expect(first.colorIndex != second.colorIndex)
+
+        preferences.updateDevices([ids[0].uuidString: "New", ids[1].uuidString: "Office"])
+        let reopened = ClipboardSyncPreferences(defaults: fixture.defaults)
+        let devices = copies.compactMap { reopened.sourceLabel(for: $0).device }
+        try #require(devices.count == 3)
+        #expect(Set(devices.map(\.colorIndex)).count == 3)
+        #expect(devices[1].name == "Office")
+        #expect(devices[1].colorIndex == first.colorIndex)
+        #expect(devices[2].colorIndex == second.colorIndex)
+    }
+
     @Test func syncRequiresOptInAndRemembersTheDeviceAcrossRelaunches() throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }

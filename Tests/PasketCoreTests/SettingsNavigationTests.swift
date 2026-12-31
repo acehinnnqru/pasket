@@ -69,6 +69,17 @@ struct SettingsNavigationTests {
         #expect(navigation.results().items == [.login])
     }
 
+    @Test func historySourceOptionsAreSearchableInAppearance() {
+        var navigation = SettingsNavigation()
+        navigation.search("history source icon")
+        #expect(navigation.results().items == [.sourceApp, .sourceDevice])
+        #expect(navigation.results().counts == [.appearance: 2])
+        navigation.search("应用 图标")
+        #expect(navigation.results().items == [.sourceApp])
+        navigation.search("设备 云朵")
+        #expect(navigation.results().items == [.sourceDevice])
+    }
+
     @Test(arguments: ["iCloud", "sync", "设备名", "同步", "Handoff", "device name", "Studio", "Apple Account"])
     func syncControlsAreSearchableInGeneral(_ query: String) {
         var navigation = SettingsNavigation()

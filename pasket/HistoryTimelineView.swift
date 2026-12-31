@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Only this modifier observes pending hover changes. The panel reads the visible preview.
 struct TimelinePreviewDelay: ViewModifier {
@@ -135,8 +136,7 @@ struct HistoryFilters: View {
         VStack(alignment: .leading, spacing: 3) {
             heading("Content", .types)
             ForEach(ClipboardFilter.allCases) { type in
-                sidebarButton(.type(type), type.title, symbol: type.symbol, count: counts?[type, default: 0],
-                              active: filter == type)
+                sidebarButton(.type(type), type.title, count: counts?[type, default: 0], active: filter == type)
                     .accessibilityIdentifier("historyType-\(type.rawValue)")
             }
         }
@@ -145,11 +145,10 @@ struct HistoryFilters: View {
     private var sources: some View {
         LazyVStack(alignment: .leading, spacing: 3) {
             if onDismiss == nil { heading("Source app", .apps) }
-            sidebarButton(.app(nil), "All Apps", symbol: "square.grid.2x2", count: nil, active: source == nil)
+            sidebarButton(.app(nil), "All Apps", count: nil, active: source == nil)
                 .accessibilityIdentifier("historyAllSources")
             ForEach(apps) { app in
-                sidebarButton(.app(app.id), app.name, symbol: "app", count: app.count,
-                              source: app.id, active: source == app.id)
+                sidebarButton(.app(app.id), app.name, count: app.count, active: source == app.id)
             }
             if failed {
                 Text("Source counts unavailable").foregroundStyle(.secondary)
@@ -173,13 +172,18 @@ struct HistoryFilters: View {
         .accessibilityHint(key.map { "Press \($0) to focus this column" } ?? "")
     }
 
-    private func sidebarButton(_ choice: Choice, _ title: String, symbol: String, count: Int?, source: HistorySourceKey? = nil,
-                               active: Bool) -> some View {
+    private func sidebarButton(_ choice: Choice, _ title: String, count: Int?, active: Bool) -> some View {
         let highlighted = onDismiss != nil && currentChoice == choice
         return Button { select(choice) } label: {
             HStack(spacing: 8) {
-                HistorySourceIcon(source: source, symbol: symbol)
-                    .frame(width: 16, height: 16).accessibilityHidden(true)
+                Group {
+                    switch choice {
+                    case .type(let type): Image(systemName: type.symbol)
+                    case .app(nil): Image(systemName: "square.grid.2x2")
+                    case .app(let key?): HistorySourceIcon(source: key)
+                    }
+                }
+                .frame(width: 16, height: 16).accessibilityHidden(true)
                 Text(title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 if normalMode, case .type(let type) = choice,
                    let key = HistoryFilterShortcut.select(type).key(in: keymap) {
@@ -208,24 +212,30 @@ struct HistoryFilters: View {
 }
 
 struct HistorySourceIcon: View {
-    let source: HistorySourceKey?
-    let symbol: String
+    let source: HistorySourceKey
     @State private var icon: NSImage?
 
+    private static let genericIcon = NSWorkspace.shared.icon(for: .applicationBundle)
+
+    // A page of history can contain many copies from the same application.
+    private static let icons: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 64
+        return cache
+    }()
+
     var body: some View {
-        Group {
-            if let icon {
-                Image(nsImage: icon).resizable().scaledToFit()
-            } else {
-                Image(systemName: symbol)
-            }
-        }
-        .task(id: source) {
-            icon = nil
-            guard case .bundle(let id) = source,
-                  let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return }
-            icon = NSWorkspace.shared.icon(forFile: url.path)
-        }
+        Image(nsImage: icon ?? Self.genericIcon).resizable().scaledToFit()
+            .task(id: source) { icon = Self.image(for: source) }
+    }
+
+    private static func image(for source: HistorySourceKey) -> NSImage? {
+        guard case .bundle(let id) = source else { return nil }
+        if let cached = icons.object(forKey: id as NSString) { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+        let image = NSWorkspace.shared.icon(forFile: url.path)
+        icons.setObject(image, forKey: id as NSString)
+        return image
     }
 }
 
@@ -342,7 +352,7 @@ struct HistoryButtonContent<Content: View>: View, Equatable {
             ? (item.kind == .file || item.kind == .image) && store.unavailableItems.contains(item.id)
             : thumbnail?.failed == true
         return HistoryRow(item: item, title: store.captureFilters.displayTitle(for: item),
-                          sourceDescription: store.syncPreferences.sourceDescription(for: item),
+                          source: store.syncPreferences.sourceLabel(for: item),
                           isSelected: selection.selected, isFocused: selection.focused, isMarked: selection.marked,
                           pasteFeedback: inputs.feedback, number: inputs.number, thumbnail: thumbnail?.image,
                           isUnavailable: unavailable,

@@ -44,6 +44,7 @@ enum SettingsGroup: String, CaseIterable {
     case passwords = "Passwords"
     case exclusions = "Application filters"
     case interface = "Interface"
+    case historyRows = "History rows"
     case accent = "Accent color"
     case dock = "Dock icon"
 
@@ -56,7 +57,7 @@ enum SettingsGroup: String, CaseIterable {
         case .shortcuts, .navigation: .shortcuts
         case .limits, .imageSearch: .history
         case .passwords, .exclusions: .privacy
-        case .interface, .accent, .dock: .appearance
+        case .interface, .historyRows, .accent, .dock: .appearance
         }
     }
 
@@ -75,6 +76,7 @@ enum SettingsGroup: String, CaseIterable {
         case .passwords: [.mask, .skip]
         case .exclusions: [.excludedApps]
         case .interface: [.style, .motion]
+        case .historyRows: [.sourceApp, .sourceDevice]
         case .accent: [.accent]
         case .dock: [.showInDock, .dockColor]
         }
@@ -109,6 +111,8 @@ enum SettingsItem: String, CaseIterable {
     case excludedApps = "Excluded Apps"
     case style = "Style"
     case motion = "Motion"
+    case sourceApp = "Source app"
+    case sourceDevice = "Source device"
     case accent = "Accent color"
     case showInDock = "Show in Dock"
     case dockColor = "Dock icon color"
@@ -142,6 +146,8 @@ enum SettingsItem: String, CaseIterable {
         case .excludedApps: "source applications ignore skip filter 来源 应用 排除 忽略 黑名单"
         case .style: "theme liquid glass classic material 主题 风格 样式 液态玻璃 经典"
         case .motion: "follow system reduced animations transitions gifs 动画 动效 减弱动态效果"
+        case .sourceApp: "timeline management application name icon 历史 来源 应用 名称 图标 显示"
+        case .sourceDevice: "timeline management mac cloud color icon 历史 来源 设备 名称 图标 云朵 颜色 显示"
         case .accent: "system tint blue purple pink red orange yellow green graphite 颜色 配色 强调色 主题色"
         case .showInDock: "visibility 程序坞 显示 图标"
         case .dockColor: "space silver orange mint blue lavender graphite 程序坞 图标颜色 配色"

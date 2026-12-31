@@ -50,6 +50,7 @@ final class ClipboardSyncPreferences {
     private static let idKey = "clipboardSyncDeviceID"
     private static let nameKey = "clipboardSyncDeviceName"
     private static let namesKey = "clipboardSyncKnownDevices"
+    private static let deviceOrderKey = "clipboardSyncDeviceOrder"
 
     @ObservationIgnored private var accounts: [ClipboardSyncAccount]
     @ObservationIgnored private var currentAccount: (token: ClipboardSyncAccount.Token, account: ClipboardSyncAccount)?
@@ -58,6 +59,7 @@ final class ClipboardSyncPreferences {
     private(set) var customDeviceName: String
     private(set) var systemDeviceName = "Mac"
     private var knownDevices: [String: String]
+    private var deviceOrder: [String]
 
     init(defaults: UserDefaults = .standard,
          computerName: @escaping () -> String? = { SCDynamicStoreCopyComputerName(nil, nil) as String? }) {
@@ -74,7 +76,9 @@ final class ClipboardSyncPreferences {
             defaults.set(deviceID.uuidString, forKey: Self.idKey)
         }
         customDeviceName = defaults.string(forKey: Self.nameKey) ?? ""
-        knownDevices = defaults.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
+        let names = defaults.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
+        knownDevices = names
+        deviceOrder = defaults.stringArray(forKey: Self.deviceOrderKey) ?? names.keys.sorted()
         if isEnabled { refreshSystemName() }
     }
 
@@ -105,8 +109,23 @@ final class ClipboardSyncPreferences {
     func updateDevices(_ names: [String: String]) {
         let changes = names.filter { knownDevices[$0.key] != $0.value }
         guard !changes.isEmpty else { return }
+        // Assign colors in discovery order. Sort only simultaneous arrivals so
+        // renames and later devices never change an existing Mac's color.
+        let newIDs = changes.keys.filter { knownDevices[$0] == nil }.sorted()
+        if !newIDs.isEmpty {
+            deviceOrder += newIDs
+            defaults.set(deviceOrder, forKey: Self.deviceOrderKey)
+        }
         knownDevices.merge(changes) { _, new in new }
         defaults.set(knownDevices, forKey: Self.namesKey)
+    }
+
+    func sourceLabel(for item: ClipboardItem) -> HistorySourceLabel {
+        guard let id = item.deviceID, let name = deviceName(for: item) else {
+            return HistorySourceLabel(app: item.source)
+        }
+        let index = deviceOrder.firstIndex(of: id.uuidString) ?? 0
+        return HistorySourceLabel(app: item.source, device: .init(name: name, colorIndex: index))
     }
 
     func deviceName(for item: ClipboardItem) -> String? {
@@ -115,8 +134,7 @@ final class ClipboardSyncPreferences {
     }
 
     func sourceDescription(for item: ClipboardItem) -> String {
-        guard let name = deviceName(for: item) else { return item.source.name }
-        return "\(item.source.name) · \(name)"
+        sourceLabel(for: item).fullName
     }
 
     func account(for token: ClipboardSyncAccount.Token?) -> ClipboardSyncAccount? {

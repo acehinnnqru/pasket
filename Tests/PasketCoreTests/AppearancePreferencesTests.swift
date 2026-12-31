@@ -4,6 +4,42 @@ import Testing
 
 @Suite @MainActor
 struct AppearancePreferencesTests {
+    @Test func historySourceStylesDefaultToNamesAndPersistIndependently() throws {
+        let suite = "PasketAppearanceTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = AppearancePreferences(defaults: defaults)
+        #expect(preferences.sourceAppStyle == .name)
+        #expect(preferences.sourceDeviceStyle == .name)
+        preferences.sourceAppStyle = .icon
+        let reopened = AppearancePreferences(defaults: defaults)
+        #expect(reopened.sourceAppStyle == .icon)
+        #expect(reopened.sourceDeviceStyle == .name)
+        reopened.sourceDeviceStyle = .icon
+        defaults.set("unknown", forKey: "historySourceAppStyle")
+        let restored = AppearancePreferences(defaults: defaults)
+        #expect(restored.sourceAppStyle == .name)
+        #expect(restored.sourceDeviceStyle == .icon)
+    }
+
+    @Test func historySourceTextKeepsOnlyTheNamesRequestedForDisplay() {
+        let app = ClipboardSource(name: "Notes · Beta")
+        let remote = HistorySourceLabel(app: app, device: .init(name: "Work · Mac", colorIndex: 0))
+        #expect(remote.fullName == "Notes · Beta · Work · Mac")
+        #expect(remote.visibleText(appStyle: .name, deviceStyle: .name) == remote.fullName)
+        #expect(remote.visibleText(appStyle: .icon, deviceStyle: .name) == "Work · Mac")
+        #expect(remote.visibleText(appStyle: .name, deviceStyle: .icon) == app.name)
+        #expect(remote.visibleText(appStyle: .icon, deviceStyle: .icon) == nil)
+
+        let local = HistorySourceLabel(app: app)
+        #expect(local.fullName == app.name)
+        for style in HistorySourceStyle.allCases {
+            #expect(local.visibleText(appStyle: .name, deviceStyle: style) == app.name)
+            #expect(local.visibleText(appStyle: .icon, deviceStyle: style) == nil)
+        }
+    }
+
     @Test func motionFollowsSystemUnlessAlwaysReduced() {
         #expect(!MotionOption.system.reducesMotion(system: false))
         #expect(MotionOption.system.reducesMotion(system: true))

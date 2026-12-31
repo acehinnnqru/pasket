@@ -33,7 +33,7 @@ struct ShortcutSettingsView: View {
     @State private var impactChanged = false
 
     private enum SettingsPicker: Equatable {
-        case typeFilter, appearance, motion
+        case typeFilter, appearance, motion, sourceApp, sourceDevice
     }
 
     var body: some View {
@@ -433,7 +433,7 @@ struct ShortcutSettingsView: View {
             retentionRow(item)
         case .ocr, .index: imageSearchRow(item)
         case .mask, .skip, .excludedApps: privacyRow(item)
-        case .style, .motion, .accent, .showInDock, .dockColor: appearanceRow(item)
+        case .style, .motion, .sourceApp, .sourceDevice, .accent, .showInDock, .dockColor: appearanceRow(item)
         }
     }
 
@@ -713,6 +713,18 @@ struct ShortcutSettingsView: View {
                     option.title
                 }
                 .accessibilityIdentifier("appearanceMotion")
+            }
+        case .sourceApp, .sourceDevice:
+            let isApp = item == .sourceApp
+            let detail = isApp
+                ? "Hover over an icon to see the full source."
+                : "Cloud colors help tell Macs apart on synced copies."
+            SettingsControlRow(title: item.rawValue, detail: detail) {
+                PasketPicker(title: item.rawValue,
+                             selection: isApp ? $appearance.sourceAppStyle : $appearance.sourceDeviceStyle,
+                             isPresented: pickerPresentation(isApp ? .sourceApp : .sourceDevice),
+                             options: HistorySourceStyle.allCases) { $0.title }
+                    .accessibilityIdentifier(isApp ? "historySourceAppStyle" : "historySourceDeviceStyle")
             }
         case .accent:
             accentColors

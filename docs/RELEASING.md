@@ -226,9 +226,10 @@ Before the first direct build, configure these two items once.
    installations from authenticating the feed.
 2. In [Settings → Pages](https://github.com/acehinnnqru/pasket/settings/pages), choose
    **GitHub Actions** for the source. If the `github-pages` environment restricts
-   deployments, allow release tags matching `v*` and the default branch for manual
-   retries. The workflow publishes only `appcast.xml` to this project site. Keep
-   the site URL in [updates.py](../.github/scripts/updates.py) in sync with Pages.
+   deployments, allow release tags matching `v*` and the default branch for feed
+   refreshes and manual retries. The workflow publishes only `appcast.xml` to this
+   project site. Keep the site URL in [updates.py](../.github/scripts/updates.py)
+   in sync with Pages.
 
 | Release stage | Stable subscription | Beta subscription | TestFlight eligibility |
 | --- | --- | --- | --- |
@@ -242,8 +243,14 @@ script signs the nested helpers and framework before sealing and notarizing Pask
 After stapling, the workflow signs the final DMG with Sparkle. The EdDSA signature
 travels with the GitHub release so retries can verify the same bytes.
 
-After a non-alpha release goes live, the serialized Pages job rebuilds the
-[appcast](../.github/scripts/appcast.py) from published releases with signatures.
+After a non-alpha release goes live, the release workflow calls
+[Publish the signed update feed](../.github/workflows/updates.yml) with the
+validated release commit and tag. Changes to the
+[appcast generator](../.github/scripts/appcast.py) on `main` also trigger this
+workflow. These runs use the merged script and require the latest stable release
+to be signed. They leave tags, downloads and TestFlight untouched.
+
+The Pages job runs one at a time and rebuilds the feed from published releases.
 It checks the latest stable image and any newer beta or RC, embeds the GitHub
 release notes as Markdown, and signs and verifies the feed before deployment.
 Re-running an older job cannot promote an older beta over a newer stable release.

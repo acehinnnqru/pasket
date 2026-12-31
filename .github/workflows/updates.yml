@@ -1,0 +1,80 @@
+name: Publish the signed update feed
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/scripts/appcast.py]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      verified_commit:
+        type: string
+        required: true
+    secrets:
+      SPARKLE_PRIVATE_KEY:
+        required: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    # Always rebuild from the latest published releases after acquiring the lock.
+    concurrency:
+      group: pasket-pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out the feed generator and release tags
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.verified_commit || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the latest stable release when refreshing the feed
+        if: ${{ !inputs.tag }}
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$(gh api 'repos/{owner}/{repo}/releases/latest' --jq .tag_name)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare the pinned Sparkle distribution
+        env:
+          SPARKLE_DIR: ${{ runner.temp }}/sparkle
+        run: bash .github/scripts/prepare-sparkle.sh
+
+      - name: Verify published images and sign the update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SPARKLE_DIR: ${{ runner.temp }}/sparkle
+          RELEASE_TAG: ${{ inputs.tag || steps.latest.outputs.tag }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: python3 -B .github/scripts/appcast.py "$RUNNER_TEMP/pages/appcast.xml"
+
+      - name: Upload the feed
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/pages
+          name: pasket-updates-${{ github.run_attempt }}
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: pasket-updates-${{ github.run_attempt }}

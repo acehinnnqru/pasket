@@ -65,7 +65,7 @@ def feed(items):
         ET.SubElement(item, f"{{{SPARKLE}}}minimumSystemVersion").text = "26.0"
         if version.stage != 3:
             ET.SubElement(item, f"{{{SPARKLE}}}channel").text = "beta"
-        notes = ET.SubElement(item, "description", {f"{{{SPARKLE}}}format": "plain-text"})
+        notes = ET.SubElement(item, "description", {f"{{{SPARKLE}}}format": "markdown"})
         notes.text = entry.get("body") or f"Pasket {version.label}"
         url = f"https://github.com/acehinnnqru/pasket/releases/download/{version.tag}/{dmg_name(version.tag)}"
         ET.SubElement(item, "enclosure", {

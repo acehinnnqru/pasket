@@ -143,13 +143,15 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   dismisses history and its preview together.
   Closing a menu restores the mode it opened from. Keyboard commands are local to history and leave the configured
   shortcuts, active dialogs and Live Text selection controls in place.
-- **Keymaps…** appears beside the enabled Vim mode switch. Click a binding to
+- Enabling Vim mode replaces the navigation hints below the switch with
+  editable keymaps in Settings and search results. Click a binding to
   record a letter, a letter with Shift or Control, or an unmodified punctuation
   key such as **/**. The row selector accepts **1–9** or **Control-1–9**.
   Return, Escape, Tab, Shift-Tab, arrows and numbered menu choices stay fixed.
-  **Escape** cancels recording first. **Cancel** discards the draft. **Save**
-  persists overrides, including individual resets and **Restore Defaults**.
-  Turning Vim mode off preserves the saved map.
+  **Escape** cancels recording first. Leaving the editor stops recording
+  and keeps the draft. **Cancel** discards the draft. **Save Keymaps** persists
+  overrides, including individual resets and **Restore Defaults**. Turning
+  Vim mode off brings back the navigation hints and preserves the saved map.
 - History and menu actions can reuse keys. Move up and Move down apply to both.
   Reassigning a key within the same context swaps the actions when unambiguous.
   Active application shortcuts take priority and suppress conflicting hints.
@@ -959,9 +961,10 @@ For the desktop smoke test:
    Existing saved shortcuts must be preserved and skip unnecessary shortcut guidance.
    Dismiss history and copy `Pasket interaction check 2000` from a text editor.
 2. With Vim mode off, open history using your shortcut or the menu bar. Search should accept typing immediately.
-   Enable Vim mode temporarily. In **Keymaps…**, assign **f** to Search and check that
-   **Filter by type or app** changes to **i**. Choose **Control-1–9**, save, reopen
-   and verify the keycaps and actions.
+   Enable Vim mode temporarily. Verify the navigation hints give way to editable keymaps
+   below the switch. Assign **f** to Search and check that **Filter by type or app** changes to **i**.
+   Choose **Control-1–9**, switch categories and search for `keymaps`. Verify the draft
+   survived, click **Save Keymaps**, reopen and verify the keycaps and actions.
    Cancel an edit, reopen, restore defaults and save. Verify **j/k** move the selection without typing and
    **i** immediately followed by `jk1` enters all three characters without a click.
    Check Escape retains the query, then closes.

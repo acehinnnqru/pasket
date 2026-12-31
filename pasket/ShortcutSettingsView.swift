@@ -2053,6 +2053,20 @@ private struct HistoryRetentionDraft {
 }
 
 #if PASKET_DIRECT
+struct AutomaticInstallationRow: View {
+    @ObservedObject var updates: AppUpdates
+
+    var body: some View {
+        SettingsToggleRow(
+            title: "Automatically install updates",
+            detail: "Download updates in the background and install them when you quit Pasket.",
+            isOn: Binding(get: { updates.installsAutomatically }, set: updates.setInstallsAutomatically),
+            accessibilityIdentifier: "automaticUpdateInstallation"
+        )
+        .disabled(!updates.checksAutomatically)
+    }
+}
+
 struct UpdateSettingsView: View {
     @ObservedObject var updates: AppUpdates
     @Environment(\.dismiss) private var dismiss
@@ -2068,13 +2082,7 @@ struct UpdateSettingsView: View {
                     accessibilityIdentifier: "automaticUpdateChecks"
                 )
                 Divider().opacity(0.35)
-                SettingsToggleRow(
-                    title: "Automatically install updates",
-                    detail: "Download updates in the background and install them when you quit Pasket.",
-                    isOn: Binding(get: { updates.installsAutomatically }, set: updates.setInstallsAutomatically),
-                    accessibilityIdentifier: "automaticUpdateInstallation"
-                )
-                .disabled(!updates.checksAutomatically)
+                AutomaticInstallationRow(updates: updates)
                 Divider().opacity(0.35)
                 SettingsToggleRow(
                     title: "Include beta updates",
@@ -2224,7 +2232,7 @@ private struct SettingsTitle: View {
     }
 }
 
-private struct SettingsSectionHeader: View {
+struct SettingsSectionHeader: View {
     let title: String
     var category: SettingsCategory?
     var showsUnsavedChanges = false

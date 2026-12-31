@@ -772,6 +772,20 @@ The first beta or RC install opts into Beta. A first stable or alpha install
 uses Stable. The preference survives installation of a newer stable release.
 Build numbers order updates even when the marketing version is unchanged.
 
+The direct build uses `SPUUpdater` with a [custom user driver](../pasket/AppUpdates.swift).
+[UpdateSession](../pasket/UpdateSession.swift) pairs each prompt with the corresponding
+Sparkle reply. The [update window](../pasket/UpdateWindowView.swift) shares the Dock
+icon, accent, appearance and motion preferences with the other windows. Scheduled
+offers open in the background. Choosing **View Update** in the menu brings the same
+window forward. Sparkle handles the feed, download, verification, installation and relaunch.
+
+Check both a manual and a scheduled offer, then try Escape and Command-W at each stage.
+Closing cancels a manual check or download, defers an offer, and hides progress during
+extraction or installation. Once the update is ready, closing leaves it queued for
+installation on quit. **Cancel Update** cancels the pending installation without skipping
+the version. Verify that a long changelog scrolls independently and that changing
+automatic installation in either window updates the other.
+
 To reproduce the extra CI checks locally, run these commands from the repository
 root after the standard unsigned Debug build. They use temporary test material
 and do not publish anything.

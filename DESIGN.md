@@ -8,7 +8,7 @@ Different roles, such as a control and its surrounding container, may use differ
 All dimensions in this document are logical points, not screenshot pixels.
 
 This document records the implemented baseline for the history panel, Settings, Statistics,
-Management, About, setup, recording and confirmation dialogs, and notifications. The latest
+Management, About, Pasket Update, setup, recording and confirmation dialogs, and notifications. The latest
 shared component changes still need an in-app visual and interaction review. Treat these values as
 the current implementation standard, subject to deliberate revision after review.
 
@@ -87,7 +87,7 @@ new shared role here.
 
 ## Standalone windows
 
-Settings, Statistics, About and Management use a transparent `PasketWindow` with a single
+Settings, Statistics, About, Pasket Update and Management use a transparent `PasketWindow` with a single
 `PasketSurface`. The content header provides the window title, drag region and close button.
 Keep the AppKit title for window identification without adding a second visible title bar.
 Use `PasketWindowHeader` for a heading and optional subtitle with a 4-point gap, an 18-point leading
@@ -104,6 +104,14 @@ GitHub link in one `SettingsCard` with 12-point padding and spacing. Use the dia
 content insets of 18 points horizontally and 16 vertically. Let the version wrap in
 `SettingsLabel` and show the build number or release date on a second line when available.
 Omit that line and its gap when neither is available.
+
+[Pasket Update](pasket/UpdateWindowView.swift) follows About's 420-point width, 64-point
+Dock icon, status card and content insets. Keep the status or progress beside the icon
+and the actions in a fixed footer. Use the same automatic installation row as Settings.
+Release notes use selectable 13-point text with 4 points of line spacing. Let short
+notes fit their content and scroll longer notes within 180 points so the version,
+preference and actions remain visible on a small screen. With reduced motion, show
+status text in place of indeterminate progress and retain measurable progress.
 
 ## Settings layout
 

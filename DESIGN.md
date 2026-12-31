@@ -21,6 +21,7 @@ when the change belongs to every instance; avoid copying its implementation into
 | --- | --- | --- |
 | `PasketShape` | [ContentView.swift](pasket/ContentView.swift) | Compact, control, card, and menu shapes |
 | `PasketButtonStyle` | [ContentView.swift](pasket/ContentView.swift) | Standard buttons and their interaction states |
+| `pasketButtonIcon()` | [ContentView.swift](pasket/ContentView.swift) | Centered icon frame for buttons, independent of symbol dimensions |
 | `PasketPicker`, `PasketPickerOverlay` | [ContentView.swift](pasket/ContentView.swift) | Single-selection dropdowns and their window-level presentation |
 | `PasketPickerLabel`, `PasketPickerMenu` | [ContentView.swift](pasket/ContentView.swift) | Shared trigger labels and option menus for Management, Settings, and statistics |
 | `PasketCloseButton` | [ContentView.swift](pasket/ContentView.swift) | Window and notification close controls |
@@ -267,9 +268,11 @@ and preserve selection, hover, focus, keyboard navigation and accessible labels.
 - Below 760 points in Timeline, prioritize search and the primary footer actions.
   Hide paging hints, shorten Select Recent and Options to their shortcuts, and in
   Normal mode show the selection count in place of the history count when multiple
-  items are selected. Keep the full accessible action names. The active eye means
-  the preview stays open and follows focus. The eye, the Vim preview command
-  and the History panel switch share one saved preference.
+  items are selected. If the selection summary would truncate, show a checkmark and
+  the count. Keep the full summary in help and the accessibility label. Preserve the
+  full accessible action names. The active eye means the preview stays open and follows
+  focus. The eye, the Vim preview command and the History panel switch share one saved
+  preference.
   A temporary preview leaves the eye inactive and keeps the selected row and paste
   order unchanged. Escape dismisses history and its preview together.
 - Timeline reserves a small button at the row end or over an image.
@@ -295,13 +298,28 @@ and preserve selection, hover, focus, keyboard navigation and accessible labels.
   Checked images use a 2-point accent outline. Keep the lighter 1-point focus
   outline on unchecked previews and the stronger fill on focused, checked items.
 
-Standard buttons use 9-point horizontal and 6-point vertical padding through
-`PasketButtonStyle`. Settings scroll content uses `.controlSize(.small)`: the shared button
-style uses 9-point horizontal and 4-point vertical padding with a minimum height of 26.
-This keeps text actions and picker triggers aligned with the numeric inputs without
-reducing label sizes. Shortcut buttons retain their 22-point keycaps and grow to 30 points
-with this padding. Native inline checkboxes also use the small control size; Settings
-header controls retain their regular geometry.
+`PasketButtonStyle` uses 9-point horizontal padding. Choose the control size for the
+row so its buttons share the same top and bottom edges across interaction states.
+
+| Control size | Vertical padding | Minimum height | Use |
+| --- | --- | --- | --- |
+| Small or mini | 4 | 26 | Settings content, inline history controls |
+| Regular | 6 | 28 | Standard actions, window controls, Timeline toolbars |
+| Large or extra large | 6 | 34 | Timeline filter and footer actions alongside Vim keycaps |
+
+Apply `pasketButtonIcon()` to the icon inside the label. Its 14-by-16 frame centers
+the symbol at its original font size and gives icon-only buttons a 32-by-28 regular
+or 32-by-26 small target. This keeps the hover outline and click area stable when
+switching between symbols such as `eye` and `eye.fill`. Put text and keycaps outside
+that frame so they can add width. `PasketButtonStyle` applies the same icon frame
+to a SwiftUI `Label`, with a 6-point gap to its title. Use the same gap between
+Timeline actions and their shortcut hints. The numbered paste mark retains its 18-point
+circle to fit the order.
+
+Settings scroll content uses `.controlSize(.small)` to align text actions and picker
+triggers with numeric inputs. Shortcut buttons retain their 22-point keycaps and grow
+to 30 points with this padding. Native inline checkboxes also use the small control
+size. Settings header controls retain their regular geometry.
 
 Device names and history limits share the `settingsInput` outline, 26-point height
 and 8-point horizontal padding. The device name uses the available width and the
@@ -425,8 +443,9 @@ Where the footer shows an item count, display the visible range and matching tot
 to indicate position without a scrollbar. On narrow footers, show the range alone
 and keep the total in the accessibility label. Keep preview scrolling independent.
 
-Use the existing 22-point keycap with regular button padding, giving these controls
-a 34-point height. The Options menu gains 30 points of width to keep labels and
+In Normal mode, use `.controlSize(.large)` for the filter and footer groups. This fits
+the 22-point keycap with regular padding and keeps adjacent actions 34 points tall
+even when a hint is hidden. The Options menu gains 30 points of width to keep labels and
 keycaps together. In Vim mode, reserve space for notifications above the footer
 to keep the numbered rows visible.
 
@@ -549,7 +568,7 @@ Use the existing short button transitions (0.12 seconds for interaction and 0.08
 for press feedback). Respect Reduce Motion. Visual changes must preserve keyboard focus,
 menu navigation and dismissal, and the ability to select text inside inputs.
 
-The history collection button uses a 7-point status dot in a 16-point label. While
+The history collection button centers a 7-point status dot in `pasketButtonIcon()`. While
 collecting, Core Animation pulses the dot and its fixed-radius glow without scheduling
 SwiftUI layout on each frame. The accent dot is steady with Reduce Motion or when the
 window is hidden or fully covered. An inactive dot is secondary gray without a glow.

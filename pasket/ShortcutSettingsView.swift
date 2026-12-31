@@ -149,7 +149,7 @@ struct ShortcutSettingsView: View {
                     Button(action: openSearch) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 14, weight: .medium))
-                            .frame(width: 14, height: 16)
+                            .pasketButtonIcon()
                     }
                     .buttonStyle(PasketButtonStyle())
                     .accessibilityLabel("Search settings")
@@ -186,7 +186,7 @@ struct ShortcutSettingsView: View {
                     navigation.search("")
                     searchFocused = true
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).pasketButtonIcon()
                 }
                 .buttonStyle(PasketButtonStyle())
                 .controlSize(.small)
@@ -893,9 +893,7 @@ struct ShortcutSettingsView: View {
                     shortcuts.beginRecording(action)
                     shortcuts.stageShortcut(defaultShortcut)
                 } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(width: 14, height: 16)
+                    Image(systemName: "arrow.uturn.backward").pasketButtonIcon()
                 }
                 .buttonStyle(PasketButtonStyle())
                 .disabled(shortcut == defaultShortcut)
@@ -1617,8 +1615,7 @@ struct HistoryKeymapView: View {
                             recordButton(command)
                         }
                         Button { assign(command.defaultKey, to: command) } label: {
-                            Image(systemName: "arrow.uturn.backward")
-                                .frame(width: 14, height: 16)
+                            Image(systemName: "arrow.uturn.backward").pasketButtonIcon()
                         }
                         .disabled(draft[command] == command.defaultKey)
                         .help("Restore default (\(command.defaultKey))")

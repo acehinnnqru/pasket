@@ -119,7 +119,7 @@ struct ClipboardPinView: View {
 
     private var opacityButton: some View {
         Button { showingOpacity.toggle() } label: {
-            Image(systemName: "circle.lefthalf.filled").frame(width: 14, height: 16)
+            Image(systemName: "circle.lefthalf.filled").pasketButtonIcon()
         }
         .buttonStyle(PasketButtonStyle(isActive: showingOpacity))
         .help("Adjust pin opacity")
@@ -201,14 +201,14 @@ private struct PinnedFilesView: View {
                         Button {
                             withFile(file) { preview = PreviewFile($0) }
                         } label: {
-                            Image(systemName: "magnifyingglass").frame(width: 14, height: 16)
+                            Image(systemName: "magnifyingglass").pasketButtonIcon()
                         }
                         .help("Quick Look")
                         .accessibilityLabel("Preview \(file.name)")
                         Button {
                             withFile(file) { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
                         } label: {
-                            Image(systemName: "folder").frame(width: 14, height: 16)
+                            Image(systemName: "folder").pasketButtonIcon()
                         }
                         .help("Reveal in Finder")
                         .accessibilityLabel("Show \(file.name) in Finder")

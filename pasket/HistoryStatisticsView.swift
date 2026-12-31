@@ -107,7 +107,7 @@ private struct HistoryStatisticsView: View {
                     HStack {
                         Button { movePeriod(from: end, by: -dayCount, now: context.date) } label: {
                             Image(systemName: "chevron.left")
-                                .frame(width: 14, height: 16)
+                                .pasketButtonIcon()
                         }
                         .accessibilityLabel("Previous period")
                         if let first = days.first, let last = days.last {
@@ -116,7 +116,7 @@ private struct HistoryStatisticsView: View {
                         }
                         Button { movePeriod(from: end, by: dayCount, now: context.date) } label: {
                             Image(systemName: "chevron.right")
-                                .frame(width: 14, height: 16)
+                                .pasketButtonIcon()
                         }
                         .accessibilityLabel("Next period")
                         .disabled(endDate == nil)

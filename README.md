@@ -47,7 +47,7 @@ Then turn on **Settings → General → iCloud → Sync Clipboard History** on e
 Sync is off by default. Pasket uses its own private iCloud container automatically.
 There’s no folder to choose or manage in Finder.
 
-On other Macs, each synced copy shows the source app and device name, such as
+By default, each synced copy on another Mac shows the app and device names, such as
 **Safari · Office Mac**. **Device Name** follows your Mac’s computer name by
 default. Enter a name to use just in Pasket, or clear the field to follow
 macOS again. After sync, the new name also appears on earlier copies.
@@ -75,6 +75,10 @@ Open **Clipboard History** from the menu bar or use **Show Clipboard History**.
 Press the shortcut again to close the panel. **Timeline** groups nearby copies by
 day and time, newest first. Search keeps the time groups and image strips.
 Copying or reusing an entry can move it to a newer group.
+
+For more room in Timeline and Management, open **Settings → Appearance → History rows**.
+Set **Source app**, **Source device**, or both to **Icon**. Pasket shows the app
+icon and uses colored clouds for other Macs. Hover over an icon to see the names.
 
 Click a timestamp to mark a group. To mark one entry, click its circle or press
 **Tab** while it's focused. Numbers beside marked entries show the paste order.

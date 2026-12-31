@@ -528,6 +528,14 @@ Receivers cache names by ID for offline use. A name change updates the labels
 on existing copies without rewriting their files or altering their timestamps.
 Local copies and copies awaiting a name show just the source app.
 
+**Settings → Appearance → History rows** controls how Timeline and Management
+show the app and device. Both default to **Name** and can independently use
+**Icon**. The choices are local and leave search, source filters and preview
+metadata unchanged. Each receiving Mac keeps device IDs in discovery order,
+sorting IDs already cached on upgrade or first seen in the same sync together.
+This order assigns eight cloud colors in rotation and keeps existing colors
+stable across renames, new arrivals and restarts.
+
 **Skip Passwords** applies at capture, before sending a pending copy, and when
 receiving a copy. Each Mac uses its own setting. When enabled, it skips text
 marked confidential or matching the password detector. A skipped event stays

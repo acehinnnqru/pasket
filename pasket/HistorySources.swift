@@ -14,6 +14,30 @@ nonisolated enum HistorySourceKey: Hashable, Sendable {
     }
 }
 
+struct HistorySourceLabel {
+    struct Device {
+        let name: String
+        let colorIndex: Int
+    }
+
+    let app: ClipboardSource
+    var device: Device?
+
+    var fullName: String {
+        guard let device else { return app.name }
+        return "\(app.name) · \(device.name)"
+    }
+
+    func visibleText(appStyle: HistorySourceStyle, deviceStyle: HistorySourceStyle) -> String? {
+        switch (appStyle, deviceStyle) {
+        case (.name, .name): fullName
+        case (.name, .icon): app.name
+        case (.icon, .name): device?.name
+        case (.icon, .icon): nil
+        }
+    }
+}
+
 nonisolated struct HistoryFacets: Sendable {
     struct Source: Identifiable, Sendable {
         let id: HistorySourceKey

@@ -45,12 +45,24 @@ enum MotionOption: String, CaseIterable {
     }
 }
 
+enum HistorySourceStyle: String, CaseIterable {
+    case name, icon
+
+    var title: String { rawValue.capitalized }
+}
+
 @MainActor @Observable
 final class AppearancePreferences {
     private(set) var appearance: AppearanceOption
     private(set) var motion: MotionOption
     var keepTimelinePreviewOpen: Bool {
         didSet { defaults.set(keepTimelinePreviewOpen, forKey: Self.timelinePreviewKey) }
+    }
+    var sourceAppStyle: HistorySourceStyle {
+        didSet { defaults.set(sourceAppStyle.rawValue, forKey: Self.sourceAppKey) }
+    }
+    var sourceDeviceStyle: HistorySourceStyle {
+        didSet { defaults.set(sourceDeviceStyle.rawValue, forKey: Self.sourceDeviceKey) }
     }
 
     var timelineWidth: CGFloat {
@@ -73,10 +85,14 @@ final class AppearancePreferences {
     private static let storageKey = "appearance"
     private static let timelinePreviewKey = "keepTimelinePreviewOpen"
     private static let motionKey = "motion"
+    private static let sourceAppKey = "historySourceAppStyle"
+    private static let sourceDeviceKey = "historySourceDeviceStyle"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         keepTimelinePreviewOpen = defaults.bool(forKey: Self.timelinePreviewKey)
+        sourceAppStyle = defaults.string(forKey: Self.sourceAppKey).flatMap(HistorySourceStyle.init(rawValue:)) ?? .name
+        sourceDeviceStyle = defaults.string(forKey: Self.sourceDeviceKey).flatMap(HistorySourceStyle.init(rawValue:)) ?? .name
         appearance = defaults.string(forKey: Self.storageKey).flatMap(AppearanceOption.init(rawValue:)) ?? .liquidGlass
         motion = defaults.string(forKey: Self.motionKey).flatMap(MotionOption.init(rawValue:)) ?? .system
     }
@@ -97,6 +113,8 @@ final class AppearancePreferences {
 extension EnvironmentValues {
     @Entry var pasketAppearance: AppearanceOption = .liquidGlass
     @Entry var pasketMotion: MotionOption = .system
+    @Entry var sourceAppStyle: HistorySourceStyle = .name
+    @Entry var sourceDeviceStyle: HistorySourceStyle = .name
 
     var pasketReduceMotion: Bool {
         pasketMotion.reducesMotion(system: accessibilityReduceMotion)
@@ -110,5 +128,7 @@ struct PasketAppearance: ViewModifier {
         content
             .environment(\.pasketAppearance, preferences.appearance)
             .environment(\.pasketMotion, preferences.motion)
+            .environment(\.sourceAppStyle, preferences.sourceAppStyle)
+            .environment(\.sourceDeviceStyle, preferences.sourceDeviceStyle)
     }
 }

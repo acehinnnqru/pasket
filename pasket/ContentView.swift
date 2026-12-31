@@ -2310,13 +2310,15 @@ struct HistoryRow: View {
 
     let item: ClipboardItem
     let title: String
-    let sourceDescription: String
+    let source: HistorySourceLabel
     let isSelected: Bool
     let isFocused: Bool
     let isMarked: Bool
     let pasteFeedback: Int
     let number: String?
     @Environment(\.historyNormalMode) private var normalMode
+    @Environment(\.sourceAppStyle) private var appStyle
+    @Environment(\.sourceDeviceStyle) private var deviceStyle
     var thumbnail: NSImage?
     var isUnavailable = false
     var tile: ImageTile?
@@ -2334,7 +2336,34 @@ struct HistoryRow: View {
         }
     }
 
+    var sourceDescription: String { source.fullName }
     private var imageHelp: String { "\(title) · \(sourceDescription)" }
+
+    private static let deviceColors: [Color] = [.blue, .orange, .purple, .green, .pink, .teal, .indigo, .brown]
+
+    private var sourceLabel: some View {
+        HStack(spacing: 4) {
+            if appStyle == .icon {
+                HistorySourceIcon(source: HistorySourceKey(source.app))
+                    .frame(width: 16, height: 16)
+            }
+            if let text = source.visibleText(appStyle: appStyle, deviceStyle: deviceStyle) {
+                highlighted(text).font(.system(size: 11)).lineLimit(1)
+            }
+            if deviceStyle == .icon, let device = source.device {
+                Image(systemName: "cloud.fill")
+                    .foregroundStyle(Self.deviceColors[device.colorIndex % Self.deviceColors.count])
+                    .frame(width: 16, height: 16)
+            }
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: 120, alignment: .trailing)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(sourceDescription)
+        .help(sourceDescription)
+    }
 
     // Highlight displayed strings only. A masked title must never reveal a matching password.
     private func highlighted(_ text: String) -> Text {
@@ -2370,10 +2399,7 @@ struct HistoryRow: View {
             }
             highlighted(title).font(.system(size: 13)).lineLimit(1)
             Spacer(minLength: 0)
-            highlighted(sourceDescription).lineLimit(1).frame(maxWidth: 120, alignment: .trailing)
-                .fixedSize(horizontal: true, vertical: false)
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-                .help(sourceDescription)
+            sourceLabel
             if normalMode {
                 // Keep text aligned while a menu temporarily owns the number keys.
                 ShortcutKeycap(key: number ?? "")

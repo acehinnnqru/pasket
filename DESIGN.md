@@ -27,6 +27,7 @@ when the change belongs to every instance; avoid copying its implementation into
 | `PasketPickerLabel`, `PasketPickerMenu` | [ContentView.swift](pasket/ContentView.swift) | Shared trigger labels and option menus for Management, Settings, and statistics |
 | `PasketCloseButton` | [ContentView.swift](pasket/ContentView.swift) | Window and notification close controls |
 | `HistoryTimeline`, `HistoryButtonContent` | [HistoryTimelineView.swift](pasket/HistoryTimelineView.swift) | Shared Timeline and Management dates, groups, image strips and row labels |
+| `HistorySourceIcon` | [HistoryTimelineView.swift](pasket/HistoryTimelineView.swift) | Source app icons for history rows, filters and the Management inspector, with the macOS generic app icon as a fallback |
 | `PasketWindow` | [ApplicationController.swift](pasket/ApplicationController.swift) | Transparent, borderless windows that can take keyboard focus and stay open when the app deactivates |
 | `PasketWindowHeader`, `PasketWindowIcon`, `onWindowEscape` | [PasketWindowViews.swift](pasket/PasketWindowViews.swift) | Draggable heading, icon, close button and Escape handling for standalone windows |
 | `PasketMenuItemStyle` | [ContentView.swift](pasket/ContentView.swift) | Custom menu item geometry, colors, feedback, and selected traits |
@@ -250,6 +251,16 @@ Loading and retry placeholders occupy the same space as the loaded content.
 Thumbnail arrival must not resize it. Keep the title and source on one line
 and preserve selection, hover, focus, keyboard navigation and accessible labels.
 
+In **Appearance → History rows**, use separate `PasketPicker` controls for the
+source app and source device. Both default to **Name**. In Timeline, numbered
+rows and Management, keep the trailing source within 120 points. Join two names
+with a middle dot. When either is an icon, use a 4-point gap and the same
+16-point icon frame as the source filter. This gives more room to the copied
+text without moving the leading type symbol or changing the row height.
+Show a filled cloud only for a known remote Mac. Its color helps distinguish
+devices. Keep the full names in hover help, accessible row labels and previews
+so identifying a device does not depend on color.
+
 - Timeline starts at 680 by 520 so the default preview fits alongside a centered
   timeline on a 1440-point display. The filter menu uses a
   380-by-222 content area, 12-point padding and a 160-point type column to fit
@@ -307,7 +318,7 @@ and preserve selection, hover, focus, keyboard navigation and accessible labels.
   Start at 1120 by 700 with a minimum of 940 by 520. A 196-point filter sidebar and a
   280–420-point inspector leave room for browsing at minimum width. Reserve 32 points
   per group action row and 132 points per image strip. Use the same history rows and
-  32-point rail as the group header. Keep text row checkboxes after the source name.
+  32-point rail as the group header. Keep text row checkboxes after the source.
   Fill three equal columns from the leading edge, leaving unused columns empty.
   Fit each image inside its column with 6 points of padding. Keep a minimum content
   area of 48 by 48 so narrow images and placeholders leave room for the checkbox.

@@ -284,7 +284,7 @@ private struct ManagementPreview: View {
             if let item {
                 let sourceDescription = store.syncPreferences.sourceDescription(for: item)
                 HStack(spacing: 8) {
-                    HistorySourceIcon(source: HistorySourceKey(item.source), symbol: "app")
+                    HistorySourceIcon(source: HistorySourceKey(item.source))
                         .frame(width: 18, height: 18)
                     Text(sourceDescription).font(.system(size: 13, weight: .medium)).lineLimit(1)
                         .help(sourceDescription)

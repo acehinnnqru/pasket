@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """Exercise distribution configuration without credentials or Apple services."""
 
+import base64
 from copy import deepcopy
 from datetime import datetime, timedelta
 import hashlib
 import os
+import plistlib
 from pathlib import Path
 import stat
 import subprocess
 import tempfile
 import unittest
 
-from testflight import export_options, validate_profile
+from provisioning import export_options, validate_profile, verify_signed
 
 
+HELPER = Path(__file__).with_name("distribution-profile.sh").resolve()
 TEAM = "TESTTEAM01"
 BUNDLE = "com.acehinnnqru.pasket"
 CERTIFICATE = b"synthetic distribution certificate"
@@ -30,11 +33,16 @@ class TestDistributionProfile(unittest.TestCase):
             "Platform": ["OSX"],
             "ExpirationDate": datetime.now() + timedelta(days=30),
             "DeveloperCertificates": [CERTIFICATE],
-            "Entitlements": {"com.apple.application-identifier": f"LEGACYPREFIX.{BUNDLE}"},
+            "Entitlements": {
+                "com.apple.application-identifier": f"LEGACYPREFIX.{BUNDLE}",
+                "com.apple.developer.icloud-services": "*",
+                "com.apple.developer.icloud-container-identifiers": [f"iCloud.{BUNDLE}"],
+                "com.apple.developer.ubiquity-container-identifiers": [f"iCloud.{BUNDLE}"],
+            },
         }
 
-    def validate(self, profile=None):
-        return validate_profile(self.profile if profile is None else profile, TEAM, BUNDLE, IDENTITY)
+    def validate(self, profile=None, channel="app-store"):
+        return validate_profile(self.profile if profile is None else profile, TEAM, BUNDLE, IDENTITY, channel=channel)
 
     def test_accepts_matching_mac_profile_with_legacy_prefix(self):
         self.assertEqual(self.validate(), PROFILE_UUID)
@@ -67,6 +75,73 @@ class TestDistributionProfile(unittest.TestCase):
             profile["Entitlements"]["com.apple.application-identifier"] = app_id
             with self.subTest(app_id=app_id), self.assertRaises(ValueError):
                 self.validate(profile)
+
+    def test_developer_id_requires_its_own_distribution_profile(self):
+        direct = dict(self.profile, ProvisionsAllDevices=True)
+        self.assertEqual(self.validate(direct, "developer-id"), PROFILE_UUID)
+        for wrong in (self.profile, dict(direct, ProvisionedDevices=[]), dict(direct, DeveloperCertificates=[])):
+            with self.assertRaises(ValueError):
+                self.validate(wrong, "developer-id")
+
+    def test_both_channels_require_icloud_documents_and_the_same_container(self):
+        for channel in ("developer-id", "app-store"):
+            for key, wrong in (("icloud-services", ["CloudKit"]), ("icloud-container-identifiers", []),
+                               ("ubiquity-container-identifiers", ["iCloud.com.example.other"])):
+                profile = deepcopy(self.profile)
+                profile["ProvisionsAllDevices"] = channel == "developer-id"
+                profile["Entitlements"]["com.apple.developer." + key] = wrong
+                with self.subTest(channel=channel, key=key), self.assertRaises(ValueError):
+                    self.validate(profile, channel)
+
+    def test_release_entitlements_match_the_profile_after_expansion(self):
+        source = Path("pasket/pasket.entitlements").read_text()
+        signed = plistlib.loads(source.replace("$(PRODUCT_BUNDLE_IDENTIFIER)", BUNDLE).encode())
+        signed["com.apple.application-identifier"] = f"LEGACYPREFIX.{BUNDLE}"
+        verify_signed(self.profile, BUNDLE, signed)
+        for key in ("com.apple.application-identifier", "com.apple.developer.icloud-services",
+                    "com.apple.developer.icloud-container-identifiers",
+                    "com.apple.developer.ubiquity-container-identifiers"):
+            incomplete = signed.copy()
+            del incomplete[key]
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_signed(self.profile, BUNDLE, incomplete)
+
+    def test_both_jobs_prepare_and_verify_their_own_profile(self):
+        for channel in ("developer-id", "app-store"):
+            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                profile = dict(self.profile, ProvisionsAllDevices=channel == "developer-id")
+                signed = dict(profile["Entitlements"])
+                signed["com.apple.developer.icloud-services"] = ["CloudDocuments"]
+                (root / "signed.plist").write_bytes(plistlib.dumps(signed))
+                result = subprocess.run(
+                    ["/bin/bash", "-euc", '''
+source "$1"
+HOME="$2"
+work_directory="$2"
+app_path="$2/Pasket.app"
+trap cleanup_profiles EXIT
+# The synthetic profile is already a plist, with no Apple CMS envelope.
+security() { [[ "$1 $2 $3" == "cms -D -i" ]] && cat "$4"; }
+if [[ "$3" == app-store ]]; then
+  prepare_profile app-store TEST_PROFILE "$4" INSTALLER "$2/export.plist" v1.2.3
+else
+  prepare_profile developer-id TEST_PROFILE "$4"
+fi
+[[ -z "${TEST_PROFILE:-}" && "${#profile_paths[@]}" == 2 ]]
+mkdir -p "$app_path/Contents"
+cp "${profile_paths[0]}" "$app_path/Contents/embedded.provisionprofile"
+verify_profile
+''', "profile-test", str(HELPER), directory, channel, IDENTITY],
+                    env={"APPLE_TEAM_ID": TEAM, "TEST_PROFILE": base64.b64encode(plistlib.dumps(profile)).decode()},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(list((root / "Library").rglob("*.provisionprofile")))
+                options = root / "export.plist"
+                self.assertEqual(options.exists(), channel == "app-store")
+                if options.exists():
+                    self.assertEqual(plistlib.loads(options.read_bytes())["provisioningProfiles"], {BUNDLE: PROFILE_UUID})
 
     def test_preserves_tagged_build_number_and_both_signing_identities(self):
         options = export_options(TEAM, BUNDLE, PROFILE_UUID, IDENTITY, "INSTALLER_HASH", "v1.0.0")
@@ -194,7 +269,7 @@ printf 'synthetic credential' > "$work_directory/credential-after-build"
 
     def test_cleanup_before_profile_installation_works_in_macos_bash(self):
         script = Path(__file__).with_name("upload-testflight.sh").read_text()
-        cleanup = script[script.index("cleanup() {\n"):script.index("\ntrap cleanup EXIT")]
+        cleanup = f'source "{HELPER}"\n' + script[script.index("cleanup() {\n"):script.index("\ntrap cleanup EXIT")]
         with tempfile.TemporaryDirectory(prefix="pasket-testflight-test-") as directory:
             work = Path(directory) / "credentials"
             work.mkdir()
@@ -211,7 +286,7 @@ printf 'synthetic credential' > "$work_directory/credential-after-build"
     def test_cleanup_reports_failure_and_preserves_original_exit_status(self):
         for name in ("release-macos.sh", "upload-testflight.sh"):
             script = Path(__file__).with_name(name).read_text()
-            cleanup = script[script.index("cleanup() {\n"):script.index("\ntrap cleanup EXIT")]
+            cleanup = f'source "{HELPER}"\n' + script[script.index("cleanup() {\n"):script.index("\ntrap cleanup EXIT")]
             for prior_status, expected in ((0, 1), (42, 42)):
                 with self.subTest(script=name, prior_status=prior_status), tempfile.TemporaryDirectory() as directory:
                     work = Path(directory) / "credentials"
@@ -229,7 +304,7 @@ printf 'synthetic credential' > "$work_directory/credential-after-build"
     def test_developer_id_selection_requires_one_valid_identity_for_the_team(self):
         script = Path(__file__).with_name("release-macos.sh").read_text()
         validation = script[script.index("# Select a certificate from this keychain"):
-                            script.index("\ndistribution_stage build")]
+                            script.index("\ndistribution_stage provisioning")]
         identity = f'  1) {"A" * 40} "Developer ID Application: Example (TESTTEAM01)"'
         other_team = f'  2) {"B" * 40} "Developer ID Application: Example (OTHERTEAM1)"'
         duplicate = f'  3) {"C" * 40} "Developer ID Application: Example (TESTTEAM01)"'
@@ -283,22 +358,13 @@ notarize synthetic.zip app
                 self.assertEqual(result.stderr, "")
 
     def test_profile_installation_preserves_existing_files_and_cleans_only_its_own_copy(self):
-        script = Path(__file__).with_name("upload-testflight.sh").read_text()
-        installation = script[script.index("# Support both current Xcode"):
-                              script.index("\ndistribution_stage archive")]
-        # Redirect only the profile destinations in this isolated code fragment.
-        installation = installation.replace(
-            '"$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"',
-            '"$fixture_directory/profiles"',
-        )
-        self.assertNotIn("$HOME", installation)
         for existing in ("missing", "identical", "different", "symlink"):
             with self.subTest(existing=existing), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 work = root / "work"
-                profiles = root / "profiles"
+                profiles = root / "Library/Developer/Xcode/UserData/Provisioning Profiles"
                 work.mkdir()
-                profiles.mkdir()
+                profiles.mkdir(parents=True)
                 (work / "profile.provisionprofile").write_text("new profile")
                 destination = profiles / f"{PROFILE_UUID}.provisionprofile"
                 if existing in ("identical", "different"):
@@ -306,21 +372,25 @@ notarize synthetic.zip app
                 elif existing == "symlink":
                     destination.symlink_to(work / "profile.provisionprofile")
                 result = subprocess.run(
-                    ["/bin/bash", "-euc", 'fixture_directory="$1"\nwork_directory="$1/work"\n'
-                     'profile_uuid="$2"\nprofile_paths=()\n' + installation + '''
+                    ["/bin/bash", "-euc", """
+source "$1"
+HOME="$2"
+work_directory="$HOME/work"
+profile_uuid="$3"
+install_profile
 printf 'installed=%s\\n' "${#profile_paths[@]}"
-if [[ ${#profile_paths[@]} -gt 0 ]]; then
-  for installed_profile in "${profile_paths[@]}"; do rm "$installed_profile"; done
-fi
-''', "profile-test", str(root), PROFILE_UUID], capture_output=True, text=True,
+cleanup_profiles
+""", "profile-test", str(HELPER), directory, PROFILE_UUID], capture_output=True, text=True,
                 )
+                legacy = root / "Library/MobileDevice/Provisioning Profiles" / destination.name
+                self.assertFalse(legacy.exists())
                 self.assertEqual(result.returncode, 0 if existing in ("missing", "identical") else 1,
                                  result.stderr)
                 if existing == "missing":
-                    self.assertIn("installed=1", result.stdout)
+                    self.assertIn("installed=2", result.stdout)
                     self.assertFalse(destination.exists())
                 elif existing == "identical":
-                    self.assertIn("installed=0", result.stdout)
+                    self.assertIn("installed=1", result.stdout)
                     self.assertEqual(destination.read_text(), "new profile")
                 elif existing == "different":
                     self.assertEqual(destination.read_text(), "existing profile")

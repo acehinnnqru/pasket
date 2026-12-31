@@ -560,7 +560,8 @@ actor ClipboardPersistence {
         if version < 3 {
             try database.transaction {
                 // Only IDs survive consumption. A local edit or deletion must never
-                // cause an older iCloud file to be imported again.
+                // cause an older iCloud file to be imported again. The folder
+                // column scopes pending operations to the local iCloud account ID.
                 try database.execute("""
                     CREATE TABLE IF NOT EXISTS sync_events (
                         id TEXT PRIMARY KEY, folder TEXT, item_id TEXT UNIQUE,
@@ -686,7 +687,7 @@ actor ClipboardPersistence {
             if let sync, ClipboardSyncRecord.canSend(item, skipPasswords: sync.skipPasswords) {
                 try database.execute("""
                     INSERT INTO sync_events(id, folder, item_id, copied_at) VALUES(?, ?, ?, ?)
-                    """, [.text(UUID().uuidString), .text(sync.folderID.uuidString), .text(item.id.uuidString),
+                    """, [.text(UUID().uuidString), .text(sync.accountID.uuidString), .text(item.id.uuidString),
                           .real(item.copiedAt.timeIntervalSinceReferenceDate)])
             }
         }
@@ -1044,20 +1045,20 @@ extension ClipboardPersistence {
         var downloads = Set<UUID>()
     }
 
-    func syncPlan(in folder: UUID, candidates: [UUID] = []) throws -> SyncPlan {
+    func syncPlan(in accountID: UUID, candidates: [UUID] = []) throws -> SyncPlan {
         var plan = SyncPlan()
         let database = try openDatabase()
         try database.query("""
             SELECT e.id, i.id IS NULL
             FROM sync_events e LEFT JOIN items i ON e.item_id = i.id
             WHERE e.folder = ? AND (e.uploaded = 0 OR i.id IS NULL)
-            """, [.text(folder.uuidString)]) { row in
+            """, [.text(accountID.uuidString)]) { row in
             guard let id = UUID(uuidString: ClipboardDatabase.text(row, 0)) else { return }
             if ClipboardDatabase.int(row, 1) != 0 { plan.removals.append(id) }
             else { plan.uploads.append(id) }
         }
         // Only look up files still present, regardless of how many events were
-        // previously consumed, removed by retention, or seen in other folders.
+        // previously consumed, removed by retention, or seen on another account.
         plan.downloads = Set(candidates)
         for start in stride(from: 0, to: candidates.count, by: 500) {
             try Task.checkCancellation()

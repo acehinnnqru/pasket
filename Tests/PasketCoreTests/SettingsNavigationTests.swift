@@ -69,12 +69,12 @@ struct SettingsNavigationTests {
         #expect(navigation.results().items == [.login])
     }
 
-    @Test(arguments: ["iCloud", "sync", "设备名", "同步", "Handoff", "device name", "Studio", "Clips"])
+    @Test(arguments: ["iCloud", "sync", "设备名", "同步", "Handoff", "device name", "Studio", "Apple Account"])
     func syncControlsAreSearchableInGeneral(_ query: String) {
         var navigation = SettingsNavigation()
         navigation.select(.privacy)
         navigation.search(query)
-        let results = navigation.results(syncFolderName: "Clips", deviceName: "Studio")
+        let results = navigation.results(deviceName: "Studio")
         #expect(results.items == [.sync])
         #expect(results.counts == [.general: 1])
         navigation.search(nil)

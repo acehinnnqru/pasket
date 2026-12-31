@@ -6,8 +6,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/distribution-log.sh"
 distribution_stage preflight configuration
 source "$(dirname "${BASH_SOURCE[0]}")/signing-keychain.sh"
 signing_require_runner
+source "$(dirname "${BASH_SOURCE[0]}")/distribution-profile.sh"
 
-for variable in APPLE_TEAM_ID APPLE_API_KEY_ID APPLE_API_ISSUER_ID APPLE_API_PRIVATE_KEY \
+for variable in DEVELOPER_ID_PROVISIONING_PROFILE_BASE64 APPLE_TEAM_ID APPLE_API_KEY_ID APPLE_API_ISSUER_ID APPLE_API_PRIVATE_KEY \
   RELEASE_TAG RUNNER_TEMP; do
   if [[ -z "${!variable:-}" ]]; then
     exit 1
@@ -25,6 +26,7 @@ cleanup() {
   trap - EXIT
   distribution_finish "$result"
   distribution_stage cleanup cleanup
+  cleanup_profiles || cleanup_failed=1
   signing_keychain_cleanup || cleanup_failed=1
   rm -rf "$work_directory" || cleanup_failed=1
   distribution_finish "$cleanup_failed"
@@ -51,14 +53,19 @@ fi
 distribution_error=signing
 signing_keychain_ready
 
+distribution_stage provisioning provisioning
+prepare_profile developer-id DEVELOPER_ID_PROVISIONING_PROFILE_BASE64 "$signing_identity"
+
 distribution_stage build build
 bash .github/scripts/build-direct.sh "$work_directory" "$RELEASE_TAG" \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$signing_identity" \
-  DEVELOPMENT_TEAM="$APPLE_TEAM_ID" PROVISIONING_PROFILE_SPECIFIER= \
+  DEVELOPMENT_TEAM="$APPLE_TEAM_ID" PROVISIONING_PROFILE_SPECIFIER="$profile_uuid" \
   ENABLE_HARDENED_RUNTIME=YES CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
   OTHER_CODE_SIGN_FLAGS="--timestamp --keychain \"$keychain_path\""
 
 app_path="$work_directory/DerivedData/Build/Products/Release/pasket.app"
+# A copied profile can retain private runner permissions inside the app.
+chmod a+r "$app_path/Contents/embedded.provisionprofile"
 # Direct builds use xcodebuild build, not archive/export. Sign nested code
 # inside out, then seal the app again with Xcode's expanded sandbox entitlements.
 distribution_error=signing
@@ -78,6 +85,7 @@ sign_component --preserve-metadata=entitlements "$app_path"
 
 distribution_stage verification verification
 codesign -d --entitlements - --xml "$app_path" > "$work_directory/signed.plist"
+verify_profile
 for suffix in spks spki; do
   plutil -p "$work_directory/signed.plist" | grep -F "com.acehinnnqru.pasket-$suffix" >/dev/null
 done

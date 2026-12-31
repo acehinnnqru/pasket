@@ -133,6 +133,7 @@ final class ClipboardStore {
     @ObservationIgnored private let monitor: ClipboardMonitor
     @ObservationIgnored private let syncDrive: ClipboardSyncDrive
     @ObservationIgnored private var syncTimer: Timer?
+    @ObservationIgnored private var identityObserver: NSObjectProtocol?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var syncRequested = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -1414,9 +1415,14 @@ final class ClipboardStore {
         hasStarted && !stopRequested && !isLoading && !shouldPauseMonitoring && syncPreferences.isEnabled
     }
 
+    private var syncAccount: ClipboardSyncAccount? {
+        guard canSync else { return nil }
+        return syncPreferences.account(for: syncDrive.identityToken())
+    }
+
     private var syncTarget: ClipboardSyncTarget? {
-        guard canSync, let folder = syncPreferences.folder else { return nil }
-        return ClipboardSyncTarget(folderID: folder.id, skipPasswords: captureFilters.skipPasswords)
+        guard let account = syncAccount else { return nil }
+        return ClipboardSyncTarget(accountID: account.id, skipPasswords: captureFilters.skipPasswords)
     }
 
     private func resetSync() {
@@ -1425,8 +1431,15 @@ final class ClipboardStore {
         syncRequested = false
         syncTimer?.invalidate()
         syncTimer = nil
+        if let identityObserver { NotificationCenter.default.removeObserver(identityObserver) }
+        identityObserver = nil
         syncError = nil
         guard canSync else { return }
+        identityObserver = NotificationCenter.default.addObserver(
+            forName: .NSUbiquityIdentityDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.resetSync() }
+        }
         syncTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.requestSync() }
         }
@@ -1443,9 +1456,13 @@ final class ClipboardStore {
                 syncTask = nil
                 if syncRequested { requestSync() }
             }
-            while syncRequested, !Task.isCancelled, canSync, let folder = syncPreferences.folder {
+            while syncRequested, !Task.isCancelled, canSync {
                 syncRequested = false
-                let result = await syncDrive.exchange(in: folder, persistence: persistence,
+                guard let account = syncAccount else {
+                    syncError = ClipboardSyncError.noAccount.localizedDescription
+                    return
+                }
+                let result = await syncDrive.exchange(in: account, persistence: persistence,
                     device: syncPreferences.currentDevice(), skipPasswords: captureFilters.skipPasswords,
                     excludedApps: Set(captureFilters.excludedApps.map(\.id)))
                 if !Task.isCancelled {
@@ -1537,7 +1554,7 @@ final class ClipboardStore {
             presentPasswordHintIfNeeded()
         }
         reconcileSelection()
-        let target = syncPreferences.isEnabled && sync?.folderID == syncPreferences.folder?.id ? sync : nil
+        let target = sync.flatMap { $0.accountID == syncAccount?.id ? $0 : nil }
         persist([.upsert(recent, sync: target)] + (item.image == nil ? [] : [.completeImageImport(item.id)]))
     }
 
@@ -1552,7 +1569,7 @@ final class ClipboardStore {
     private func presentPasswordHintIfNeeded() {
         guard isPresented, !isDebugMode, captureFilters.takePasswordHint() else { return }
         let storage = syncPreferences.isEnabled && !captureFilters.skipPasswords
-            ? "iCloud Drive syncs the full text, even when masked."
+            ? "iCloud syncs the full text, even when masked."
             : "History stores the full text on this Mac. Masking only changes what you see."
         toasts.show("\(storage) You can skip future passwords in Settings → Privacy.",
                     source: .password, title: "Possible Password Detected", style: .warning, action: .reviewHistory)

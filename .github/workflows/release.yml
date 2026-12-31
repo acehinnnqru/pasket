@@ -142,6 +142,7 @@ jobs:
         env:
           SPARKLE_DIR: ${{ runner.temp }}/sparkle
           SPARKLE_PUBLIC_KEY: ${{ steps.sparkle.outputs.public_key }}
+          DEVELOPER_ID_PROVISIONING_PROFILE_BASE64: ${{ secrets.DEVELOPER_ID_PROVISIONING_PROFILE_BASE64 }}
           DEVELOPER_ID_CERTIFICATE_BASE64: ${{ secrets.DEVELOPER_ID_CERTIFICATE_BASE64 }}
           DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -154,8 +155,8 @@ jobs:
           if GITHUB_OUTPUT=/dev/null GITHUB_STEP_SUMMARY=/dev/null GITHUB_ENV=/dev/null \
               GITHUB_PATH=/dev/null GITHUB_STATE=/dev/null \
               bash .github/scripts/release-macos.sh 2>&1 |
-              awk -v stages='preflight|signing|build|verification|app-notarization|packaging|dmg-notarization|zip-verification|cleanup' \
-                  -v errors='configuration|signing|identity|build|verification|packaging|notarization-request|notarization-result|stapling|cleanup' \
+              awk -v stages='preflight|signing|provisioning|build|verification|app-notarization|packaging|dmg-notarization|zip-verification|cleanup' \
+                  -v errors='configuration|signing|identity|provisioning|build|verification|packaging|notarization-request|notarization-result|stapling|cleanup' \
                   '$0 ~ ("^Distribution (" stages "): (started|succeeded|failed [(](" errors ")[)])$") { print; fflush() }'; then
             echo 'Release distribution succeeded.'
           else

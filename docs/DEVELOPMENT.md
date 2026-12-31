@@ -478,27 +478,32 @@ Pasket never changes your system privacy settings.
 ## iCloud Drive sync
 
 Under **Settings → General → iCloud**, **Sync Clipboard History** defaults to off.
-Enabling sync for the first time opens a folder picker. Cancelling leaves
-sync off. Each Mac stores its preference and security-scoped bookmark in
-UserDefaults. Pasket checks that the selected
-folder is in iCloud Drive and rejects shared folders. The existing sandbox grants
-for user-selected files and app-scoped bookmarks cover this workflow.
+Each Mac stores the switch in UserDefaults. Enabling sync opens Pasket’s
+sole iCloud Documents container via `url(forUbiquityContainerIdentifier: nil)`
+on the sync actor. GitHub and TestFlight builds share
+`iCloud.com.acehinnnqru.pasket`. The Debug bundle ID gives Debug builds a
+separate container. Live sync requires a matching signed build and profile.
 
-When enabled, Pasket checks the folder on startup, after local changes and every
-15 seconds. Pausing collection, entering Debug Mode, or turning off sync stops
-the checks. macOS controls when iCloud Drive transfers the files. Access errors
-appear in Settings and local collection can continue. When re-enabled, Pasket
-receives any unseen records still in the folder.
+Pasket creates `Clipboard/` at the container root, outside the user-visible
+`Documents/` directory. It never prompts for a folder or imports files from
+previously selected folders. It checks for changes on startup, after local
+changes and every 15 seconds. Pausing collection, entering Debug Mode or turning
+off sync stops the checks. Re-enabling sync picks up unseen records. macOS
+controls when iCloud Drive transfers the files.
+
+Pasket maps the opaque iCloud identity token to a local UUID in UserDefaults.
+The `sync_events.folder` column stores this UUID for pending uploads and removals.
+Switching accounts cancels the active sync and selects the new account’s queue.
+With no identity token, new copies stay local. With a known identity but an
+unavailable container, Pasket queues eligible copies and retries automatically.
+Settings shows access errors and offers **Retry**.
 
 Each new eligible capture gets a random event ID. A separate binary property
 list named `<UUID>.pasketclip` holds the capture time, source app, device ID
 and either the full text with its optional confidential marker or the saved
-image. Anyone who can access the folder can read these files. File references,
-confidential images, OCR results and thumbnails stay local. The transfer limit is 20 MiB per payload
-plus 64 KiB for the encoded record's overhead. Renewing access to the same
-directory preserves pending uploads and removals when the volume, file ID
-and creation date match. A different or unverifiable folder starts a new
-queue and leaves old sync files in the previous folder.
+image. File references, confidential images, OCR results and thumbnails stay local.
+The transfer limit is 20 MiB per payload plus 64 KiB for the encoded record's
+overhead.
 
 Each installation keeps a random device UUID in UserDefaults. Its
 `<device UUID>.pasketdevice` file contains its display name in UTF-8. Each
@@ -532,8 +537,10 @@ any payload. This avoids triggering a Handoff fetch or treating a remote copy
 as a local one. The marker is a best-effort signal. macOS exposes no public
 API to identify the device behind a Universal Clipboard item.
 
-For a two-Mac check, use a new private iCloud Drive folder and fictional data.
-Enable Handoff and sync on both Macs. Copy text and an image on the first Mac.
+For a two-Mac check, use fictional data and signed builds on Macs with the same
+test Apple Account and iCloud Drive enabled. Try a GitHub build on one Mac and
+TestFlight on the other. Enable Handoff and turn on sync on both Macs. Verify
+that no folder picker appears. Copy text and an image on the first Mac.
 Confirm one history entry per copy on the second Mac and test normal system
 paste independently. Rename the first Mac in Pasket and check that earlier
 copies on the second Mac show the new name. Clear the field to restore

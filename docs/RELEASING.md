@@ -93,6 +93,7 @@ Add these **repository secrets** under **Settings → Secrets and variables → 
 | `RELEASE_DEPLOY_KEY` | Complete private SSH key for the repository's writable release deploy key, including its header/footer and real line breaks. This is separate from Apple's `.p8` API key and P12 signing certificate. |
 | `DEVELOPER_ID_CERTIFICATE_BASE64` | Base64-encoded `.p12` export containing one **Developer ID Application** certificate and its private key. |
 | `DEVELOPER_ID_CERTIFICATE_PASSWORD` | The nonempty password chosen when exporting the `.p12`. |
+| `DEVELOPER_ID_PROVISIONING_PROFILE_BASE64` | Base64-encoded macOS **Developer ID** provisioning profile for Pasket, including the app signing certificate and iCloud access. |
 | `SPARKLE_PRIVATE_KEY` | Base64 of a dedicated 32-byte Ed25519 seed. Back it up securely and reuse it for all direct releases. |
 | `APPLE_TEAM_ID` | The Apple Developer team ID associated with the certificate. |
 | `APPLE_API_KEY_ID` | The key ID of an App Store Connect **team API key** for notarization. |
@@ -103,9 +104,19 @@ Export the certificate **with its private key** from Keychain Access and encode
 the `.p12` locally with `base64 -i /path/to/DeveloperID.p12 | pbcopy`. Paste the
 result into `DEVELOPER_ID_CERTIFICATE_BASE64`; keep the original file private.
 Use a **Developer ID Application** certificate for distribution outside the
-Mac App Store, rather than an Apple Development, Apple Distribution, or
-Developer ID Installer certificate. The current app does not need a provisioning
-profile for its capabilities.
+Mac App Store. In **Apple Developer → Certificates, Identifiers & Profiles**,
+create a macOS **Developer ID** profile for the explicit App ID
+`com.acehinnnqru.pasket` and select that certificate. Download it and run
+`base64 -i /path/to/Pasket_Github.provisionprofile | pbcopy`. Save the result
+in `DEVELOPER_ID_PROVISIONING_PROFILE_BASE64`. The profile has no password.
+
+Both this profile and the [TestFlight profile](#certificates-and-provisioning-profile)
+must authorize [iCloud Documents](https://developer.apple.com/documentation/xcode/configuring-icloud-services)
+for `iCloud.com.acehinnnqru.pasket` on the same team. After changing the App ID’s
+iCloud capabilities, regenerate both profiles and update their respective secrets.
+When renewing an app signing certificate, replace its matching profile as well.
+Each job validates and temporarily installs its own profile, then checks the
+embedded profile and signed iCloud entitlements before distribution.
 
 Create the notarization team API key in **App Store Connect → Users and Access →
 Integrations → App Store Connect API**, using the Developer role or another role
@@ -294,7 +305,8 @@ credentials from the same Apple Developer team:
    Xcode uploads. A Developer ID Installer certificate does not serve this purpose.
 3. A **Mac App Store Connect** distribution provisioning profile for the explicit
    App ID `com.acehinnnqru.pasket`, containing the app distribution certificate from
-   step 1. Download the `.provisionprofile` from the developer portal. Development,
+   step 1 and access to the same Pasket iCloud container as the GitHub build.
+   Download the `.provisionprofile` from the developer portal. Development,
    wildcard, and Developer ID profiles are rejected by the upload script.
 
 Create certificates and profiles in **Apple Developer → Certificates, Identifiers

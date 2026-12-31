@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+import Synchronization
 @testable import PasketCore
 
 @Suite @MainActor
@@ -9,10 +10,8 @@ struct ClipboardSyncTests {
         defer { fixture.cleanup() }
         let preferences = fixture.store.syncPreferences
         #expect(!preferences.isEnabled)
-        #expect(throws: ClipboardSyncError.self) { try ClipboardSyncFolder.selected(fixture.directory) }
         preferences.setEnabled(true)
-        #expect(!preferences.isEnabled)
-        try preferences.enable(in: fixture.folder)
+        #expect(preferences.isEnabled)
         #expect(preferences.currentDevice().name == "Office Mac")
         preferences.setCustomDeviceName("  Studio  ")
         let reopened = ClipboardSyncPreferences(defaults: fixture.defaults) { "New Mac" }
@@ -20,7 +19,6 @@ struct ClipboardSyncTests {
         #expect(reopened.deviceID == preferences.deviceID)
         #expect(reopened.deviceID != fixture.otherStore.syncPreferences.deviceID)
         #expect(reopened.currentDevice().name == "Studio")
-        #expect(reopened.folder?.id == fixture.folder.id)
         reopened.setCustomDeviceName("Home\nMac")
         #expect(reopened.currentDevice().name == "Home Mac")
         reopened.setCustomDeviceName(String(repeating: "家", count: 500))
@@ -31,20 +29,50 @@ struct ClipboardSyncTests {
         #expect(!ClipboardSyncPreferences(defaults: fixture.defaults).isEnabled)
     }
 
-    @Test func renewingTheSameFolderResumesUploadsAndRemovalsWithoutRedirectingThem() async throws {
+    @Test func oneSwitchCreatesPrivateAppDataAndNeverUsesDocuments() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
-        let cloud = fixture.directory.appending(path: "cloud")
-        let other = fixture.directory.appending(path: "other/cloud")
-        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
-        func selection(_ url: URL, bookmark: UInt8) throws -> ClipboardSyncFolder {
-            let identity = try #require(ClipboardSyncFolder.Identity(url))
-            return ClipboardSyncFolder(id: UUID(), name: url.lastPathComponent, bookmark: Data([bookmark]),
-                                       identity: identity)
-        }
-        let first = try selection(cloud, bookmark: 1)
-        try fixture.store.syncPreferences.enable(in: first)
-        let target = ClipboardSyncTarget(folderID: first.id, skipPasswords: false)
+        let store = fixture.store
+        await store.start()
+        let root = fixture.directory.appending(path: "cloud")
+        let data = root.appending(path: "Clipboard")
+        await fixture.copy("local")
+        #expect(!FileManager.default.fileExists(atPath: data.path))
+        store.syncPreferences.setEnabled(true)
+        await fixture.copy("sync")
+        #expect(store.syncError == nil)
+        #expect(try fixture.files().count == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["Clipboard"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: data.path).count == 2)
+    }
+
+    @Test func signedOutCopiesStayLocalAndSyncRecoversWhenAnAccountAppears() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        fixture.identity.value.withLock { $0 = nil }
+        let store = fixture.store
+        store.syncPreferences.setEnabled(true)
+        await store.start()
+        await fixture.copy("signed out")
+        #expect(store.syncError == ClipboardSyncError.noAccount.localizedDescription)
+        #expect(store.storageError == nil)
+        #expect(store.items.map(\.content) == ["signed out"])
+        fixture.identity.value.withLock { $0 = "account" }
+        NotificationCenter.default.post(name: .NSUbiquityIdentityDidChange, object: nil)
+        await store.syncNow()
+        #expect(store.syncError == nil)
+        #expect(try fixture.files().isEmpty)
+        await fixture.copy("signed in")
+        #expect(try fixture.files().count == 1)
+    }
+
+    @Test func switchingAccountsNeverRedirectsQueuedCopiesOrRemovals() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let preferences = fixture.store.syncPreferences
+        preferences.setEnabled(true)
+        let first = try #require(preferences.account(for: fixture.drive.identityToken()))
+        let target = ClipboardSyncTarget(accountID: first.id, skipPasswords: false)
         let database = ClipboardPersistence(directory: fixture.directory.appending(path: "queue"))
         let uploaded = ClipboardItem.text("delete me", source: .unknown, at: .now)
         try await database.apply([.upsert(uploaded, sync: target)])
@@ -55,25 +83,60 @@ struct ClipboardSyncTests {
         let queued = ClipboardItem.text("send me", source: .unknown, at: .now)
         try await database.apply([.delete(uploaded.id), .upsert(queued, sync: target)])
 
+        fixture.identity.value.withLock { $0 = "different" }
+        let other = try #require(preferences.account(for: fixture.drive.identityToken()))
+        #expect(first.id != other.id)
+        let plan = try await database.syncPlan(in: other.id)
+        #expect(plan.uploads.isEmpty && plan.removals.isEmpty)
+        let stale = await fixture.drive.exchange(in: first, persistence: database, device: fixture.device,
+                                                 skipPasswords: false, excludedApps: [])
+        #expect(stale.error != nil)
+        #expect(try fixture.files() == [original])
+
+        fixture.identity.value.withLock { $0 = "account" }
         let restored = ClipboardSyncPreferences(defaults: fixture.defaults) { "Office Mac" }
-        try restored.enable(in: selection(cloud, bookmark: 2))
-        let renewed = try #require(restored.folder)
-        #expect(renewed.id == first.id)
-        #expect(renewed.bookmark == Data([2]))
-        let resumed = await fixture.drive.exchange(in: renewed, persistence: database, device: fixture.device,
+        let same = try #require(restored.account(for: fixture.drive.identityToken()))
+        #expect(same.id == first.id)
+        let resumed = await fixture.drive.exchange(in: same, persistence: database, device: fixture.device,
                                                    skipPasswords: false, excludedApps: [])
         #expect(resumed.error == nil)
         #expect(!FileManager.default.fileExists(atPath: original.path))
         let newFile = try #require(try fixture.files().first)
         let record = try PropertyListDecoder().decode(ClipboardSyncRecord.self, from: Data(contentsOf: newFile))
         #expect(record.text == "send me")
+    }
 
-        try await database.apply([.delete(queued.id), .upsert(uploaded, sync: target)])
-        try restored.enable(in: selection(other, bookmark: 3))
-        let different = try #require(restored.folder)
-        #expect(different.id != first.id)
-        let plan = try await database.syncPlan(in: different.id)
-        #expect(plan.uploads.isEmpty && plan.removals.isEmpty)
+    @Test func changingAccountsDuringSyncLeavesTheUploadPending() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let root = fixture.directory.appending(path: "cloud")
+        let data = root.appending(path: "Clipboard")
+        let database = ClipboardPersistence(directory: fixture.directory.appending(path: "queue"))
+        let target = ClipboardSyncTarget(accountID: fixture.account.id, skipPasswords: false)
+        try await database.apply([.upsert(.text("pending", source: .unknown, at: .now), sync: target)])
+        // The account changes after creating the directory, before publishing any data.
+        let drive = ClipboardSyncDrive(identityToken: {
+            (FileManager.default.fileExists(atPath: data.path) ? "different" : "account") as NSString
+        }, containerURL: { root })
+        let result = await drive.exchange(in: fixture.account, persistence: database, device: fixture.device,
+                                          skipPasswords: false, excludedApps: [])
+        #expect(result.error == ClipboardSyncError.noAccount.localizedDescription)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: data.path).isEmpty)
+        #expect(try await database.syncPlan(in: fixture.account.id).uploads.count == 1)
+    }
+
+    @Test func syncRejectsRedirectingTheDataDirectoryOutsideTheContainer() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let destination = fixture.directory.appending(path: "outside")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: fixture.directory.appending(path: "cloud/Clipboard"),
+                                                  withDestinationURL: destination)
+        fixture.store.syncPreferences.setEnabled(true)
+        await fixture.store.start()
+        await fixture.copy("private")
+        #expect(fixture.store.syncError != nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
     }
 
     @Test func twoMacsExchangeOnlyNewCopiesAndLeavePasteboardQueueAndStatisticsAlone() async throws {
@@ -85,8 +148,8 @@ struct ClipboardSyncTests {
         await receiver.start()
         await fixture.copy("private before opt-in")
         sender.captureFilters.skipPasswords = true
-        try sender.syncPreferences.enable(in: fixture.folder)
-        try receiver.syncPreferences.enable(in: fixture.folder)
+        sender.syncPreferences.setEnabled(true)
+        receiver.syncPreferences.setEnabled(true)
         await fixture.copy("Abc!2345")
         await fixture.copy("confidential", marker: .concealed)
         await fixture.copy("handoff", marker: .init("com.apple.is-remote-clipboard"))
@@ -147,8 +210,8 @@ struct ClipboardSyncTests {
         receiver.captureFilters.skipPasswords = skipOnReceiver
         await sender.start()
         await receiver.start()
-        try sender.syncPreferences.enable(in: fixture.folder)
-        try receiver.syncPreferences.enable(in: fixture.folder)
+        sender.syncPreferences.setEnabled(true)
+        receiver.syncPreferences.setEnabled(true)
         #expect(!sender.captureFilters.skipPasswords)
         #expect(sender.captureFilters.maskPasswords)
         await fixture.copy("Abc!2345xyz")
@@ -189,7 +252,7 @@ struct ClipboardSyncTests {
         await store.start()
         let cloud = fixture.directory.appending(path: "cloud")
         try FileManager.default.removeItem(at: cloud)
-        try store.syncPreferences.enable(in: fixture.folder)
+        store.syncPreferences.setEnabled(true)
         await fixture.copy("Abc!2345xyz")
         await fixture.copy("000123", marker: .concealed)
         await fixture.copy("ordinary")
@@ -213,7 +276,7 @@ struct ClipboardSyncTests {
         await receiver.start()
         let cloud = fixture.directory.appending(path: "cloud")
         try FileManager.default.removeItem(at: cloud)
-        try sender.syncPreferences.enable(in: fixture.folder)
+        sender.syncPreferences.setEnabled(true)
         await fixture.copy("queued before rename")
         #expect(sender.syncError != nil)
 
@@ -225,10 +288,10 @@ struct ClipboardSyncTests {
         let record = try PropertyListDecoder().decode(ClipboardSyncRecord.self, from: original)
         #expect(record.deviceID == sender.syncPreferences.deviceID)
         // iCloud may deliver the copy before the device's name file.
-        let profile = cloud.appending(path: record.deviceID.uuidString + ".pasketdevice")
+        let profile = cloud.appending(path: "Clipboard").appending(path: record.deviceID.uuidString + ".pasketdevice")
         let delayed = fixture.directory.appending(path: "delayed")
         try FileManager.default.moveItem(at: profile, to: delayed)
-        try receiver.syncPreferences.enable(in: fixture.folder)
+        receiver.syncPreferences.setEnabled(true)
         await receiver.syncNow()
         await receiver.flush()
         let item = try #require(receiver.items.first)
@@ -265,13 +328,13 @@ struct ClipboardSyncTests {
         let source = ClipboardSource(name: "Editor", bundleIdentifier: "test.editor")
         let text = String(repeating: "line ", count: 200)
         let item = ClipboardItem.text(text, source: source, at: .now)
-        let target = ClipboardSyncTarget(folderID: fixture.folder.id, skipPasswords: false)
+        let target = ClipboardSyncTarget(accountID: fixture.account.id, skipPasswords: false)
         let sender = ClipboardPersistence(directory: fixture.directory.appending(path: "a"))
         try await sender.apply([.upsert(item, sync: target), .touch(item.id, Date.now.addingTimeInterval(50))])
         let reopened = ClipboardPersistence(directory: fixture.directory.appending(path: "a"))
-        let otherFolder = try await reopened.syncPlan(in: UUID())
-        #expect(otherFolder.uploads.isEmpty)
-        let plan = try await reopened.syncPlan(in: fixture.folder.id)
+        let otherAccount = try await reopened.syncPlan(in: UUID())
+        #expect(otherAccount.uploads.isEmpty)
+        let plan = try await reopened.syncPlan(in: fixture.account.id)
         #expect(plan.uploads.count == 1)
         let upload = await fixture.exchange(reopened)
         #expect(upload.error == nil)
@@ -305,9 +368,9 @@ struct ClipboardSyncTests {
         let receiver = fixture.store
         let source = ClipboardSource(name: "Editor", bundleIdentifier: "test.editor")
         let item = ClipboardItem.text("one copy", source: source, at: .now)
-        let target = ClipboardSyncTarget(folderID: fixture.folder.id, skipPasswords: false)
+        let target = ClipboardSyncTarget(accountID: fixture.account.id, skipPasswords: false)
         await receiver.start()
-        try receiver.syncPreferences.enable(in: fixture.folder)
+        receiver.syncPreferences.setEnabled(true)
         if handoffFirst {
             await fixture.copy(item.content, marker: .init("com.apple.is-remote-clipboard"))
             #expect(receiver.items.isEmpty)
@@ -336,7 +399,7 @@ struct ClipboardSyncTests {
         await store.start()
         let cloud = fixture.directory.appending(path: "cloud")
         try FileManager.default.removeItem(at: cloud)
-        try store.syncPreferences.enable(in: fixture.folder)
+        store.syncPreferences.setEnabled(true)
         await fixture.copy("retry after reconnect")
         #expect(store.syncError != nil)
         #expect(store.storageError == nil)
@@ -345,7 +408,7 @@ struct ClipboardSyncTests {
         await store.flush()
         try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: false)
         await fixture.copy("paused")
-        #expect(try fixture.files().isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: cloud.path).isEmpty)
         store.setPaused(false)
         await store.flush()
         await store.syncNow()
@@ -369,7 +432,7 @@ struct ClipboardSyncTests {
         let upgraded = ClipboardPersistence(directory: fixture.directory)
         #expect(try await upgraded.load().items.map(\.id) == [item.id])
         #expect(try db.integer("PRAGMA user_version") == 3)
-        #expect(try await upgraded.syncPlan(in: fixture.folder.id).uploads.isEmpty)
+        #expect(try await upgraded.syncPlan(in: fixture.account.id).uploads.isEmpty)
     }
 
     @Test func importsRespectFiltersAndRetentionAndNeverReplaceANewerCopy() async throws {
@@ -405,7 +468,7 @@ struct ClipboardSyncTests {
         defer { fixture.cleanup() }
         let a = ClipboardPersistence(directory: fixture.directory.appending(path: "a"))
         let b = ClipboardPersistence(directory: fixture.directory.appending(path: "b"))
-        let target = ClipboardSyncTarget(folderID: fixture.folder.id, skipPasswords: true)
+        let target = ClipboardSyncTarget(accountID: fixture.account.id, skipPasswords: true)
         let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
@@ -435,7 +498,11 @@ struct ClipboardSyncTests {
 @MainActor
 private final class Fixture {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    let folder = ClipboardSyncFolder(id: UUID(), name: "Test", bookmark: Data())
+    nonisolated final class Identity: Sendable {
+        let value = Mutex<String?>("account")
+    }
+    let identity = Identity()
+    let account: ClipboardSyncAccount
     private let suite = "SyncTests.\(UUID())"
     let defaults: UserDefaults
     let otherDefaults: UserDefaults
@@ -449,7 +516,12 @@ private final class Fixture {
     init(computerName: @escaping () -> String? = { "Office Mac" }) throws {
         let cloud = directory.appending(path: "cloud")
         try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
-        drive = ClipboardSyncDrive { _ in cloud }
+        account = try #require(ClipboardSyncAccount("account" as NSString))
+        drive = ClipboardSyncDrive(identityToken: { [identity] in
+            identity.value.withLock { $0 as NSString? }
+        }, containerURL: {
+            FileManager.default.fileExists(atPath: cloud.path) ? cloud : nil
+        })
         defaults = try #require(UserDefaults(suiteName: suite))
         otherDefaults = try #require(UserDefaults(suiteName: suite + ".other"))
         store = ClipboardStore(directory: directory.appending(path: "a"), pasteboard: board, statisticsDefaults: defaults,
@@ -461,7 +533,7 @@ private final class Fixture {
     }
 
     func files() throws -> [URL] {
-        try FileManager.default.contentsOfDirectory(at: directory.appending(path: "cloud"), includingPropertiesForKeys: nil)
+        try FileManager.default.contentsOfDirectory(at: directory.appending(path: "cloud/Clipboard"), includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "pasketclip" }
     }
 
@@ -475,7 +547,7 @@ private final class Fixture {
     }
 
     func exchange(_ persistence: ClipboardPersistence) async -> ClipboardSyncDrive.Result {
-        await drive.exchange(in: folder, persistence: persistence, device: device, skipPasswords: false,
+        await drive.exchange(in: account, persistence: persistence, device: device, skipPasswords: false,
                              excludedApps: [])
     }
 

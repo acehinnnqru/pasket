@@ -116,7 +116,7 @@ enum SettingsItem: String, CaseIterable {
     var keywords: String {
         switch self {
         case .login: "launch automatically log in boot 登录 开机 自启 自动启动 开机启动"
-        case .sync: "iCloud Drive folder device name Handoff Universal Clipboard 同步 云盘 文件夹 设备名 机器名 剪贴板 接力 通用剪贴板"
+        case .sync: "iCloud Drive Apple Account device name Handoff Universal Clipboard 同步 云盘 账号 设备名 机器名 剪贴板 接力 通用剪贴板"
         case .preview: "window 时间线 预览 窗口 固定"
         case .filter: "memory reset types minute seconds until quit 筛选 过滤 记住 记忆 类型"
         case .folder: "directory path picture export 图片 图像 保存 文件夹 路径 导出"
@@ -187,7 +187,7 @@ struct SettingsNavigation {
     }
 
     func results(excludedApps: [ClipboardCaptureFilters.Application] = [], folderName: String? = nil,
-                 syncFolderName: String? = nil, deviceName: String? = nil) -> Results {
+                 deviceName: String? = nil) -> Results {
         var counts: [SettingsCategory: Int] = [:]
         var sections: [Section] = []
         for group in SettingsGroup.allCases {
@@ -208,7 +208,7 @@ struct SettingsNavigation {
                     for app in excludedApps { text += " \(app.name) \(app.bundleIdentifier)" }
                 }
                 if item == .folder, let folderName { text += " \(folderName)" }
-                if item == .sync { text += " \(syncFolderName ?? "") \(deviceName ?? "")" }
+                if item == .sync, let deviceName { text += " \(deviceName)" }
                 return terms.allSatisfy { text.localizedStandardContains($0) }
             }
             guard !matches.isEmpty else { continue }

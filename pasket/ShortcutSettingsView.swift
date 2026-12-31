@@ -1255,11 +1255,8 @@ struct PasketSetupView: View {
                 }
                 Spacer()
                 Text("Setup")
-                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.primary.opacity(0.045), in: Capsule())
+                    .modifier(PasketBadgeStyle())
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)

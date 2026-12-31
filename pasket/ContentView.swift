@@ -475,6 +475,7 @@ struct ContentView: View {
                     .modifier(PasketAccentColor(preferences: historyWindows.accentColor))
                     .modifier(HistoryResizeEdges(windows: historyWindows, preview: true))
                     .onHover { timelinePreview.hoverPreview($0) }
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("timelinePreview")
             })
         }
@@ -989,6 +990,7 @@ struct ContentView: View {
 
     private func itemPreview(for item: ClipboardItem) -> some View {
         VStack(alignment: .leading, spacing: 16) {
+            ClipboardKindBadge(kind: item.kind)
             Group {
                 switch item.kind {
                 case .image:
@@ -1021,7 +1023,8 @@ struct ContentView: View {
             .layoutPriority(1)
             information(for: item)
         }
-        .padding(20)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
     }
 
     private func imagePreview(for item: ClipboardItem) -> some View {
@@ -1069,7 +1072,6 @@ struct ContentView: View {
 
     private func informationValues(for item: ClipboardItem) -> [(title: String, value: String)] {
         var rows = [(title: "Source", value: item.source.name),
-                    (title: "Type", value: item.kind.title),
                     (title: "Copied", value: item.copiedAt.formatted(date: .abbreviated, time: .shortened))]
         if let name = store.syncPreferences.deviceName(for: item) { rows.insert(("Device", name), at: 1) }
         if [.text, .link, .email].contains(item.kind) {
@@ -2279,6 +2281,32 @@ struct HistoryRow: View {
         }
         .contentShape(PasketShape.control)
         .onHover { isHovered = $0 }
+    }
+}
+
+struct PasketBadgeStyle: ViewModifier {
+    @Environment(\.pasketAppearance) private var appearance
+
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Color.primary.opacity(appearance == .liquidGlass ? 0.08 : 0.045), in: Capsule())
+    }
+}
+
+struct ClipboardKindBadge: View {
+    let kind: ClipboardKind
+
+    var body: some View {
+        Label(kind.title, systemImage: kind.symbol)
+            .labelIconToTitleSpacing(4)
+            .modifier(PasketBadgeStyle())
+            .fixedSize()
+            .accessibilityLabel("Type")
+            .accessibilityValue(kind.title)
+            .accessibilityIdentifier("previewKind")
     }
 }
 

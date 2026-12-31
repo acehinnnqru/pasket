@@ -38,6 +38,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        controller.finishWindowActivation()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         controller.shortcuts.stop()
     }
@@ -102,6 +106,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private var managementWindow: NSWindow?
     private var aboutWindow: NSWindow?
     private var setupWindow: NSWindow?
+    private weak var pendingKeyWindow: NSWindow?
     private var hasStartedHistory = false
     private var previousApplication: NSRunningApplication?
     private var startupTask: Task<Void, Never>?
@@ -659,17 +664,32 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     }
 
     private func bringWindowToFront(_ window: NSWindow) {
-        // Let menu tracking finish before activating; closing the menu can restore the previous app.
-        DispatchQueue.main.async { [weak self, weak window] in
-            guard let self, let window, self.standaloneWindows.contains(window) else { return }
-            let application = NSApplication.shared
-            application.unhide(nil)
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            window.makeKeyAndOrderFront(nil)
-            application.activate()
-            // Activation is a request, so also raise the window while AppKit processes it.
-            window.orderFrontRegardless()
+        // Request activation during the menu action, then take focus after menu tracking ends.
+        NSApplication.shared.activate()
+        RunLoop.main.perform(inModes: [.default]) { [weak self, weak window] in
+            MainActor.assumeIsolated {
+                guard let self, let window, self.standaloneWindows.contains(window) else { return }
+                let application = NSApplication.shared
+                if application.isHidden { application.unhide(nil) }
+                if window.isMiniaturized { window.deminiaturize(nil) }
+                window.makeKeyAndOrderFront(nil)
+                if !application.isActive {
+                    // Menu dismissal can restore the previous app. Retry with the window visible.
+                    self.pendingKeyWindow = window
+                    window.orderFrontRegardless()
+                    application.activate()
+                }
+            }
         }
+    }
+
+    func finishWindowActivation() {
+        guard let window = pendingKeyWindow else { return }
+        pendingKeyWindow = nil
+        // AppKit can finish activating after ordering the window. Respect any newer focus or sheet.
+        guard NSApplication.shared.keyWindow == nil, window.isVisible,
+              window.attachedSheet == nil, standaloneWindows.contains(window) else { return }
+        window.makeKey()
     }
 
     private func showSetup() {

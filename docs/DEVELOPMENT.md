@@ -840,6 +840,10 @@ For the desktop smoke test:
   preview outline, and the history collection indicator use that color. Reopen history and Settings,
   then relaunch to check persistence. Select System to restore the macOS accent and check light
   and dark appearance. Changing the accent must preserve the selected Dock icon.
+- With another app in front, choose **Settings…** from Pasket's menu bar icon. Without clicking
+  the window, press Command-F and type a query. Verify the text appears in Settings. Press Escape
+  to leave search, switch back to the other app, and choose **Settings…** again. Verify the same
+  window accepts Escape immediately and stays closed. Repeat with Show in Dock on and off.
 - Open Settings and verify Show in Dock is off and no Dock entry appears on a fresh installation.
   Turn it on and verify the Dock entry appears immediately with Space Silver.
   Select each of the six icon previews; the Dock icon and selected preview should update immediately.

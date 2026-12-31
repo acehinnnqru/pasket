@@ -16,6 +16,33 @@
 - For documentation-only changes, check consistency with the implementation and verify
   document links; an app build is not required.
 
+## README and screenshots
+
+- The [README feature tour](README.md#features) also supplies the personal site.
+  Update the affected descriptions and screenshots together when a change makes
+  either outdated. Keep image paths stable and use fictional data.
+- Show the app's actual views in the default Liquid Glass appearance over a
+  consistent sample wallpaper. Check that the glass picks up the background
+  colors and that active controls, selections, menus and previews match the
+  running app. Regenerate any screenshot that falls back to a flat gray panel.
+- Follow the [screenshot instructions](docs/DEVELOPMENT.md#readme-screenshots)
+  to refresh and inspect the affected images. Keep detailed steps in the
+  [user guide](docs/USAGE.md).
+
+## Submitting changes
+
+- A request to submit changes to this repository includes opening and merging
+  a pull request unless the user specifies a narrower scope. Push the approved,
+  GPG-signed commit to a topic branch. Never push directly to `main` from a
+  local checkout.
+- Open a draft PR against `main`, then mark it **Ready for review** to trigger
+  [CI](docs/DEVELOPMENT.md#validation). If the head changes, return the PR to
+  draft and mark it ready again to test the new commit.
+- Wait for required checks and reviews, merge the PR, and verify the result
+  on `main`. Report the PR link and merge commit. If blocked, report the
+  outstanding check, review or conflict without bypassing branch protections.
+- The individual approval, signing and automated version-bump rules below apply.
+
 ## Commit messages
 
 - Every commit message must follow Conventional Commits: `<type>[optional scope][!]: <description>`.

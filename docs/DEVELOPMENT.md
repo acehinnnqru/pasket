@@ -724,6 +724,43 @@ variant without signing using Xcode 27.1. To validate a branch outside a pull re
 Run workflow** and select the branch. Use the PR's **Ready for review** trigger
 to satisfy its required check.
 
+### README screenshots
+
+The [feature tour](../README.md#features) supplies the feature descriptions and
+images for the personal site. Read from `## Features` up to the next level-two
+heading. Each `###` heading has one paragraph and one Markdown image with alt
+text. Keep image paths stable so a site can use the filename to identify a
+feature even when its title changes. Copy [docs/images/](images/) from the
+same revision as the README to preserve relative paths, including the app icon.
+Keep detailed instructions in the [user guide](USAGE.md).
+
+From the repository root on a Mac with Xcode, Metal and a desktop session,
+run [render.sh](screenshots/render.sh) with the image names you want to replace.
+
+```sh
+docs/screenshots/render.sh history management
+```
+
+Omit the names to refresh the full set. The script builds the unsigned Debug
+app and [renders its views](screenshots/Render.swift) offscreen in light mode
+with the default Liquid Glass appearance. Core Animation composites the window
+layers over a fixed background based on Pasket’s Aurora colors using Metal.
+This gives the native glass a backdrop to sample without capturing your desktop
+or requiring Screen Recording permission. Window shadows are simulated. The
+display scale and macOS transparency settings can affect the result.
+
+The renderer uses fictional entries, a temporary database, separate preferences
+and a private pasteboard. The sync example has no iCloud connection. The script
+copies the app icon from the asset catalog and checks the generated filenames
+against the README before replacing any images.
+
+When adding a feature, add its example to the renderer and reference its PNG
+in the same change. Inspect the rendered README for clipping, readable controls,
+accurate captions and sample data. Check that the glass picks up the wallpaper,
+the preview and menus are visible, and switches in the on position show the
+accent color. Refresh only affected images when possible because dates and
+version labels follow the current build and day.
+
 ### Testing direct updates
 
 Normal Debug and TestFlight builds omit the updater. Only the GitHub packaging

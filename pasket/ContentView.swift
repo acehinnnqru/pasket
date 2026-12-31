@@ -64,6 +64,7 @@ struct ContentView: View {
     }
 
     private enum HistoryMenu { case filter, options, more }
+    private static let searchTrailingInset: CGFloat = 14
 
     @FocusState private var searchFocused: Bool
     @State private var editingPresentation: UUID?
@@ -348,10 +349,10 @@ struct ContentView: View {
                         .onTapGesture(perform: dismissMenus)
                         .accessibilityHidden(true)
                     HistoryFilters(store: store, filter: $store.filter, source: $store.sourceFilter,
-                                   onDismiss: dismissMenus)
+                                   menu: .init(controlHeight: filterControlFrame.height, onDismiss: dismissMenus))
                         .modifier(ClipboardMenuSurface(opensUpward: false))
                         .padding(.top, filterControlFrame.maxY + PasketPickerLayout.triggerGap)
-                        .padding(.trailing, 14)
+                        .padding(.trailing, Self.searchTrailingInset - PasketShape.menuInset)
                 }
             }
         }
@@ -863,7 +864,7 @@ struct ContentView: View {
             historyControls
         }
         .padding(.leading, 18)
-        .padding(.trailing, 14)
+        .padding(.trailing, Self.searchTrailingInset)
         .padding(.vertical, 12)
     }
 
@@ -903,6 +904,7 @@ struct ContentView: View {
             if filtered {
                 Button(action: resetFilter) {
                     iconLabel(.resetFilter) { Image(systemName: "xmark.circle.fill") }
+                        .frame(minHeight: PasketPickerLayout.minimumLabelHeight)
                 }
                 .focusable(false)
                 .accessibilityIdentifier("resetClipboardFilter")
@@ -910,14 +912,11 @@ struct ContentView: View {
                 .help("Reset filters")
             }
             Button { toggleMenu(.filter) } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal.decrease.circle")
-                        .font(.system(size: 15))
-                        .pasketButtonIcon()
+                PasketPickerLabel(isExpanded: presentedMenu == .filter) {
+                    iconLabel(.filter) { Image(systemName: "line.3.horizontal.decrease").accessibilityHidden(true) }
                     if !isNormalMode {
                         Text(title).lineLimit(1).frame(maxWidth: 168)
                     }
-                    commandHint(.filter)
                 }
             }
             .buttonStyle(PasketButtonStyle(isActive: filtered || presentedMenu == .filter))
@@ -1672,14 +1671,14 @@ private struct WindowKeyStateObserver: NSViewRepresentable {
     }
 }
 
-private enum PasketPickerLayout {
+enum PasketPickerLayout {
+    static let minimumLabelHeight: CGFloat = 18
     static let optionGap: CGFloat = 2
     static let triggerGap: CGFloat = 4
     static let contentInset: CGFloat = 14
 
-    static func menuHeight(optionCount: Int, controlHeight: CGFloat) -> CGFloat {
+    static func optionsHeight(optionCount: Int, controlHeight: CGFloat) -> CGFloat {
         CGFloat(optionCount) * controlHeight + CGFloat(max(0, optionCount - 1)) * optionGap
-            + PasketShape.menuInset * 2
     }
 }
 
@@ -1708,6 +1707,30 @@ extension View {
     }
 }
 
+struct PasketPickerOption<Label: View>: View {
+    let isHighlighted: Bool
+    let isSelected: Bool
+    let controlHeight: CGFloat
+    var action: () -> Void
+    @ViewBuilder var label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                label()
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 10)
+                    .opacity(isSelected ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(PasketMenuItemStyle(isHighlighted: isHighlighted, isSelected: isSelected,
+                                         pickerHeight: controlHeight))
+        .focusable(false)
+    }
+}
+
 private struct PasketPickerMenu<Selection: Hashable>: View {
     let title: String
     let selection: Selection
@@ -1726,26 +1749,13 @@ private struct PasketPickerMenu<Selection: Hashable>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PasketPickerLayout.optionGap) {
             ForEach(options, id: \.self) { option in
-                Button {
-                    onSelect(option)
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(optionTitle(option))
-                            .font(.system(size: 13, weight: .medium))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: valueAlignment)
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .frame(width: 10)
-                            .opacity(selection == option ? 1 : 0)
-                            .accessibilityHidden(true)
-                    }
+                PasketPickerOption(isHighlighted: highlightedOption == option, isSelected: selection == option,
+                                   controlHeight: controlHeight, action: { onSelect(option) }) {
+                    Text(optionTitle(option))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: valueAlignment)
                 }
-                .buttonStyle(PasketMenuItemStyle(isHighlighted: highlightedOption == option,
-                                                isSelected: selection == option,
-                                                pickerHeight: controlHeight))
-                .focusable(false)
                 .onHover { hovering in
                     if hovering {
                         highlightedOption = option
@@ -2658,23 +2668,14 @@ struct PasketButtonStyle: ButtonStyle {
     }
 }
 
-private struct PasketPickerLabel: View {
-    let title: String
-    let optionTitles: [String]
+private struct PasketPickerLabel<Label: View>: View {
     let isExpanded: Bool
-    var valueAlignment: Alignment = .leading
+    @ViewBuilder var label: () -> Label
     @Environment(\.pasketReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
-            ZStack(alignment: valueAlignment) {
-                // Reserve the longest option's width so selection never shifts the layout.
-                ForEach(optionTitles.indices, id: \.self) { index in
-                    Text(optionTitles[index]).hidden().accessibilityHidden(true)
-                }
-                Text(title)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            label()
             Image(systemName: "chevron.down")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
@@ -2686,7 +2687,7 @@ private struct PasketPickerLabel: View {
         .font(.system(size: 13, weight: .medium))
         .monospacedDigit()
         .padding(.horizontal, 5)
-        .frame(minHeight: 18)
+        .frame(minHeight: PasketPickerLayout.minimumLabelHeight)
     }
 }
 
@@ -2704,8 +2705,16 @@ struct PasketPicker<Selection: Hashable>: View {
         Button {
             isPresented.toggle()
         } label: {
-            PasketPickerLabel(title: optionTitle(selection), optionTitles: options.map(optionTitle),
-                              isExpanded: isPresented, valueAlignment: valueAlignment)
+            PasketPickerLabel(isExpanded: isPresented) {
+                ZStack(alignment: valueAlignment) {
+                    // Reserve the longest option's width so selection never shifts the layout.
+                    ForEach(options, id: \.self) { option in
+                        Text(optionTitle(option)).hidden().accessibilityHidden(true)
+                    }
+                    Text(optionTitle(selection))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .buttonStyle(PasketButtonStyle(isActive: isPresented))
         .fixedSize()
@@ -2769,8 +2778,8 @@ struct PasketPickerOverlay: ViewModifier {
                 GeometryReader { geometry in
                     let bounds = geometry[presentation.bounds]
                     let inset = PasketShape.menuInset
-                    let menuHeight = PasketPickerLayout.menuHeight(optionCount: presentation.optionCount,
-                                                                   controlHeight: bounds.height)
+                    let menuHeight = PasketPickerLayout.optionsHeight(optionCount: presentation.optionCount,
+                                                                      controlHeight: bounds.height) + inset * 2
                     let below = bounds.maxY + PasketPickerLayout.triggerGap
                     let above = bounds.minY - menuHeight - PasketPickerLayout.triggerGap
                     let opensUpward = below + menuHeight > geometry.size.height - inset

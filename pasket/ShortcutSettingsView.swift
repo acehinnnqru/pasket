@@ -2292,6 +2292,7 @@ struct ShortcutKeycaps: View {
 }
 
 struct ShortcutKeycap: View {
+    static let height: CGFloat = 22
     let key: String
 
     var body: some View {
@@ -2299,7 +2300,7 @@ struct ShortcutKeycap: View {
             .font(.system(size: 12, weight: .medium, design: .monospaced))
             .frame(minWidth: 12)
             .padding(.horizontal, 5)
-            .frame(height: 22)
+            .frame(height: Self.height)
             .background(.primary.opacity(0.045), in: PasketShape.compact)
             .overlay {
                 PasketShape.compact.strokeBorder(.primary.opacity(0.08))

@@ -105,6 +105,9 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private var statisticsWindow: NSWindow?
     private var managementWindow: NSWindow?
     private var aboutWindow: NSWindow?
+    #if PASKET_DIRECT
+    private var updateWindow: NSWindow?
+    #endif
     private var setupWindow: NSWindow?
     private weak var pendingKeyWindow: NSWindow?
     private var hasStartedHistory = false
@@ -117,7 +120,11 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private var queueShortcutObserver: NSObjectProtocol?
 
     private var standaloneWindows: [NSWindow] {
-        [settingsWindow, managementWindow, statisticsWindow, aboutWindow].compactMap { $0 }
+        var windows = [settingsWindow, managementWindow, statisticsWindow, aboutWindow]
+        #if PASKET_DIRECT
+        windows.append(updateWindow)
+        #endif
+        return windows.compactMap { $0 }
     }
 
     private var reduceMotion: Bool {
@@ -157,7 +164,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     func start(showHistoryOnLaunch: Bool = true) {
         applyDockPreferences()
         #if PASKET_DIRECT
-        AppUpdates.shared.start()
+        AppUpdates.shared.start { [weak self] in self?.presentUpdate($0) }
         #endif
         shortcuts.onInvoke = { [weak self] in self?.togglePanel() }
         shortcuts.onPasteNext = { [weak self] in self?.pasteNextQueuedItem() }
@@ -511,6 +518,48 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         if let window = aboutWindow { bringWindowToFront(window) }
     }
 
+    #if PASKET_DIRECT
+    private func presentUpdate(_ presentation: UpdateSession.Presentation) {
+        if presentation == .hide {
+            let window = updateWindow
+            updateWindow = nil
+            window?.close()
+            return
+        }
+        let screen = presentationScreen
+        if presentation == .focus {
+            shortcuts.suspendPasteQueueShortcut()
+            if panel?.isVisible == true, panel?.attachedSheet == nil { hidePanel(restorePreviousApplication: false) }
+        }
+        if updateWindow == nil {
+            let host = NSHostingView(rootView: UpdateWindowView(
+                updates: .shared, dockIcon: dockIcon
+            ).modifier(PasketAccentColor(preferences: accentColor))
+                .modifier(PasketAppearance(preferences: appearance)))
+            let window = PasketWindow(title: "Pasket Update", size: host.fittingSize)
+            window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            window.delegate = self
+            window.contentView = host
+            window.center(on: screen)
+            updateWindow = window
+        }
+        guard let window = updateWindow else { return }
+        if presentation == .focus {
+            bringWindowToFront(window)
+        } else if !window.isVisible {
+            // Scheduled updates remain reachable from the menu without interrupting typing.
+            window.orderBack(nil)
+        }
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        // The hosting view grows downward when a short progress view gains release notes.
+        guard let window = updateWindow, window === notification.object as? NSWindow,
+              let screen = window.screen, window.frame.minY < screen.visibleFrame.minY else { return }
+        window.setFrameOrigin(NSPoint(x: window.frame.minX, y: screen.visibleFrame.minY))
+    }
+    #endif
+
     func showSettings() {
         guard imageSavePanel == nil else { return }
         guard setupWindow == nil else { showSetup(); return }
@@ -778,6 +827,13 @@ final class ApplicationController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
+        #if PASKET_DIRECT
+        if window === updateWindow {
+            updateWindow = nil
+            AppUpdates.shared.session.close()
+            return
+        }
+        #endif
         if let id = pins.first(where: { $0.value === window })?.key {
             pins[id] = nil
             return

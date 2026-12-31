@@ -23,8 +23,8 @@ when the change belongs to every instance; avoid copying its implementation into
 | `PasketBadgeStyle`, `ClipboardKindBadge` | [ContentView.swift](pasket/ContentView.swift) | Noninteractive badges for Setup and the item type in both history previews |
 | `PasketButtonStyle` | [ContentView.swift](pasket/ContentView.swift) | Standard buttons and their interaction states |
 | `pasketButtonIcon()` | [ContentView.swift](pasket/ContentView.swift) | Centered icon frame for buttons, independent of symbol dimensions |
-| `PasketPicker`, `PasketPickerOverlay` | [ContentView.swift](pasket/ContentView.swift) | Single-selection dropdowns and their window-level presentation |
-| `PasketPickerLabel`, `PasketPickerMenu` | [ContentView.swift](pasket/ContentView.swift) | Shared trigger labels and option menus for Management, Settings, and statistics |
+| `PasketPicker`, `PasketPickerMenu`, `PasketPickerOverlay` | [ContentView.swift](pasket/ContentView.swift) | Single-selection dropdowns and their window-level presentation |
+| `PasketPickerLabel`, `PasketPickerOption` | [ContentView.swift](pasket/ContentView.swift) | Shared dropdown triggers and options for Timeline, Management, Settings, and Statistics |
 | `PasketCloseButton` | [ContentView.swift](pasket/ContentView.swift) | Window and notification close controls |
 | `HistoryTimeline`, `HistoryButtonContent` | [HistoryTimelineView.swift](pasket/HistoryTimelineView.swift) | Shared Timeline and Management dates, groups, image strips and row labels |
 | `HistorySourceIcon` | [HistoryTimelineView.swift](pasket/HistoryTimelineView.swift) | Source app icons for history rows, filters and the Management inspector, with the macOS generic app icon as a fallback |
@@ -268,15 +268,9 @@ devices. Keep the full names in hover help, accessible row labels and previews
 so identifying a device does not depend on color.
 
 - Timeline starts at 680 by 520 so the default preview fits alongside a centered
-  timeline on a 1440-point display. The filter menu uses a
-  380-by-222 content area, 12-point padding and a 160-point type column to fit
-  all six options with keycaps alongside a scrollable source list. Cap the trigger
-  label at 168 points so a long app name leaves space for search.
-  Keep the two column headings visible while apps scroll. In Normal mode, place
-  **t** and **a** keycaps beside the headings. Use the 22-point keycap height
-  for both headings so the rows stay aligned even when a shortcut is unavailable.
-  Give the keyboard target the history row's accent outline to distinguish it
-  from the two applied filters, which keep their active button styling.
+  timeline on a 1440-point display. Cap the Filter title at 168 points so a long
+  app name leaves space for search. Keep the trigger active while either filter
+  is applied and align the adjacent reset button with it.
 - Timeline keeps the date headers, time gutter and image strips during search.
   Use a 22-point first day header and 32 points for later days, with a thin rule.
   Reserve 96 points for a localized time and a 7-point marker. Center the line under
@@ -369,7 +363,7 @@ primary actions such as Paste. It uses the standard small sizing: minimum height
 horizontal padding 9, and a 12-point regular label, matching Restore Defaults in height.
 Primary actions share a subtle accent fill and outline instead of a separate solid-fill style.
 
-Custom menu items have a minimum height of 32 and 8-point horizontal content padding.
+Grouped action menus use a minimum row height of 32 and 8-point horizontal content padding.
 
 The image merge **Background** submenu replaces the paste action rows in place so all
 presets fit within the history panel. It uses the same menu surface and row style.
@@ -386,26 +380,39 @@ and `PasketPickerMenu`. Triggers use `PasketButtonStyle(isActive:)`. Opening the
 applies the accent fill and outline and turns the chevron upward. The shared label uses
 13-point medium text, an 8-point gap, a 10-point semibold chevron, a 5-point horizontal
 inset inside standard button padding and an 18-point minimum label height. Reserve the
-longest option's width to prevent layout shifts. The history panel combines content
-type and source filters in the two-column menu described above.
+longest option's width to prevent layout shifts in single-selection dropdowns.
 Use tabular digits in selector labels. The statistics date-range selector aligns values
 to the trailing edge of the text column in both the trigger and menu. Its shared `days`
 suffix stays in one position, with 7, 30, and 90 aligned by their units digit. Other
 selectors retain leading alignment; the numeric alignment does not move the indicator column.
 
-Dropdowns use the matching-option-size design (option B): options form one vertical
-column with a 2-point gap, using the picker variant of `PasketMenuItemStyle`.
-Every option matches its trigger's measured width and height (26 points high in Settings,
-normally 30 elsewhere), rather than the 32-point grouped-menu row. A 14-point horizontal
-content inset matches the trigger's combined 9 + 5 inset.
+Dropdowns use `PasketPickerOption` with the picker variant of `PasketMenuItemStyle`
+and a 2-point gap between rows. Each option matches its trigger's measured height
+(26 points in Settings, normally 30 elsewhere, 34 with a shortcut keycap).
+A 14-point horizontal content inset matches the trigger's combined 9 + 5 inset.
 Use `ClipboardMenuSurface` for the continuous background around the options: native regular
 Liquid Glass in the Liquid Glass appearance, or regular material with a subtle outline and
 shadow in Classic. The background covers the spaces between options as well
 as the rows. Keep labels, icons, selection highlights, and hit regions sharp, and the
 decorative outline noninteractive.
-The menu has a 6-point inset on all sides, so its background is 12 points wider than the
-trigger while each option remains exactly trigger-sized. Offset the menu 6 points toward
-the leading edge to align the option column with the trigger, subject to window bounds.
+Use a 6-point menu inset on all sides. In a single-column menu, match each option's
+width to the trigger and offset the menu 6 points toward the leading edge to align
+the option column with the trigger, subject to window bounds.
+
+Timeline's Filter menu needs two columns for independent content and source choices.
+Align the trailing option edge with the trigger. Allow 178 points for content types
+and 208 for app names, counts and checkmarks. In Normal mode the type column also
+uses 208 points to fit each 22-point number keycap and its 8-point gap.
+Keep counts and number keycaps in the system secondary text color so they remain
+legible over the accent highlight.
+In Normal mode, place **t** beside **Content** and **a** beside **Source app**.
+Hide the hint when a shortcut or custom movement binding owns the key. Give both
+headings the 22-point keycap height so rows stay aligned even with a hidden hint.
+Outline the keyboard target in the accent color and mark the applied filters
+with checkmarks so moving focus keeps the current choices visible.
+Show all six types and keep both headings in place while the source list scrolls
+within the same row area. Management uses the same filter data with sidebar buttons.
+
 Selected options have accent text, a 0.08 accent fill, and a right-aligned checkmark.
 Picker options also use accent text and icons on hover, with an additional 0.12 accent
 fill (0.18 while pressed). Selection remains distinguishable by its persistent checkmark.
@@ -636,6 +643,9 @@ Check Settings with a collapsed search icon, an empty field, long queries, no ma
 and results across multiple categories. Verify field selection, picker keys, Escape,
 scroll restoration and pending History edits across searches and category changes.
 Check the Timeline footer at 600 points with multiple marks in both keyboard modes.
+Open Filter at that width with a long app name and enough sources to scroll.
+Check both columns against the trigger height with and without keycaps, then verify
+the checkmarks, arrow keys, number shortcuts, Return, Escape and reset.
 Verify both window widths at their minimum and after closing and reopening history.
 Check that Management has one toolbar at minimum width with Reset visible and a selection.
 Check one, two and three images in Management at both window widths. Verify that

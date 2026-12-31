@@ -32,10 +32,15 @@ struct TimelinePreviewDelay: ViewModifier {
 struct HistoryFilters: View {
     private typealias Choice = HistoryFilterChoice
 
+    struct Menu {
+        let controlHeight: CGFloat
+        let onDismiss: () -> Void
+    }
+
     let store: ClipboardStore
     @Binding var filter: ClipboardFilter
     @Binding var source: HistorySourceKey?
-    var onDismiss: (() -> Void)?
+    var menu: Menu?
     @State private var counts: [ClipboardFilter: Int]?
     @State private var apps: [HistoryFacets.Source] = []
     @State private var failed = false
@@ -68,16 +73,16 @@ struct HistoryFilters: View {
         case .type(let value): filter = value
         case .app(let value): source = source == value ? nil : value
         }
-        onDismiss?()
+        menu?.onDismiss()
     }
 
     var body: some View {
         Group {
-            if let onDismiss {
+            if let menu {
                 HStack(alignment: .top, spacing: 8) {
-                    types.frame(width: 160)
+                    types.frame(width: normalMode ? 208 : 178)
                     Divider()
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: rowSpacing) {
                         heading("Source app", .apps)
                         ScrollViewReader { reader in
                             ScrollView { sources }
@@ -86,11 +91,13 @@ struct HistoryFilters: View {
                                     if case .app = choice { reader.scrollTo(choice) }
                                 }
                         }
+                        .frame(height: PasketPickerLayout.optionsHeight(optionCount: ClipboardFilter.allCases.count,
+                                                                        controlHeight: menu.controlHeight))
                     }
+                    .frame(width: 208)
                 }
-                .frame(width: 380, height: 222)
-                .padding(12)
-                .controlSize(.small)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(PasketShape.menuInset)
                 .focusable()
                 .focusEffectDisabled()
                 .focused($focused)
@@ -106,7 +113,7 @@ struct HistoryFilters: View {
                 .onKeyPress(.rightArrow) { perform(.apps); return .handled }
                 .onKeyPress(.leftArrow) { perform(.types); return .handled }
                 .onKeyPress(.return) { select(currentChoice); return .handled }
-                .onExitCommand(perform: onDismiss)
+                .onExitCommand(perform: menu.onDismiss)
             } else {
                 ScrollView {
                     types
@@ -117,9 +124,9 @@ struct HistoryFilters: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Timeline filters")
-        .task(id: onDismiss == nil ? store.historyCountsRevision : store.visibleCountsRevision) {
+        .task(id: menu == nil ? store.historyCountsRevision : store.visibleCountsRevision) {
             guard !store.isLoading, !store.isStorageBlocked,
-                  onDismiss == nil || store.visibleCountsRevision != nil else { return }
+                  menu == nil || store.visibleCountsRevision != nil else { return }
             do {
                 let result = try await store.historyFacets()
                 try Task.checkCancellation()
@@ -132,27 +139,30 @@ struct HistoryFilters: View {
         }
     }
 
+    private var rowSpacing: CGFloat { menu == nil ? 3 : PasketPickerLayout.optionGap }
+    private var contentInset: CGFloat { menu == nil ? 9 : PasketPickerLayout.contentInset }
+
     private var types: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: rowSpacing) {
             heading("Content", .types)
             ForEach(ClipboardFilter.allCases) { type in
-                sidebarButton(.type(type), type.title, count: counts?[type, default: 0], active: filter == type)
+                filterButton(.type(type), type.title, count: counts?[type, default: 0], active: filter == type)
                     .accessibilityIdentifier("historyType-\(type.rawValue)")
             }
         }
     }
 
     private var sources: some View {
-        LazyVStack(alignment: .leading, spacing: 3) {
-            if onDismiss == nil { heading("Source app", .apps) }
-            sidebarButton(.app(nil), "All Apps", count: nil, active: source == nil)
+        LazyVStack(alignment: .leading, spacing: rowSpacing) {
+            if menu == nil { heading("Source app", .apps) }
+            filterButton(.app(nil), "All Apps", count: nil, active: source == nil)
                 .accessibilityIdentifier("historyAllSources")
             ForEach(apps) { app in
-                sidebarButton(.app(app.id), app.name, count: app.count, active: source == app.id)
+                filterButton(.app(app.id), app.name, count: app.count, active: source == app.id)
             }
             if failed {
                 Text("Source counts unavailable").foregroundStyle(.secondary)
-                    .font(.system(size: 11)).padding(9)
+                    .font(.system(size: 11)).padding(.horizontal, contentInset).padding(.vertical, 9)
             }
         }
     }
@@ -164,49 +174,56 @@ struct HistoryFilters: View {
             if let key { ShortcutKeycap(key: key).accessibilityHidden(true) }
         }
         .foregroundStyle(.secondary)
-        .frame(minHeight: normalMode ? 22 : nil)
-        .padding(.horizontal, 9)
+        .frame(minHeight: normalMode ? ShortcutKeycap.height : nil)
+        .padding(.horizontal, contentInset)
         .padding(.bottom, normalMode ? 0 : 4)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
         .accessibilityHint(key.map { "Press \($0) to focus this column" } ?? "")
     }
 
-    private func sidebarButton(_ choice: Choice, _ title: String, count: Int?, active: Bool) -> some View {
-        let highlighted = onDismiss != nil && currentChoice == choice
-        return Button { select(choice) } label: {
-            HStack(spacing: 8) {
-                Group {
-                    switch choice {
-                    case .type(let type): Image(systemName: type.symbol)
-                    case .app(nil): Image(systemName: "square.grid.2x2")
-                    case .app(let key?): HistorySourceIcon(source: key)
-                    }
-                }
-                .frame(width: 16, height: 16).accessibilityHidden(true)
-                Text(title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                if normalMode, case .type(let type) = choice,
-                   let key = HistoryFilterShortcut.select(type).key(in: keymap) {
-                    ShortcutKeycap(key: key)
-                }
-                if let count {
-                    Text(count.formatted()).font(.system(size: 11)).monospacedDigit()
-                        .foregroundStyle(.secondary).fixedSize()
+    private func filterButton(_ choice: Choice, _ title: String, count: Int?, active: Bool) -> some View {
+        let label = HStack(spacing: 8) {
+            Group {
+                switch choice {
+                case .type(let type): Image(systemName: type.symbol)
+                case .app(nil): Image(systemName: "square.grid.2x2")
+                case .app(let key?): HistorySourceIcon(source: key)
                 }
             }
-            .frame(minHeight: 18)
+            .frame(width: 16, height: 16).accessibilityHidden(true)
+            Text(title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            if let count {
+                Text(count.formatted()).font(.system(size: 11)).monospacedDigit()
+                    .foregroundStyle(Color.secondary).fixedSize()
+            }
+            if normalMode, case .type(let type) = choice,
+               let key = HistoryFilterShortcut.select(type).key(in: keymap) {
+                ShortcutKeycap(key: key).foregroundStyle(Color.secondary)
+            }
         }
-        .buttonStyle(PasketButtonStyle(isActive: active, hasBackground: highlighted))
-        .overlay {
-            if normalMode, highlighted {
-                PasketShape.control.strokeBorder(Color.accentColor.opacity(0.65))
-                    .allowsHitTesting(false)
+        return Group {
+            if let menu {
+                let highlighted = currentChoice == choice
+                PasketPickerOption(isHighlighted: highlighted, isSelected: active,
+                                   controlHeight: menu.controlHeight, action: { select(choice) }) {
+                    label
+                }
+                .overlay {
+                    if normalMode, highlighted {
+                        PasketShape.control.strokeBorder(Color.accentColor.opacity(0.65))
+                            .allowsHitTesting(false)
+                    }
+                }
+                .onHover { if $0 { highlight = choice } }
+            } else {
+                Button { select(choice) } label: { label.frame(minHeight: 18) }
+                    .buttonStyle(PasketButtonStyle(isActive: active))
+                    .focusable()
+                    .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .id(choice)
-        .focusable(onDismiss == nil)
-        .onHover { if $0 && onDismiss != nil { highlight = choice } }
-        .accessibilityAddTraits(active ? .isSelected : [])
         .help(title)
     }
 }

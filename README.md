@@ -20,8 +20,9 @@
 
 ### Find and preview earlier copies
 
-Search by keyword or app, preview a result beside the timeline, then press
-**Return** to paste it into the app you were using. Turn on **Search Text in Images**
+Search by keyword or use **Filter** to narrow the timeline by content type
+and source app. Preview a result, then press **Return** to paste it into
+the app you were using. Turn on **Search Text in Images**
 to find screenshots by the words in them. Recognition runs on your Mac.
 
 ![Clipboard timeline with three Dock icons and a larger preview of the blue icon](docs/images/history.png)
@@ -62,8 +63,9 @@ pin’s opacity. Pinning leaves your clipboard unchanged.
 ### Navigate with Vim keys
 
 Turn on **Vim mode** in **Settings → Shortcuts**. Move with **j** and **k**,
-jump to a visible row with **1–9**, or press **i** to search. Key hints follow
-your custom bindings as you move between history and menus.
+jump to a visible row with **1–9**, or press **i** to search. Press **f** to
+open Filter, then **a** to jump to source apps or **t** to return to content
+types. Key hints follow your custom bindings as you move between history and menus.
 
 ![Vim Normal mode with nine numbered rows and key hints for search, navigation and actions](docs/images/vim.png)
 

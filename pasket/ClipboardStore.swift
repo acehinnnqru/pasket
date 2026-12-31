@@ -57,7 +57,12 @@ final class ClipboardStore {
             if !clipboardAccessDenied { systemAccess.dismiss(.clipboard) }
         }
     }
-    private(set) var items: [ClipboardItem] = [] { didSet { cachedNavigation = nil } }
+    private(set) var items: [ClipboardItem] = [] {
+        didSet {
+            cachedNavigation = nil
+            cachedSummaries = nil
+        }
+    }
     private(set) var resultReferences: [ClipboardHistoryReference] = [] {
         didSet {
             if resultReferences != oldValue {
@@ -87,7 +92,7 @@ final class ClipboardStore {
     private(set) var retentionError: String?
     private(set) var isApplyingRetention = false
     private(set) var isSearching = false
-    private(set) var isLoadingMore = false
+    var isLoadingMore: Bool { pages.isLoading }
     private(set) var searchLevel = ClipboardSearch.Level.literal
     private(set) var isLoadingBroaderMatches = false
     var canLoadBroaderMatches: Bool {
@@ -97,7 +102,7 @@ final class ClipboardStore {
     private var recentCopies = ClipboardRecentCopies()
     private var recentSelectionIDs: [UUID]?
     private var selectedDetail: ClipboardItem?
-    private(set) var thumbnails: [UUID: NSImage] = [:]
+    let thumbnails = HistoryThumbnails()
     private(set) var previewID: UUID?
     private(set) var previewImage: NSImage?
     private(set) var previewAnimatedImage: NSImage?
@@ -142,8 +147,6 @@ final class ClipboardStore {
     @ObservationIgnored private var storageBlocked = false
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var stopRequested = false
-    @ObservationIgnored private var thumbnailOrder: [UUID] = []
-    @ObservationIgnored private var thumbnailRequests: [UUID: UUID] = [:]
     @ObservationIgnored private var previewRequestID = UUID()
     @ObservationIgnored private var deletionCutoffs: [String: Date] = [:]
     @ObservationIgnored private var fileAvailabilityGeneration = 0
@@ -151,18 +154,15 @@ final class ClipboardStore {
     @ObservationIgnored private var queryTask: Task<Void, Never>?
     @ObservationIgnored private var queryGeneration = 0
     @ObservationIgnored private var publishedResult: (generation: Int, filter: ClipboardFilter, source: HistorySourceKey?)?
-    @ObservationIgnored private var cachedNavigation: NavigationIndex?
+    @ObservationIgnored private var cachedNavigation: HistoryNavigationIndex?
+    @ObservationIgnored private var cachedSummaries: [UUID: ClipboardItem]?
     @ObservationIgnored private var layoutRevision = UUID()
     @ObservationIgnored private var layoutCache = ClipboardHistoryLayout.Cache()
     @ObservationIgnored private var isPreparingPresentation = false
     @ObservationIgnored private var selectsFirstResultOnReload = false
     @ObservationIgnored private var loadedLimit = ClipboardHistoryLayout.pageSize
     @ObservationIgnored private var resetsLoadedResults = false
-    private struct PageRequest: Hashable {
-        let generation: Int
-        let offset: Int
-    }
-    @ObservationIgnored private var pageLoads: [PageRequest: Task<Void, Never>] = [:]
+    private let pages = HistoryPages()
     @ObservationIgnored private var historyPageError: String?
     @ObservationIgnored private var navigationTask: Task<Void, Never>?
     @ObservationIgnored private var retentionTimer: Timer?
@@ -244,9 +244,12 @@ final class ClipboardStore {
             limit: ClipboardHistoryLayout.pageSize, since: request.since)
     }
 
-    func managementSummaries(_ ids: [UUID]) async throws -> [UUID: ClipboardItem] {
-        guard !isDebugMode else { return [:] } // Sample summaries are already in the snapshot.
-        return try await persistence.summaries(for: ids)
+    // Both timelines already know the exact result IDs. Don't repeat search,
+    // sorting or aggregate queries to hydrate a distant page.
+    func historyPage(_ references: ArraySlice<ClipboardHistoryReference>) async throws -> [UUID: ClipboardItem]? {
+        let page = try await persistence.summaries(for: references.map(\.id))
+        // A missing or recopied item means the index needs refreshing.
+        return references.allSatisfy { page[$0.id]?.copiedAt == $0.copiedAt } ? page : nil
     }
 
     func managementItem(_ id: UUID) async throws -> ClipboardItem? {
@@ -254,7 +257,7 @@ final class ClipboardStore {
         return try await persistence.item(id)
     }
 
-    func managementImage(_ item: ClipboardItem, thumbnail: Bool) async throws -> NSImage? {
+    func historyImage(_ item: ClipboardItem, thumbnail: Bool, refreshFile: Bool = false) async throws -> NSImage? {
         #if DEBUG
         if isDebugMode { return ClipboardSamples.image }
         #endif
@@ -262,7 +265,10 @@ final class ClipboardStore {
         if let image = item.image {
             bitmap = try await persistence.previewImage(image, thumbnail: thumbnail)
         } else if let file = item.imageFile {
-            bitmap = try await persistence.previewImageFile(file, thumbnail: thumbnail).image
+            let preview = try await persistence.previewImageFile(file, thumbnail: thumbnail)
+            try Task.checkCancellation()
+            if refreshFile { updateFiles([preview.file], for: item.id, replacing: item.files) }
+            bitmap = preview.image
         } else { return nil }
         return NSImage(cgImage: bitmap, size: NSSize(width: bitmap.width, height: bitmap.height))
     }
@@ -277,33 +283,18 @@ final class ClipboardStore {
         return layoutCache.layout(for: resultReferences, revision: layoutRevision)
     }
 
-    // Keep optimistic captures ahead of the persisted result until their write publishes.
-    // Page loads, deletes and new results invalidate this index. Moving focus does not.
-    private struct NavigationIndex {
-        let order: [UUID]
-        let offsets: [UUID: Int]
-        let loaded: Set<UUID>
-        let optimisticCount: Int
-
-        init(references: [ClipboardHistoryReference], items: [ClipboardItem]) {
-            let positions = Dictionary(uniqueKeysWithValues: references.enumerated().lazy.map { ($1.id, $0) })
-            let optimistic = items.compactMap { positions[$0.id] == nil ? $0.id : nil }
-            optimisticCount = optimistic.count
-            order = optimistic + references.map(\.id)
-            loaded = Set(items.map(\.id))
-            offsets = optimistic.isEmpty ? positions : Dictionary(uniqueKeysWithValues: order.enumerated().lazy.map { ($1, $0) })
-        }
-
-        func referenceOffset(for id: UUID) -> Int? {
-            guard let offset = offsets[id], offset >= optimisticCount else { return nil }
-            return offset - optimisticCount
-        }
+    var historySummaries: [UUID: ClipboardItem] {
+        let rows = filteredItems
+        if !isDebugMode, let cachedSummaries { return cachedSummaries }
+        let result = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        if !isDebugMode { cachedSummaries = result }
+        return result
     }
 
-    private var navigation: NavigationIndex {
-        if isDebugMode { return NavigationIndex(references: historyReferences, items: filteredItems) }
+    private var navigation: HistoryNavigationIndex {
+        if isDebugMode { return HistoryNavigationIndex(references: historyReferences, items: filteredItems) }
         if let cachedNavigation { return cachedNavigation }
-        let index = NavigationIndex(references: resultReferences, items: items)
+        let index = HistoryNavigationIndex(references: resultReferences, items: items)
         cachedNavigation = index
         return index
     }
@@ -626,8 +617,7 @@ final class ClipboardStore {
         guard items.contains(where: { $0.id == id }) else { return }
         unavailableItems.insert(id)
         missingPreviews.insert(id)
-        thumbnails[id] = nil
-        thumbnailOrder.removeAll { $0 == id }
+        thumbnails.remove(id)
         if previewID == id { clearPreview() }
     }
 
@@ -951,9 +941,10 @@ final class ClipboardStore {
 
     private func hydrateSelection() {
         guard !isDebugMode else { return }
+        let loaded = historySummaries
+        guard !selectedIDs.allSatisfy({ loaded[$0] != nil }) else { return }
         let index = navigation
-        guard !selectedIDs.isSubset(of: index.loaded) else { return }
-        let missing = selectedIDs.subtracting(index.loaded).compactMap(index.referenceOffset)
+        let missing = selectedIDs.filter { loaded[$0] == nil }.compactMap(index.referenceOffset)
         guard let first = missing.min(), let last = missing.max() else { return }
         navigationTask = Task { await loadHistory(in: first..<(last + 1)) }
     }
@@ -1010,10 +1001,9 @@ final class ClipboardStore {
         selection.reconcile(with: selectionOrder, fallback: fallback)
         for item in deleted {
             let id = item.id
-            thumbnails[id] = nil
+            thumbnails.remove(id)
             if previewID == id { clearPreview() }
             missingPreviews.remove(id)
-            thumbnailOrder.removeAll { $0 == id }
             unavailableItems.remove(id)
         }
         reconcileSelection()
@@ -1053,10 +1043,9 @@ final class ClipboardStore {
         matchingCount = 0
         imageStorageBytes = 0
         selectedDetail = nil
-        thumbnails = [:]
+        thumbnails.removeAll()
         clearPreview()
         missingPreviews = []
-        thumbnailOrder = []
         unavailableItems = []
         selectedID = nil
         setNotice(nil)
@@ -1274,49 +1263,19 @@ final class ClipboardStore {
         return true
     }
 
-    func loadThumbnail(for item: ClipboardItem) async {
-        #if DEBUG
-        if isDebugMode {
-            if item.hasImagePreview { thumbnails[item.id] = ClipboardSamples.image }
-            return
-        }
-        #endif
-        guard item.hasImagePreview, thumbnails[item.id] == nil, thumbnailRequests[item.id] == nil else { return }
-        let thumbnailRequest = UUID()
-        thumbnailRequests[item.id] = thumbnailRequest
-        defer { if thumbnailRequests[item.id] == thumbnailRequest { thumbnailRequests[item.id] = nil } }
-        do {
-            let thumbnail: NSImage?
-            if let image = item.image {
-                let bitmap = try await persistence.previewImage(image, thumbnail: true)
-                thumbnail = NSImage(cgImage: bitmap, size: NSSize(width: bitmap.width, height: bitmap.height))
-            } else if let file = item.imageFile {
-                let preview = try await persistence.previewImageFile(file, thumbnail: true)
-                guard thumbnailRequests[item.id] == thumbnailRequest else { return }
-                updateFiles([preview.file], for: item.id, replacing: item.files)
-                thumbnail = NSImage(cgImage: preview.image, size: NSSize(width: preview.image.width, height: preview.image.height))
-            } else {
-                return
-            }
-            guard thumbnailRequests[item.id] == thumbnailRequest,
-                  items.contains(where: { $0.id == item.id }) else { return }
-            thumbnails[item.id] = thumbnail
-            if thumbnails[item.id] != nil {
-                thumbnailOrder.removeAll { $0 == item.id }
-                thumbnailOrder.append(item.id)
-                while thumbnailOrder.count > 32 {
-                    let evictionIndex = thumbnailOrder.first == selectedID ? 1 : 0
-                    let oldest = thumbnailOrder.remove(at: evictionIndex)
-                    thumbnails[oldest] = nil
-                }
-            }
-        } catch {
-            let available = await isMediaAvailable(item)
-            if thumbnailRequests[item.id] == thumbnailRequest, items.contains(where: { $0.id == item.id }) {
-                if !available {
+    func loadThumbnail(for item: ClipboardItem, entry: HistoryThumbnails.Entry? = nil) async {
+        guard item.hasImagePreview else { return }
+        let entry = entry ?? thumbnails.entry(for: item, keeping: selectedID)
+        await thumbnails.load(entry) { [self] in
+            do {
+                return try await historyImage(item, thumbnail: true, refreshFile: true)
+            } catch {
+                let available = await isMediaAvailable(item)
+                if !Task.isCancelled, !available, historySummaries[item.id]?.copiedAt == item.copiedAt {
                     unavailableItems.insert(item.id)
                     if let image = item.image { await withdrawUnavailableImage(item.id, image: image) }
                 }
+                return nil
             }
         }
     }
@@ -1439,8 +1398,7 @@ final class ClipboardStore {
             } else {
                 unavailableItems.insert(id)
                 if imageFileIDs.contains(id) {
-                    thumbnails[id] = nil
-                    thumbnailOrder.removeAll { $0 == id }
+                    thumbnails.remove(id)
                     if previewID == id { clearPreview() }
                     missingPreviews.insert(id)
                 }
@@ -1569,9 +1527,7 @@ final class ClipboardStore {
             if recent.kind == .file { fileAvailabilityGeneration += 1 }
             unavailableItems.remove(recent.id)
             missingPreviews.remove(recent.id)
-            thumbnails[recent.id] = nil
-            thumbnailRequests[recent.id] = nil
-            thumbnailOrder.removeAll { $0 == recent.id }
+            thumbnails.remove(recent.id)
             if previewID == recent.id { clearPreview() }
         }
         items.insert(recent, at: 0)
@@ -1587,9 +1543,8 @@ final class ClipboardStore {
 
     private func pruneCaches() {
         let ids = Set(items.map(\.id))
-        thumbnails = thumbnails.filter { ids.contains($0.key) }
+        thumbnails.removeAll { !ids.contains($0) }
         if let previewID, !ids.contains(previewID) { clearPreview() }
-        thumbnailOrder.removeAll { !ids.contains($0) }
         missingPreviews.formIntersection(ids)
         unavailableItems.formIntersection(ids)
     }
@@ -1767,55 +1722,50 @@ final class ClipboardStore {
         }
     }
 
+    func retryHistoryRow(_ id: UUID) async {
+        guard let index = navigation.referenceOffset(for: id) else { return }
+        await loadHistory(in: index..<(index + 1))
+    }
+
     func loadHistory(in range: Range<Int>) async {
         guard !isDebugMode, !isLoading, !isSearching, !storageBlocked, !range.isEmpty else { return }
         let generation = queryGeneration
         await saveTask?.value
         guard generation == queryGeneration, pendingMutations.isEmpty else { return }
-        let start = max(0, range.lowerBound) / pageSize * pageSize
-        let end = min(range.upperBound, resultReferences.count)
-        guard start < end else { return }
-        for offset in stride(from: start, to: end, by: pageSize) {
-            guard !Task.isCancelled, generation == queryGeneration else { return }
-            let request = PageRequest(generation: generation, offset: offset)
-            if let task = pageLoads[request] { await task.value; continue }
-            let references = Array(resultReferences[offset..<min(offset + pageSize, resultReferences.count)])
-            let loaded = Set(items.map(\.id))
-            if references.allSatisfy({ loaded.contains($0.id) }) { continue }
-            isLoadingMore = true
-            // The shared request survives a viewport task being cancelled during a fast drag.
-            let task = Task { [self] in
-                defer {
-                    pageLoads[request] = nil
-                    isLoadingMore = !pageLoads.isEmpty
-                }
-                do {
-                    guard generation == queryGeneration else { return }
-                    let page = try await persistence.page(query: query, filter: filter, source: sourceFilter,
-                                                          limit: pageSize, offset: offset,
-                                                          level: searchLevel)
-                    guard generation == queryGeneration, !isDebugMode else { return }
-                    // Offsets are meaningful only for the index that requested them.
-                    guard page.items.map(\.id) == references.map(\.id) else {
-                        try await refreshResults()
-                        return
-                    }
-                    var loaded = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
-                    for item in page.items { loaded[item.id] = item }
-                    items = resultReferences.compactMap { loaded[$0.id] }
-                    loadedLimit = max(pageSize, resultReferences.prefix { loaded[$0.id] != nil }.count)
-                    failedHistoryIDs.subtract(references.map(\.id))
-                    if failedHistoryIDs.isEmpty { clearHistoryPageError() }
-                    await refreshFileAvailability()
-                } catch {
-                    guard generation == queryGeneration else { return }
-                    failedHistoryIDs.formUnion(references.map(\.id))
-                    historyPageError = "Could not load more history. \(error.localizedDescription)"
-                    storageError = historyPageError
-                }
+        let revision = historyRevision
+        await pages.load(range, references: resultReferences, revision: revision, generation: generation,
+                         isLoaded: { historySummaries[$0] != nil }) { [self] references in
+            @MainActor func isCurrent() -> Bool {
+                generation == queryGeneration && revision == historyRevision && !isDebugMode
             }
-            pageLoads[request] = task
-            await task.value
+            guard isCurrent() else { return }
+            do {
+                let page = try await historyPage(references)
+                guard isCurrent() else { return }
+                guard let page else {
+                    try await refreshResults()
+                    return
+                }
+                // Replace just this page in the ordered, possibly sparse list.
+                // The rest of the result index can contain thousands of unloaded IDs.
+                let index = navigation
+                let start = index.insertionPoint(for: references.startIndex, in: items)
+                let end = index.insertionPoint(for: references.endIndex, in: items)
+                items.replaceSubrange(start..<end, with: references.compactMap { page[$0.id] })
+                cachedNavigation = index
+                if start <= loadedLimit {
+                    while loadedLimit < items.count, loadedLimit < resultReferences.count,
+                          items[loadedLimit].id == resultReferences[loadedLimit].id { loadedLimit += 1 }
+                }
+                failedHistoryIDs.subtract(references.map(\.id))
+                if failedHistoryIDs.isEmpty { clearHistoryPageError() }
+                await refreshFileAvailability()
+            } catch {
+                guard isCurrent() else { return }
+                failedHistoryIDs.formUnion(references.map(\.id))
+                historyPageError = "Could not load more history. \(error.localizedDescription)"
+                storageError = historyPageError
+            }
         }
     }
 
@@ -1850,8 +1800,8 @@ final class ClipboardStore {
             await navigationTask?.value
             await queryTask?.value
             await saveTask?.value
-            for task in Array(pageLoads.values) { await task.value }
-        } while generation != queryGeneration || !pageLoads.isEmpty
+            await pages.flush()
+        } while generation != queryGeneration || pages.isLoading
         await loadSelection()
     }
 

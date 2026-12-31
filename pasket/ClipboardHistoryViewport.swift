@@ -38,6 +38,28 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
         let entry: ClipboardHistoryLayout.Entry
     }
 
+    // The index already knows every row's position and the document size.
+    // Measuring the entire stack when just one row enters is unnecessary.
+    private struct DocumentLayout: Layout {
+        let rows: [RenderEntry]
+        let height: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let width = proposal.width ?? TimelineFrames.defaultWidth
+            return CGSize(width: width.isFinite ? width : TimelineFrames.defaultWidth, height: height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            let inset = ClipboardHistoryLayout.inset
+            let width = max(0, bounds.width - 2 * inset)
+            for (view, row) in zip(subviews, rows) {
+                let entry = row.entry
+                view.place(at: CGPoint(x: bounds.minX + inset, y: bounds.minY + entry.y + entry.height / 2),
+                           anchor: .leading, proposal: ProposedViewSize(width: width, height: entry.height))
+            }
+        }
+    }
+
     // Reuse rows only across local scroll updates. Dependencies read inside
     // the builder continue to update the row through SwiftUI observation.
     private struct ViewportRow: View, Equatable {
@@ -59,9 +81,12 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
             binding.wrappedValue.scrollTo(y: y)
         }
         #endif
-        let visible = layout.visibleEntries(in: renderBounds.minY..<renderBounds.maxY)
-        let items = layout.itemRange(in: visible)
-        let rows = layout.entries[visible].map { entry in
+        let bounds: Range<Double> = renderBounds.minY..<renderBounds.maxY
+        let visible = layout.visibleEntries(in: bounds)
+        let items = layout.itemRange(in: layout.visibleEntries(in: bounds, overscan: ClipboardHistoryLayout.prefetch))
+        let rows = layout.entries[visible].compactMap { entry -> RenderEntry? in
+            // The panel reserves the group gap but draws the time in its first row.
+            if !layout.management, case .batch = entry.id { return nil }
             if reuseSearchRows, isSearchingHistory, case .item = entry.id, let index = entry.itemIndex {
                 return RenderEntry(id: .result(index), entry: entry)
             }
@@ -72,20 +97,13 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
         let pages = items.isEmpty ? 0..<0 : (items.lowerBound / pageSize)..<((items.upperBound - 1) / pageSize + 1)
         ScrollView {
             VStack(spacing: 0) {
-                ZStack(alignment: .topLeading) {
+                DocumentLayout(rows: rows, height: layout.height) {
                     ForEach(rows) { element in
-                        let entry = element.entry
-                        ViewportRow(version: rowVersion, entry: entry, build: row)
+                        ViewportRow(version: rowVersion, entry: element.entry, build: row)
                             .equatable()
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .frame(height: entry.height)
-                            .padding(.horizontal, ClipboardHistoryLayout.inset)
-                            .offset(y: entry.y)
                     }
                 }
-                // Reserve the discovered index independently of loaded summary pages.
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .frame(height: layout.height, alignment: .topLeading)
                 if canLoadBroaderMatches {
                     footer()
                         .frame(height: ClipboardHistoryLayout.footerHeight)
@@ -95,8 +113,8 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
         .scrollPosition($position)
         .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in
             viewport = rect
-            // Keep half the overscan ahead of each edge. Selection and search
-            // expansion still use the exact visible rect, including small moves.
+            // Keep half the extra rows ahead of each edge between updates.
+            // Reveal and search expansion still use the exact visible rectangle.
             if rect.height != renderBounds.height || abs(rect.minY - renderBounds.minY) >= ClipboardHistoryLayout.overscan / 2 {
                 renderBounds = rect
             }

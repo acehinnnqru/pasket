@@ -193,24 +193,10 @@ struct HistoryManagementView: View {
                 if model.references.isEmpty {
                     ContentUnavailableView(model.loading ? "Loading history…" : "No matching items", systemImage: "clock")
                 } else {
-                    ClipboardHistoryViewport(layout: model.layout, selectedID: model.focus, revision: model.revision,
-                                             load: model.load, isSearchingHistory: !model.query.isEmpty,
-                                             footer: { EmptyView() }) { entry in
-                        switch entry.id {
-                        case .day(let date): TimelineDateHeading(date: date, now: context.date)
-                        case .batch(let time, let ids):
-                            HistoryBatchHeader(time: time, ids: ids, isMarked: model.checked.isSuperset(of: ids)) {
-                                model.toggleGroup(ids)
-                            }
-                        case .item(let id):
-                            cell(id).modifier(TimelineRail())
-                        case .images(let ids):
-                            HStack(spacing: 8) {
-                                ForEach(ids, id: \.self) { id in cell(id, tile: true) }
-                                ForEach(ids.count..<3, id: \.self) { _ in Color.clear }
-                            }
-                            .modifier(TimelineRail())
-                        }
+                    HistoryTimeline(layout: model.layout, now: context.date, focus: model.focus, marks: model.checked,
+                                    revision: model.revision, isSearchingHistory: !model.query.isEmpty,
+                                    load: model.load, toggle: model.toggleGroup, footer: { EmptyView() }) { id, tile in
+                        cell(id, tile: tile)
                     }
                 }
             }
@@ -220,9 +206,16 @@ struct HistoryManagementView: View {
     }
 
     @ViewBuilder
-    private func cell(_ id: UUID, tile: Bool = false) -> some View {
+    private func cell(_ id: UUID, tile: Bool) -> some View {
         if let item = model.summaries[id] {
-            ManagementRow(model: model, item: item, tile: tile)
+            let inputs = HistoryButtonInputs(commands: model.revision, item: item, selection: model.rowState(for: id),
+                                             tile: tile, query: model.query)
+            HistoryButtonContent(inputs: inputs, store: store, management: model) { label in
+                ManagementRow(model: model, label: label)
+            }
+            .equatable()
+        } else if model.failedHistoryIDs.contains(id) {
+            HistoryRowRetry { Task { await model.retry(id) } }
         } else {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity)
         }
@@ -244,16 +237,14 @@ struct HistoryManagementView: View {
 
 private struct ManagementRow: View {
     let model: HistoryManagement
-    let item: ClipboardItem
-    let tile: Bool
-    @State private var thumbnail: NSImage?
-    @State private var unavailable = false
+    let label: HistoryRow
 
     var body: some View {
-        let title = model.store.captureFilters.displayTitle(for: item)
-        let sourceDescription = model.store.syncPreferences.sourceDescription(for: item)
-        let checked = model.checked.contains(item.id)
-        let focused = model.focus == item.id
+        let item = label.item
+        let title = label.title
+        let sourceDescription = label.sourceDescription
+        let checked = label.isMarked
+        let tile = label.tile != nil
         let check = Toggle("Select \(title)", isOn: Binding(get: { checked }, set: { _ in
             let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
             model.select(item.id, extend: flags.contains(.shift), toggle: true)
@@ -263,10 +254,7 @@ private struct ManagementRow: View {
                 let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
                 model.select(item.id, extend: flags.contains(.shift), toggle: flags.contains(.command))
             } label: {
-                HistoryRow(item: item, title: title, sourceDescription: sourceDescription,
-                           isSelected: checked || focused, isFocused: focused,
-                           isMarked: checked, pasteFeedback: 0, number: nil, thumbnail: thumbnail,
-                           isUnavailable: unavailable, tile: tile ? .management : nil, query: model.query)
+                label
             }
             .buttonStyle(HistoryRowButtonStyle())
             .accessibilityLabel("\(title), \(sourceDescription)")
@@ -281,11 +269,6 @@ private struct ManagementRow: View {
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: item.copiedAt) {
-            guard item.hasImagePreview else { return }
-            thumbnail = try? await model.store.managementImage(item, thumbnail: true)
-            unavailable = thumbnail == nil
-        }
     }
 }
 
@@ -337,7 +320,7 @@ private struct ManagementPreview: View {
             item = current
             unavailable = current == nil
             if let current, current.hasImagePreview {
-                let preview = try? await store.managementImage(current, thumbnail: false)
+                let preview = try? await store.historyImage(current, thumbnail: false)
                 guard !Task.isCancelled else { return }
                 image = preview
                 unavailable = image == nil

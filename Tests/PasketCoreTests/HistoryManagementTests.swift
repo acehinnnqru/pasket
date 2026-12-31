@@ -25,6 +25,97 @@ struct HistoryManagementTests {
         try await test(store, directory)
     }
 
+    @Test func overlappingPageLoadsSurviveCancellationAndRespectRevisions() async {
+        let references = (0..<115).map { _ in ClipboardHistoryReference(id: UUID(), copiedAt: .now) }
+        let pages = HistoryPages()
+        var requests: [Range<Int>] = []
+        let revision = UUID()
+        @MainActor func load(_ range: Range<Int>, revision: UUID) async {
+            await pages.load(range, references: references, revision: revision, isLoaded: { _ in false }) { page in
+                requests.append(page.indices)
+                #expect(!Task.isCancelled)
+            }
+        }
+        let first = Task.immediate { await load(55..<65, revision: revision) }
+        first.cancel()
+        let duplicate = Task.immediate { await load(70..<80, revision: revision) }
+        let newer = Task.immediate { await load(90..<160, revision: UUID()) }
+        #expect(pages.isLoading)
+        await first.value
+        await duplicate.value
+        await newer.value
+        await pages.flush()
+        #expect(!pages.isLoading)
+        #expect(requests == [50..<100, 50..<100, 100..<115])
+    }
+
+    @Test func thumbnailReadsCoalesceAndEvictionProtectsTheFocusedItem() async {
+        let cache = HistoryThumbnails(capacity: 2)
+        var first = ClipboardItem.text("first", source: .unknown, at: .now)
+        let second = ClipboardItem.text("second", source: .unknown, at: .now)
+        let third = ClipboardItem.text("third", source: .unknown, at: .now)
+        let entry = cache.entry(for: first, keeping: nil)
+        let image = NSImage(size: NSSize(width: 20, height: 10))
+        var reads = 0
+        let request = Task.immediate { await cache.load(entry) { reads += 1; return image } }
+        await cache.load(entry) { reads += 1; return image }
+        await request.value
+        await cache.load(entry) { reads += 1; return image }
+        #expect(reads == 1)
+        #expect(cache[first.id] === image)
+        await cache.load(cache.entry(for: second, keeping: first.id)) { image }
+        await cache.load(cache.entry(for: third, keeping: first.id)) { image }
+        #expect(cache[first.id] === image)
+        #expect(cache[second.id] == nil)
+        #expect(cache[third.id] === image)
+        first.copiedAt.addTimeInterval(1)
+        #expect(cache.entry(for: first, keeping: nil) !== entry)
+        #expect(cache[first.id] == nil)
+        let pending = cache.entry(for: second, keeping: nil)
+        let stale = Task.immediate { await cache.load(pending) { image } }
+        cache.remove(second.id)
+        await stale.value
+        #expect(pending.image == nil)
+        #expect(cache[second.id] == nil)
+    }
+
+    @Test func managementLoadsOnlyTheTargetPageAndRetriesFailures() async throws {
+        let now = Date.now
+        let entries = (0..<211).map {
+            ClipboardItem.text("Note \($0)", source: .unknown, at: now.addingTimeInterval(-Double($0)))
+        }
+        try await withStore(entries) { store, directory in
+            let management = HistoryManagement(store: store)
+            await management.reload(management.request(at: .now))
+            let database = try ClipboardDatabase(url: directory.appending(path: "history.sqlite"))
+            let id = entries[158].id
+            try database.execute("UPDATE items SET summary = ? WHERE id = ?",
+                                 [.blob(Data("invalid".utf8)), .text(id.uuidString)])
+            await management.load(155..<156)
+            #expect(management.failedHistoryIDs == Set(entries[150..<200].map(\.id)))
+            #expect(management.summaries.count == 50)
+            try database.execute("UPDATE items SET summary = ? WHERE id = ?",
+                                 [.blob(try JSONEncoder().encode(entries[158])), .text(id.uuidString)])
+            management.error = nil
+            await management.retry(id)
+            #expect(management.failedHistoryIDs.isEmpty)
+            #expect(management.summaries.count == 100)
+            #expect(management.summaries[id]?.title == entries[158].title)
+            management.select(entries[49].id, toggle: true)
+            management.select(id, extend: true)
+            management.move(1)
+            #expect(management.focus == entries[159].id)
+            #expect(management.checked == Set(entries[49...158].map(\.id)))
+            #expect(management.rowState(for: id).marked)
+            #expect(!management.rowState(for: id).focused)
+            #expect(management.rowState(for: entries[159].id).focused)
+            #expect(!management.rowState(for: entries[159].id).marked)
+            #expect(store.items.count == 50)
+            #expect(store.selectedID == entries[0].id)
+            #expect(store.storageError == nil)
+        }
+    }
+
     @Test func timelinePreservesOrderThroughSearchExpansionAndPaging() async throws {
         let now = Date.now
         let entries = (0..<121).map { index in
@@ -111,7 +202,12 @@ struct HistoryManagementTests {
             management.filter = .images
             await management.reload(management.request(at: .now))
             #expect(management.references.first?.id == item.id)
-            #expect(try await store.managementImage(item, thumbnail: false) != nil)
+            #expect(try await store.historyImage(item, thumbnail: false) != nil)
+            let entry = management.thumbnails.entry(for: item, keeping: management.focus)
+            await management.loadThumbnail(for: item, entry: entry)
+            #expect(entry.image != nil)
+            #expect(management.thumbnails.entry(for: item, keeping: nil) === entry)
+            #expect(store.thumbnails[item.id] == nil)
             #expect(store.previewID == nil)
             management.toggleAll()
             let exported = await management.export(Array(management.checked), to: directory)

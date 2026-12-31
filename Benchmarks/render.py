@@ -92,7 +92,21 @@ def summarize(raw):
     return result
 
 
-def launch(count, seconds, app_only, gpu=False):
+def scroll_summary(samples):
+    scenes = {}
+    for name in ("timeline", "management"):
+        sample = samples[name]
+        times = sample["actionDurationsMS"]
+        callbacks = sample["callbacks"]
+        if (len(times) != len(callbacks) or len(times) < 3 or not sample["bodies"]["row"]
+                or not all(math.isfinite(t) and t >= 0 for t in times)):
+            raise ValueError(f"Invalid native scroll sample for {name}")
+        scenes[name] = dict(main_callbacks=cadence(callbacks, 1/120), update_ms=summary(times),
+                            total_update_ms=sum(times), body_evaluations=sample["bodies"], actions=len(times))
+    return dict(scenes=scenes)
+
+
+def launch(count, seconds, app_only, gpu=False, scroll_only=False):
     ticks = ctypes.CDLL(None).mach_absolute_time
     ticks.restype = ctypes.c_uint64
     with tempfile.TemporaryDirectory(prefix="pasket-bench-") as directory:
@@ -101,7 +115,7 @@ def launch(count, seconds, app_only, gpu=False):
         for mode in ("seed", "render"):
             env = dict(PASKET_BENCH_DIR=directory, PASKET_BENCH_MODE=mode, PASKET_BENCH_COUNT=str(count),
                        PASKET_BENCH_SAMPLES=str(seconds), PASKET_BENCH_APP_ONLY=str(int(app_only)),
-                       PASKET_BENCH_TICKS=str(ticks()))
+                       PASKET_BENCH_TICKS=str(ticks()), PASKET_BENCH_SCROLL_ONLY=str(int(scroll_only)))
             limit = 90 + 4 * seconds
             if gpu and mode == "render":
                 # The full system trace adds unrelated instruments and expensive finalization.
@@ -114,6 +128,8 @@ def launch(count, seconds, app_only, gpu=False):
             else:
                 subprocess.run([APP / "MacOS/pasket"], env=dict(os.environ, **env), check=True, timeout=limit)
         raw = json.loads((folder / "render.json").read_text())
+        if scroll_only:
+            return dict(summary=scroll_summary(raw), raw=raw)
         if raw["appOnly"] != app_only:
             raise ValueError("Unexpected render mode")
         if gpu:
@@ -147,6 +163,10 @@ def describe(result):
             if "broad_checks" in scene:
                 print(f"  Matcher calls per query (median)  broad {scene['broad_checks']['median']:g}, "
                       f"narrow {scene['narrow_checks']['median']:g}")
+    if "show_to_flush_ms" not in result["summary"]:
+        for name, scene in result["summary"]["scenes"].items():
+            print(f"{name} update P95 {fmt(scene['update_ms']['p95'])} ms, total {scene['total_update_ms']:.0f} ms")
+        return
     print("Reopen to flush (ms):", fmt(result["summary"]["show_to_flush_ms"]))
     print("First window frame (ms):", fmt(result["summary"]["first_window_frame_ms"]), flush=True)
 
@@ -157,15 +177,21 @@ def main():
     parser.add_argument("--seconds", type=int, default=6, help="minimum seconds per scenario")
     parser.add_argument("--gpu", action="store_true", help="repeat separately with the Instruments GPU trace")
     parser.add_argument("--app-only", action="store_true", help="use a 60 Hz main timer, no window frame capture")
+    parser.add_argument("--scroll-only", action="store_true", help="compare native scrolling in both windows on a 120 Hz timer")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if min(args.sizes) < 100 or len(set(args.sizes)) != len(args.sizes) or args.seconds < 1:
         parser.error("use unique sizes of at least 100 and a positive duration")
+    if args.scroll_only:
+        if args.gpu:
+            parser.error("--scroll-only measures main-thread work only")
+        args.app_only = True
     if not args.app_only:
         cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
         if cg.CGDisplayIsAsleep(cg.CGMainDisplayID()) or not cg.CGDisplayIsActive(cg.CGMainDisplayID()):
             parser.error("Wake the display and unlock the Mac, or use --app-only for main-thread diagnostics")
-    path = args.output or ROOT / ".build" / ("render-app.json" if args.app_only else "render.json")
+    filename = "scroll.json" if args.scroll_only else "render-app.json" if args.app_only else "render.json"
+    path = args.output or ROOT / ".build" / filename
     path.parent.mkdir(parents=True, exist_ok=True)
     focus = "The benchmark takes keyboard focus." if not args.app_only else "App-only diagnostics."
     print(f"Building unsigned Release. {focus}", flush=True)
@@ -174,10 +200,10 @@ def main():
                   date=datetime.datetime.now().astimezone().isoformat(), seconds=args.seconds,
                   cpu=output("sysctl", "-n", "machdep.cpu.brand_string"),
                   macOS=output("sw_vers", "-productVersion"), xcode=output("xcodebuild", "-version"),
-                  mode="app-only" if args.app_only else "display", results={})
+                  mode="scroll" if args.scroll_only else "app-only" if args.app_only else "display", results={})
     for count in args.sizes:
         print(f"{count:,} items, {report['mode']}", flush=True)
-        result = launch(count, args.seconds, args.app_only)
+        result = launch(count, args.seconds, args.app_only, scroll_only=args.scroll_only)
         report["results"][count] = result
         describe(result)
         path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")

@@ -818,7 +818,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var historyList: some View {
-        let loaded = Dictionary(uniqueKeysWithValues: store.filteredItems.map { ($0.id, $0) })
+        let loaded = store.historySummaries
         let query = store.resultQuery
         let marked = store.markedIDs
         let numbers = pastePositions(for: marked)
@@ -849,36 +849,12 @@ struct ContentView: View {
                 }
             } else {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    let rows = store.historyLayout()
-                    ClipboardHistoryViewport(layout: rows,
-                                             selectedID: store.selectedID, revision: revision, load: load,
-                                             isSearchingHistory: !query.isEmpty,
-                                             reuseSearchRows: true,
-                                             canLoadBroaderMatches: store.canLoadBroaderMatches,
-                                             isLoadingBroaderMatches: store.isLoadingBroaderMatches,
-                                             loadBroaderMatches: { await store.loadBroaderMatches() },
-                                             footer: { broaderMatchesButton }) { entry in
-                        switch entry.id {
-                        case .day(let date):
-                            TimelineDateHeading(date: date, now: context.date)
-                        case .batch:
-                            // The panel puts group actions in the first row's time gutter.
-                            Color.clear.accessibilityHidden(true)
-                        case .images(let ids):
-                            HStack(spacing: 8) {
-                                ForEach(ids, id: \.self) { id in
-                                    historyCell(id: id, item: loaded[id], number: nil, order: numbers[id], query: query, tile: true)
-                                        .frame(width: 115)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .modifier(TimelineStamp(entry: entry, layout: rows, marks: marked,
-                                                        focus: store.selectedID, toggle: toggleMarks))
-                        case .item(let id):
-                            historyCell(id: id, item: loaded[id], number: nil, order: numbers[id], query: query)
-                                .modifier(TimelineStamp(entry: entry, layout: rows, marks: marked,
-                                                        focus: store.selectedID, toggle: toggleMarks))
-                        }
+                    HistoryTimeline(layout: store.historyLayout(), now: context.date, focus: store.selectedID,
+                                    marks: marked, revision: revision, isSearchingHistory: !query.isEmpty,
+                                    load: load, toggle: toggleMarks, canExpand: store.canLoadBroaderMatches,
+                                    expanding: store.isLoadingBroaderMatches, expand: { await store.loadBroaderMatches() },
+                                    footer: { broaderMatchesButton }) { id, tile in
+                        historyCell(id: id, item: loaded[id], number: nil, order: numbers[id], query: query, tile: tile)
                     }
                 }
             }
@@ -938,18 +914,12 @@ struct ContentView: View {
             let state = store.selection.rowState(for: id)
             let inputs = HistoryButtonInputs(commands: commandVersion, item: item, selection: state,
                                              number: number, tile: tile, feedback: pasteFeedback, query: query)
-            HistoryButtonContent(inputs: inputs) {
-                historyButton(inputs)
+            HistoryButtonContent(inputs: inputs, store: store) { label in
+                historyButton(inputs, label: label)
             }
             .equatable()
         } else if store.failedHistoryIDs.contains(id) {
-            Button { retryHistoryRow(id) } label: {
-                HStack(spacing: 6) {
-                    Text("Retry loading history")
-                    if let number { ShortcutKeycap(key: number) }
-                }
-            }
-            .buttonStyle(PasketButtonStyle())
+            HistoryRowRetry(number: number) { retryHistoryRow(id) }
         } else {
             HStack(spacing: 9) {
                 ProgressView().controlSize(.small).frame(width: 30, height: 30)
@@ -963,10 +933,7 @@ struct ContentView: View {
     }
 
     private func retryHistoryRow(_ id: UUID) {
-        Task {
-            guard let index = store.historyReferences.firstIndex(where: { $0.id == id }) else { return }
-            await store.loadHistory(in: index..<(index + 1))
-        }
+        Task { await store.retryHistoryRow(id) }
     }
 
     private var historyClickModifiers: NSEvent.ModifierFlags {
@@ -977,26 +944,17 @@ struct ContentView: View {
         return NSEvent.modifierFlags
     }
 
-    private func historyButton(_ inputs: HistoryButtonInputs) -> some View {
-        #if PASKET_BENCHMARK
-        RenderProbe.active?.buttonBuilds += 1
-        #endif
+    private func historyButton(_ inputs: HistoryButtonInputs, label: HistoryRow) -> some View {
         let item = inputs.item
         let selection = inputs.selection
         let number = inputs.number
-        let title = store.captureFilters.displayTitle(for: item)
-        let sourceDescription = store.syncPreferences.sourceDescription(for: item)
         return Button {
             let flags = historyClickModifiers
             store.select(item.id, command: flags.contains(.command), shift: flags.contains(.shift))
             previewFocus()
             restoreSearchFocus()
         } label: {
-            HistoryRow(item: item, title: title, sourceDescription: sourceDescription, isSelected: selection.selected,
-                       isFocused: selection.focused, isMarked: selection.marked,
-                       pasteFeedback: inputs.feedback, number: number, thumbnail: store.thumbnails[item.id],
-                       isUnavailable: store.unavailableItems.contains(item.id),
-                       tile: inputs.tile ? .timeline : nil, query: inputs.query)
+            label
         }
         .buttonStyle(HistoryRowButtonStyle())
         .focusable(false)
@@ -1006,10 +964,9 @@ struct ContentView: View {
             restoreSearchFocus()
             copySelection()
         })
-        .accessibilityLabel("\(title), \(item.kind.title), from \(sourceDescription)")
+        .accessibilityLabel("\(label.title), \(item.kind.title), from \(label.sourceDescription)")
         .accessibilityHint("Press \(number ?? "") to select this item", isEnabled: number != nil)
         .accessibilityAddTraits(selection.selected ? .isSelected : [])
-        .task(id: identity(of: item)) { await store.loadThumbnail(for: item) }
         .contextMenu {
             let ids = selection.selected ? store.selectedIDs : [item.id]
             if ids.count == 1, let image = imageToSave(for: item) {
@@ -2178,27 +2135,6 @@ private struct ClipboardMoreActionsMenu: View {
         }
         self.highlightedAction = actions[(current + offset + actions.count) % actions.count]
     }
-}
-
-private nonisolated struct HistoryButtonInputs: Equatable {
-    let commands: UUID
-    let item: ClipboardItem
-    let selection: ClipboardSelection.RowState
-    let number: String?
-    let tile: Bool
-    let feedback: Int
-    let query: String
-}
-
-// Selection and the published query enter together. Masking, thumbnail
-// and availability changes remain observable inside the button builder.
-private struct HistoryButtonContent<Content: View>: View, Equatable {
-    let inputs: HistoryButtonInputs
-    @ViewBuilder let content: () -> Content
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.inputs == rhs.inputs }
-
-    var body: some View { content() }
 }
 
 struct HistoryRowButtonStyle: ButtonStyle {

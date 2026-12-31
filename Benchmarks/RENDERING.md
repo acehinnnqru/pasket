@@ -27,6 +27,23 @@ environment details and summaries to `.build/render.json`. The optional
 Keep modes, sizes and durations consistent when comparing revisions. Use
 `--seconds 12` or longer if the default run has too few frames for P99.
 
+## Comparing Timeline and Management
+
+Run `python3 Benchmarks/render.py --scroll-only` for an isolated comparison of
+both scroll views. Use `--sizes 2026 --seconds 6` for one fixture. This mode
+writes `.build/scroll.json` and leaves keyboard focus alone. Run it separately
+from GPU tracing.
+
+The driver moves each native clip view at 2,400 points per second, reversing
+at a depth of 3,200 points. A 120 Hz main-queue timer drives both windows.
+The main callback statistics measure the timer cadence. A long interval
+lasts at least 12.5 ms. `update_ms` covers each scroll request through
+`displayIfNeeded()` and the Core Animation transaction flush.
+`total_update_ms` sums that synchronous work over the scene. Compare equal
+durations and check the number of callbacks as well as the P95. Background
+work and work between callbacks fall outside that sum. This mode provides
+no window FPS or displayed frame counts.
+
 ## What the app does
 
 - **Scroll.** Move the real SwiftUI scroll position at 2,400 points per
@@ -103,6 +120,27 @@ are retained. No screen images, user history or video are written to disk.
   Callback gaps describe main-thread availability under this workload.
   Window FPS, displayed-frame drops and first visible frame time are
   unavailable. The app still creates windows and runs SwiftUI.
+
+## Shared timeline scrolling on December 31, 2026
+
+Compared `3e1b7b5` plus the scroll driver with the shared timeline using
+`python3 Benchmarks/render.py --scroll-only --seconds 6`. Each size ran
+once per unsigned Release build on an Apple M1 Max with macOS 27.3.1
+and Xcode 27.1. Long gaps are main-queue callback intervals of at least
+12.5 ms. Each cell shows the baseline followed by the shared implementation.
+
+| Items | Window | Callbacks | Update P95 (ms) | Long gaps | Total update (ms) |
+|---:|---|---:|---:|---:|---:|
+| 2,026 | Timeline | 714 → 720 | 12.99 → 9.91 | 12.48% → 0.56% | 2,246 → 2,271 |
+| 2,026 | Management | 686 → 719 | 15.97 → 11.60 | 17.37% → 2.09% | 2,744 → 2,736 |
+| 10,000 | Timeline | 719 → 721 | 13.32 → 9.87 | 14.21% → 0.56% | 2,287 → 2,249 |
+| 10,000 | Management | 696 → 720 | 15.78 → 11.59 | 17.12% → 1.67% | 2,708 → 2,728 |
+
+At 10,000 items the viewport updated 181 times in Timeline and 180 times in
+Management, up from 121 and 123. Update P95 fell by about 26% in both windows.
+Total synchronous work stayed within 2% of the baseline across both sizes.
+These results cover the mixed fixture with two images. They do not measure
+displayed frames or sustained scrolling through an image library.
 
 ## Search switching on December 30, 2026
 

@@ -548,20 +548,25 @@ index of IDs, dates and image-preview flags for all matches and 50 summaries, wi
 500 characters of text per row. Timeline builds its groups in memory. A read-only aggregate
 of the existing kind, image and source columns supplies filter counts.
 `ClipboardHistoryLayout` reserves the complete document height, including date headers, before
-further summaries load. The view creates only rows near the viewport, with equal-sized placeholders
-for unloaded items. It keeps 200 points of extra rows on each side and recenters that range
-after scrolling 100 points or changing height. Keyboard reveal and search expansion always
-use the exact visible bounds. Rows shared by successive ranges reuse their views until the
+further summaries load. Timeline and Management share `HistoryTimeline` and a viewport layout
+that places each row at its indexed position. The view reserves an extra 132 points (one
+Management image strip) on each side and recenters after scrolling 66 points or changing height.
+It requests pages covering an extra 264 points on either side to reduce placeholder
+updates when crossing page boundaries. Keyboard reveal and search expansion use the exact
+visible bounds. Rows shared by successive ranges reuse their views until the
 parent supplies a new row builder or an observed value changes. Pending hover requests update
 the preview delay separately from the displayed panel.
 Each history button receives its own focus, selection and mark state. SwiftUI can reuse
 unaffected buttons when focus moves. Changes to the item, password masking, availability,
-thumbnails and query still update their rows.
+thumbnails and query still update their rows. Each window keeps its own selection, scroll position,
+page requests and cache of up to 32 recent thumbnails. Requests for the same thumbnail share
+one decode. The row observes its own image so loading a thumbnail leaves other buttons alone.
 During a Timeline search, the viewport can reuse a text row at the same result index.
 Commands, thumbnails and accessibility labels use the current item's identity. Image strips,
 date headings and Management rows keep their original identities.
 Dragging the native scrollbar to an unloaded position reads the corresponding
-50-item pages directly; it does not read every earlier page or expand the document as data arrives.
+50-item pages directly by ID. This avoids repeating the search and aggregate queries or
+reading intervening pages. The document keeps its original height as summaries arrive.
 Concurrent requests for the same page share one read, cancelled viewport tasks do not cancel that
 shared read, and results from obsolete queries or writes are discarded. Failed rows offer Retry.
 Selection caches the ordered IDs, offsets and loaded IDs until summaries or result references
@@ -735,6 +740,10 @@ five fresh launches per history size and twenty samples per warm workload. The
 benchmark opens real windows and takes keyboard focus. See the
 [benchmark guide](../Benchmarks/README.md) for the fixtures, measurement boundaries,
 shorter runs and interpretation of the JSON results.
+
+Run `python3 Benchmarks/render.py --scroll-only` to compare native scrolling in Timeline
+and Management with the same input rate and synthetic data. This measures main-thread
+work without taking keyboard focus or capturing screen frames.
 
 Run `python3 Benchmarks/render.py --gpu` separately for Timeline scrolling, arrow
 navigation, search changes and image preview switching. Keep the Mac unlocked and

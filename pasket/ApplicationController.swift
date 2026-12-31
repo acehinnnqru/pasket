@@ -626,7 +626,14 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             window.setFrameAutosaveName("PasketManagement")
             managementWindow = window
         }
-        if let window = managementWindow { bringWindowToFront(window) }
+        guard let window = managementWindow else { return }
+        #if PASKET_BENCHMARK
+        if RenderProbe.active?.appOnly == true {
+            window.orderBack(nil)
+            return
+        }
+        #endif
+        bringWindowToFront(window)
     }
 
     func showStatistics() {

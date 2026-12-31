@@ -6,6 +6,42 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct ClipboardHistoryViewportTests {
+    @Test(arguments: [false, true])
+    func documentPlacesRowsAndImageStripsAtTheirIndexedPositions(management: Bool) async throws {
+        _ = NSApplication.shared
+        let model = ViewportFixture()
+        model.management = management
+        let now = Date.now
+        model.references = (0..<100).map {
+            ClipboardHistoryReference(id: UUID(), copiedAt: now.addingTimeInterval(-Double($0 / 5 * 120)),
+                                      hasImagePreview: (1...3).contains($0 % 5))
+        }
+        let hosting = NSHostingView(rootView: ViewportFixtureView(model: model))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = hosting
+        await settle(hosting)
+        let scroll = try #require(findScrollView(in: hosting))
+        for offset in [0.0, 1_200.0] {
+            scroll.contentView.scroll(to: CGPoint(x: 0, y: offset))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            await settle(hosting)
+            let layout = model.layout
+            let rect = scroll.documentVisibleRect
+            let visible = layout.visibleEntries(in: rect.minY..<rect.maxY, overscan: 0)
+            for entry in layout.entries[visible] {
+                if case .batch = entry.id, !management { continue }
+                let frame = try #require(model.frames[entry.id])
+                #expect(abs(frame.minY - (entry.y - rect.minY)) < 1)
+                #expect(abs(frame.height - entry.height) < 1)
+                #expect(abs(frame.minX - ClipboardHistoryLayout.inset) < 1)
+                #expect(abs(frame.width + 2 * ClipboardHistoryLayout.inset - rect.width) < 1)
+            }
+        }
+    }
+
     @Test func searchReusesTextRowSlotsAndRebindsTheirItems() async throws {
         _ = NSApplication.shared
         let model = ViewportFixture()
@@ -141,7 +177,9 @@ struct ClipboardHistoryViewportTests {
 
 @MainActor @Observable private final class ViewportFixture {
     var references = (0..<1000).map { _ in ClipboardHistoryReference(id: UUID(), copiedAt: .now) }
-    var layout: ClipboardHistoryLayout { ClipboardHistoryLayout(references) }
+    var management = false
+    var layout: ClipboardHistoryLayout { ClipboardHistoryLayout(references, management: management) }
+    @ObservationIgnored var frames: [ClipboardHistoryLayout.Entry.ID: CGRect] = [:]
     let revision = UUID()
     var selectedID: UUID?
     var loaded = false
@@ -172,7 +210,12 @@ private struct ViewportFixtureView: View {
                                  loadBroaderMatches: { model.expansions += 1 },
                                  footer: { Text("Find broader matches") }) { entry in
             FixtureRow(entry: entry, model: model, suffix: suffix)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("viewport")) } action: {
+                    model.frames[entry.id] = $0
+                }
         }
+        .coordinateSpace(name: "viewport")
     }
 }
 

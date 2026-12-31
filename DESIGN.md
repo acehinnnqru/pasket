@@ -255,6 +255,11 @@ and preserve selection, hover, focus, keyboard navigation and accessible labels.
   380-by-222 content area, 12-point padding and a 160-point type column to fit
   all six options with keycaps alongside a scrollable source list. Cap the trigger
   label at 168 points so a long app name leaves space for search.
+  Keep the two column headings visible while apps scroll. In Normal mode, place
+  **t** and **a** keycaps beside the headings. Use the 22-point keycap height
+  for both headings so the rows stay aligned even when a shortcut is unavailable.
+  Give the keyboard target the history row's accent outline to distinguish it
+  from the two applied filters, which keep their active button styling.
 - Timeline keeps the date headers, time gutter and image strips during search.
   Use a 22-point first day header and 32 points for later days, with a thin rule.
   Reserve 96 points for a localized time and a 7-point marker. Center the line under

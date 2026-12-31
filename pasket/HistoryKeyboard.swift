@@ -27,6 +27,43 @@ enum HistoryKeyboardMode {
     }
 }
 
+enum HistoryFilterShortcut: Equatable {
+    case types, apps, select(ClipboardFilter)
+
+    static let all: [Self] = [.types, .apps] + ClipboardFilter.allCases.map(Self.select)
+
+    // Like menu numbers, these keys are local to the filter. Custom movement keys take priority.
+    func key(in map: HistoryKeymap) -> String? {
+        let key: String
+        switch self {
+        case .types: key = "t"
+        case .apps: key = "a"
+        case .select(let type):
+            guard let index = ClipboardFilter.allCases.firstIndex(of: type) else { return nil }
+            key = String(index + 1)
+        }
+        guard !map.reserved.contains(key), key != map[.down], key != map[.up] else { return nil }
+        return key
+    }
+}
+
+enum HistoryFilterChoice: Hashable {
+    case type(ClipboardFilter)
+    case app(HistorySourceKey?)
+
+    func moved(by offset: Int, sources: [HistoryFacets.Source], withinColumn: Bool) -> Self {
+        let types = ClipboardFilter.allCases.map(Self.type)
+        let apps: [Self] = [.app(nil)] + sources.map { .app($0.id) }
+        let options: [Self]
+        switch self {
+        case .type: options = withinColumn ? types : types + apps
+        case .app: options = withinColumn ? apps : types + apps
+        }
+        let index = options.firstIndex(of: self) ?? 0
+        return options[(index + offset + options.count) % options.count]
+    }
+}
+
 // Identifiers stay stable across key changes and are used for preference storage.
 nonisolated enum HistoryCommand: String, CaseIterable {
     case insert, down, up, halfPageDown, halfPageUp, numbers
@@ -43,8 +80,8 @@ nonisolated enum HistoryCommand: String, CaseIterable {
         case .halfPageDown: ("Move down four rows", "⌃D")
         case .halfPageUp: ("Move up four rows", "⌃U")
         case .numbers: ("Select a visible row", "1–9")
-        case .filter: ("Filter by type", "f")
-        case .resetFilter: ("Reset type filter", "r")
+        case .filter: ("Filter by type or app", "f")
+        case .resetFilter: ("Reset filters", "r")
         case .options: ("Open Options", "o")
         case .more: ("Open More", "m")
         case .collection: ("Pause or resume collection", "c")

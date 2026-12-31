@@ -142,6 +142,46 @@ struct HistoryKeyboardTests {
         #expect(HistoryKeymap(saved: map.overrides) == map)
     }
 
+    @Test func filterShortcutsAreLocalAndRespectMovementBindings() throws {
+        var map = HistoryKeymap()
+        let shortcuts = HistoryFilterShortcut.all
+        #expect(shortcuts.first { $0.key(in: map) == "a" } == .apps)
+        #expect(shortcuts.first { $0.key(in: map) == "t" } == .types)
+        #expect(HistoryKeyboardMode.normal.command(for: try event(kVK_ANSI_A, "a")) == .noticeAction)
+        #expect(HistoryKeyboardMode.normal.command(for: try event(kVK_ANSI_T, "t")) == .dismissNotice)
+
+        try map.assign("⌃1–9", to: .numbers)
+        for (index, filter) in ClipboardFilter.allCases.enumerated() {
+            #expect(shortcuts.first { $0.key(in: map) == String(index + 1) } == .select(filter))
+        }
+        try map.assign("a", to: .down)
+        #expect(map.hint(.down) == "a")
+        #expect(HistoryFilterShortcut.apps.key(in: map) == nil)
+        map.reserved = ["t"]
+        #expect(HistoryFilterShortcut.types.key(in: map) == nil)
+    }
+
+    @Test func vimFilterMovementWrapsWithinEachColumn() {
+        let apps = [
+            HistoryFacets.Source(id: .bundle("com.apple.Notes"), name: "Notes", count: 3),
+            HistoryFacets.Source(id: .name("Editor"), name: "Editor", count: 1)
+        ]
+        func move(_ choice: HistoryFilterChoice, _ offset: Int) -> HistoryFilterChoice {
+            choice.moved(by: offset, sources: apps, withinColumn: true)
+        }
+        #expect(move(.app(nil), 1) == .app(apps[0].id))
+        #expect(move(.app(apps[0].id), 1) == .app(apps[1].id))
+        #expect(move(.app(apps[1].id), 1) == .app(nil))
+        #expect(move(.app(nil), -1) == .app(apps[1].id))
+        #expect(move(.type(.all), -1) == .type(.emails))
+        #expect(move(.type(.emails), 1) == .type(.all))
+        #expect(HistoryFilterChoice.app(nil).moved(by: -1, sources: [], withinColumn: true) == .app(nil))
+
+        // Standard arrow navigation still traverses the full menu.
+        #expect(HistoryFilterChoice.type(.emails).moved(by: 1, sources: apps, withinColumn: false) == .app(nil))
+        #expect(HistoryFilterChoice.app(nil).moved(by: -1, sources: apps, withinColumn: false) == .type(.emails))
+    }
+
     @Test func controlNumbersFollowVisibleRowsWithoutStealingOtherShortcuts() throws {
         let ids = (0..<5).map { _ in UUID() }
         var map = HistoryKeymap()

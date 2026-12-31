@@ -354,6 +354,7 @@ struct ContentView: View {
         timelinePreview.cancelAutomatic()
         previewTextSelection = nil
         editingPresentation = store.presentationID
+        restoreSearchFocus()
     }
 
     private func endSearch() {
@@ -439,6 +440,9 @@ struct ContentView: View {
         case .numbers, .pin, .saveImage, .deleteUnavailable, .clearHistory, .settings, .background, .roundedCorners, .back:
             return false // Handled by numbered rows or the focused menu.
         }
+        // Two keystrokes can arrive in one frame. Install the field editor or the
+        // menu's key monitor before AppKit dispatches the next one.
+        if command == .insert || isMenuPresented { event.window?.contentView?.layoutSubtreeIfNeeded() }
         return true
     }
 
@@ -664,9 +668,6 @@ struct ContentView: View {
                 .onKeyPress(.upArrow) {
                     navigate(by: -1)
                     return .handled
-                }
-                .onAppear {
-                    if keyboardMode == .insert { searchFocused = true }
                 }
             if keyboardMode == .insert {
                 Button(action: endSearch) {

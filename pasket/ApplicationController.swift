@@ -99,6 +99,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private(set) var isRelaunchRequested = false
 
     private var panel: ClipboardPanel?
+    private var panelFocus: HistoryPanelFocus?
     private lazy var historyWindows = HistoryWindows(appearance: appearance, accentColor: accentColor)
     private var pins: [UUID: ClipboardPinPanel] = [:]
     private var settingsWindow: NSWindow?
@@ -279,10 +280,17 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             // Let the nonactivating panel borrow keyboard focus without deactivating the editor.
             #if PASKET_BENCHMARK
             // App-only diagnostics drive selection directly and need no keyboard focus.
-            panel.present(takingFocus: RenderProbe.active?.appOnly != true, reduceMotion: reduceMotion)
+            let takeFocus = RenderProbe.active?.appOnly != true
             #else
-            panel.present(takingFocus: true, reduceMotion: reduceMotion)
+            let takeFocus = true
             #endif
+            if takeFocus {
+                panelFocus = HistoryPanelFocus(panel: panel, sourceApplication: previousApplication) { [weak self] in
+                    guard let self, imageSavePanel == nil else { return }
+                    hidePanel(restorePreviousApplication: false)
+                }
+            }
+            panel.present(takingFocus: takeFocus, reduceMotion: reduceMotion)
             // Register the Normal mode key monitor before dispatching the first key.
             if newPanel && shortcuts.vimModeEnabled { panel.contentView?.layoutSubtreeIfNeeded() }
         }
@@ -301,6 +309,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         guard !isHidingPanel else { return }
         isHidingPanel = true
         defer { isHidingPanel = false }
+        panelFocus = nil
         imageSavePanel?.cancel(nil)
         pasteController.cancel()
         let applicationToRestore = previousApplication
@@ -810,14 +819,6 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         guard let panel, panel.isVisible, !panel.isOnActiveSpace else { return }
         // Changing Spaces need not resign the panel's borrowed keyboard focus.
         hidePanel(restorePreviousApplication: false)
-    }
-
-    func windowDidResignKey(_ notification: Notification) {
-        if !isHidingPanel, imageSavePanel == nil, let window = notification.object as? NSWindow,
-           window === panel, window.isVisible,
-           window.attachedSheet == nil {
-            hidePanel(restorePreviousApplication: false)
-        }
     }
 
     func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {

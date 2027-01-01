@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan sequential alpha, beta, rc, and stable releases from repository tags."""
+"""Plan sequential test and stable releases from repository tags."""
 
 import argparse
 from dataclasses import dataclass
@@ -10,17 +10,23 @@ import subprocess
 
 
 PROJECT = Path("pasket.xcodeproj/project.pbxproj")
-CHANNELS = ("alpha", "beta", "rc", "stable")
+CHANNELS = ("test", "stable")
+# Keep retired stages in sort order so existing tags can be validated and retried.
+STAGES = ("alpha", "beta", "rc", *CHANNELS)
 NUMBER = r"(0|[1-9][0-9]*)"
 VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}")
-TAG = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}(?:-(alpha|beta|rc)\.([1-9][0-9]*))?")
+TAG = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}(?:-({'|'.join(STAGES[:-1])})\.([1-9][0-9]*))?")
 
 
 @dataclass(frozen=True, order=True)
 class ReleaseVersion:
     base: tuple[int, int, int]
-    stage: int = 3
+    stage: int = STAGES.index("stable")
     number: int = 0
+
+    @property
+    def channel(self):
+        return STAGES[self.stage]
 
     @property
     def version(self):
@@ -28,7 +34,7 @@ class ReleaseVersion:
 
     @property
     def label(self):
-        suffix = "" if self.stage == 3 else f"-{CHANNELS[self.stage]}.{self.number}"
+        suffix = "" if self.channel == "stable" else f"-{self.channel}.{self.number}"
         return self.version + suffix
 
     @property
@@ -45,9 +51,9 @@ class ReleaseRecord:
 def parse_tag(tag):
     match = TAG.fullmatch(tag)
     if not match:
-        raise ValueError(f"Invalid release tag {tag!r}. Use v1.0.0 or v1.0.0-alpha.1/beta.1/rc.1.")
+        raise ValueError(f"Invalid release tag {tag!r}. Use v1.0.0 or v1.0.0-test.1.")
     base = tuple(map(int, match.group(1, 2, 3)))
-    return ReleaseVersion(base, CHANNELS.index(match[4]) if match[4] else 3, int(match[5] or 0))
+    return ReleaseVersion(base, STAGES.index(match[4] or "stable"), int(match[5] or 0))
 
 
 def setting_pattern(name):
@@ -83,43 +89,42 @@ def validate_history(history):
     for record in history:
         current = record.release
         if previous is None:
-            if current.stage != 3 and current.number != 1:
+            if current.channel != "stable" and current.number != 1:
                 raise ValueError("The first prerelease must start at sequence 1.")
         else:
             before = previous.release
             if record.build != previous.build + 1:
                 raise ValueError(f"Build number for {current.tag} must follow {previous.build} by one.")
-            if before.stage == 3:
+            if before.channel == "stable":
                 if current.base not in {next_base(before.base, kind) for kind in ("patch", "minor", "major")}:
                     raise ValueError(f"{current.tag} must start the next patch, minor, or major version after {before.tag}.")
-                if current.stage != 3 and current.number != 1:
+                if current.channel != "stable" and current.number != 1:
                     raise ValueError("A new prerelease cycle must start at sequence 1.")
             else:
                 if current.base != before.base or current.stage < before.stage:
                     raise ValueError(f"Finish {before.version} in stage order before starting another version.")
-                expected = before.number + 1 if current.stage == before.stage else (0 if current.stage == 3 else 1)
+                expected = before.number + 1 if current.stage == before.stage else (0 if current.channel == "stable" else 1)
                 if current.number != expected:
                     raise ValueError(f"Unexpected prerelease sequence for {current.tag}; expected {expected}.")
         previous = record
 
 
 def bump_versions(source, kind, channel, history):
+    if channel not in CHANNELS:
+        raise ValueError("Choose test or stable for new releases.")
     validate_history(history)
     version, build = read_versions(source)
     base = tuple(map(int, version.split(".")))
-    stage = CHANNELS.index(channel)
-    number = 0 if stage == 3 else 1
+    number = 0 if channel == "stable" else 1
     if history:
         previous = history[-1]
         if (version, build) != (previous.release.version, previous.build):
             raise ValueError("Project version/build must match the latest release tag before bumping.")
-        if previous.release.stage == 3:
+        if previous.release.channel == "stable":
             base = next_base(base, kind)
-        elif stage < previous.release.stage:
-            raise ValueError(f"Cannot move from {CHANNELS[previous.release.stage]} back to {channel}.")
-        elif stage == previous.release.stage:
+        elif channel == previous.release.channel:
             number = previous.release.number + 1
-    release = ReleaseVersion(base, stage, number)
+    release = ReleaseVersion(base, STAGES.index(channel), number)
     record = ReleaseRecord(release, build + 1)
     validate_history([*history, record])
     for name, value in (("MARKETING_VERSION", release.version), ("CURRENT_PROJECT_VERSION", str(record.build))):
@@ -133,6 +138,8 @@ def check_tag(source, tag, history):
     if release.version != version:
         raise ValueError(f"Release tag {tag!r} must match the project version v{version}.")
     existing = next((record for record in history if record.release == release), None)
+    if existing is None and release.channel not in CHANNELS:
+        raise ValueError("Choose test or stable for new releases.")
     if existing is not None and existing.build != build:
         raise ValueError("Project build number does not match the tagged release.")
     if existing is None and any(record.release > release for record in history):
@@ -171,7 +178,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("read", "bump", "check"))
     parser.add_argument("value", nargs="?")
-    parser.add_argument("--channel", choices=CHANNELS, default="stable")
+    parser.add_argument("--channel", choices=CHANNELS, default="test")
     parser.add_argument("--project", type=Path, default=PROJECT)
     parser.add_argument("--github-output", type=Path)
     args = parser.parse_args()

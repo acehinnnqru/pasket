@@ -5,17 +5,15 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Release stage (continue the current cycle or start a new one)
+        description: Release channel (stable can be published directly or after testing)
         type: choice
         required: true
-        default: alpha
+        default: test
         options:
-          - alpha
-          - beta
-          - rc
+          - test
           - stable
       bump:
-        description: Version increment after a stable release (ignored within a prerelease cycle)
+        description: Version increment after a stable release (ignored during a test cycle)
         type: choice
         required: true
         default: patch

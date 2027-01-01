@@ -1,28 +1,29 @@
 #if PASKET_DIRECT || SWIFT_PACKAGE
 import Foundation
 
-/// The first direct install selects a channel. Installing a stable update must
-/// not silently unsubscribe someone who was following the beta channel.
+/// Only the first direct install picks a default. Stable updates keep the user's choice.
 struct UpdateChannel {
-    private static let key = "includeBetaUpdates"
+    private static let key = "includeTestUpdates"
     private let defaults: UserDefaults
-    private(set) var includesBeta: Bool
+    private(set) var includesTestUpdates: Bool
 
     init(defaults: UserDefaults = .standard, release: String) {
         self.defaults = defaults
         if let saved = defaults.object(forKey: Self.key) as? Bool {
-            includesBeta = saved
+            includesTestUpdates = saved
         } else {
-            includesBeta = release.contains("-beta.") || release.contains("-rc.")
-            defaults.set(includesBeta, forKey: Self.key)
+            // Carry forward both opt-ins and opt-outs from the former beta channel.
+            includesTestUpdates = defaults.object(forKey: "includeBetaUpdates") as? Bool
+                ?? (release.contains("-test.") || release.contains("-beta.") || release.contains("-rc."))
+            defaults.set(includesTestUpdates, forKey: Self.key)
         }
     }
 
     // Sparkle always includes the untagged stable channel.
-    var allowedChannels: Set<String> { includesBeta ? ["beta"] : [] }
+    var allowedChannels: Set<String> { includesTestUpdates ? ["test"] : [] }
 
-    mutating func setIncludesBeta(_ enabled: Bool) {
-        includesBeta = enabled
+    mutating func setIncludesTestUpdates(_ enabled: Bool) {
+        includesTestUpdates = enabled
         defaults.set(enabled, forKey: Self.key)
     }
 }
@@ -76,9 +77,9 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate {
         updater.automaticallyDownloadsUpdates = enabled
     }
 
-    func setIncludesBeta(_ enabled: Bool) {
-        guard !sessionInProgress, channel.includesBeta != enabled else { return }
-        channel.setIncludesBeta(enabled)
+    func setIncludesTestUpdates(_ enabled: Bool) {
+        guard !sessionInProgress, channel.includesTestUpdates != enabled else { return }
+        channel.setIncludesTestUpdates(enabled)
         updater.resetUpdateCycle()
     }
 

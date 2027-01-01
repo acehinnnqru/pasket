@@ -125,7 +125,7 @@ enum SettingsItem: String, CaseIterable {
         case .filter: "memory reset types minute seconds until quit 筛选 过滤 记住 记忆 类型"
         case .folder: "directory path picture export 图片 图像 保存 文件夹 路径 导出"
         #if PASKET_DIRECT
-        case .updates: "automatic check install beta release version 更新 升级 版本 测试版"
+        case .updates: "automatic check install stable test beta release version 更新 升级 版本 正式版 测试版"
         #endif
         case .showHistory: "global open 剪贴板 历史记录 呼出 全局"
         case .openSettings: "preferences 打开设置 偏好设置"

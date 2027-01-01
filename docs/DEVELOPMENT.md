@@ -779,9 +779,11 @@ Normal Debug and TestFlight builds omit the updater. Only the GitHub packaging
 script defines `PASKET_DIRECT` and links Sparkle. Its installer and downloader run
 as XPC services so the clipboard app needs no outgoing network entitlement.
 Automatic checks start enabled and automatic installation starts disabled.
-Sparkle persists those settings. Pasket remembers the beta choice separately.
-The first beta or RC install opts into Beta. A first stable or alpha install
-uses Stable. The preference survives installation of a newer stable release.
+Sparkle persists those settings. Pasket saves **Include test updates** separately,
+carrying over the previous beta choice on upgrade. On a fresh installation,
+test builds enable this setting and stable builds leave it off. Both manual and
+scheduled checks always include stable releases. Enabling the switch also allows
+the Sparkle `test` channel. The choice survives installation of a stable update.
 Build numbers order updates even when the marketing version is unchanged.
 
 The direct build uses `SPUUpdater` with a [custom user driver](../pasket/AppUpdates.swift).

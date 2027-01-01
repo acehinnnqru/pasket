@@ -274,8 +274,17 @@ so identifying a device does not depend on color.
 - Timeline keeps the date headers, time gutter and image strips during search.
   Use a 22-point first day header and 32 points for later days, with a thin rule.
   Reserve 96 points for a localized time and a 7-point marker. Center the line under
-  that marker within the button's 32-point trailing area. The timestamp selects
-  the group so the panel needs only a 3-point spacer in place of a group toolbar.
+  that marker within the button's 32-point trailing area. While browsing, the
+  timestamp and marker select the group together. During a search, use a separate
+  accent-colored time button to reveal nearby copies. Keep the group action in
+  place and show the dotted circle from numbered rows so it reads as a separate
+  control. Use the same time button in Management headers and on
+  each numbered row, where it includes the date. The panel needs only a 3-point
+  spacer in place of a group toolbar.
+  After a jump, replace the magnifying glass with a Back arrow in Timeline
+  and Management. Center the regular icon button over the existing search icon
+  so the text and neighboring controls stay still. Keep the input focused
+  in standard mode and preserve the search progress indicator.
   One-line rows use 36 points and a 24-point icon area without a backing tile.
   A 90-point strip holds up to three 115-point aspect-fit previews, left aligned
   to leave small images at a glanceable size.
@@ -327,12 +336,17 @@ so identifying a device does not depend on color.
   Checked images use a 2-point accent outline. Keep the lighter 1-point focus
   outline on unchecked previews and the stronger fill on focused, checked items.
 
-`PasketButtonStyle` uses 9-point horizontal padding. Choose the control size for the
-row so its buttons share the same top and bottom edges across interaction states.
+`PasketButtonStyle` uses 9-point horizontal padding except for mini timestamp
+buttons. Their 4-point horizontal inset fits a localized time beside the group
+marker. The two-line date and time in numbered rows need the full label height
+within a 30-point row, so mini buttons omit vertical padding. Choose the control
+size for the row so its buttons share the same top and bottom edges across
+interaction states.
 
 | Control size | Vertical padding | Minimum height | Use |
 | --- | --- | --- | --- |
-| Small or mini | 4 | 26 | Settings content, inline history controls |
+| Mini | 0 | 26 | Search result timestamps |
+| Small | 4 | 26 | Settings content, inline history controls |
 | Regular | 6 | 28 | Standard actions, window controls, Timeline toolbars |
 | Large or extra large | 6 | 34 | Timeline filter and footer actions alongside Vim keycaps |
 

@@ -21,17 +21,33 @@ final class HistoryManagement {
         let revision: UUID
     }
 
+    private struct SavedSearch {
+        let query: String
+        let focus: UUID?
+        let anchor: UUID?
+        let offset: Double
+    }
+
     let store: ClipboardStore
-    var query = ""
-    var filter: ClipboardFilter = .all
-    var source: HistorySourceKey?
-    var period: Period = .all
+    let viewport = HistoryViewportPosition()
+    private var savedSearch: SavedSearch?
+    var canReturnToSearch: Bool { savedSearch != nil && query.isEmpty }
+    private(set) var restoredSearchOffset: Double?
+    var query = "" { didSet { if query != oldValue { resetNavigation() } } }
+    private(set) var resultQuery = ""
+    private var jumpTarget: UUID?
+    var timelineJumpID: UUID? { resultQuery.isEmpty ? jumpTarget : nil }
+    var filter: ClipboardFilter = .all { didSet { if filter != oldValue { resetNavigation() } } }
+    var source: HistorySourceKey? { didSet { if source != oldValue { resetNavigation() } } }
+    var period: Period = .all { didSet { if period != oldValue { resetNavigation() } } }
     private(set) var references: [ClipboardHistoryReference] = []
     private(set) var summaries: [UUID: ClipboardItem] = [:]
     private(set) var layout = ClipboardHistoryLayout([])
     private(set) var revision = UUID()
     private(set) var checked = Set<UUID>()
-    private(set) var focus: UUID?
+    private(set) var focus: UUID? {
+        didSet { if focus != oldValue { jumpTarget = nil } }
+    }
     private var anchor: UUID?
     private var navigation = HistoryNavigationIndex(references: [])
     private let pages = HistoryPages()
@@ -56,12 +72,19 @@ final class HistoryManagement {
             let snapshot = try await store.managementResults(request)
             try Task.checkCancellation()
             guard request == self.request(at: .now) else { return }
+            resultQuery = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
             references = snapshot.references
             navigation = HistoryNavigationIndex(references: references)
             thumbnails.removeAll { navigation.offsets[$0] == nil }
             summaries = Dictionary(uniqueKeysWithValues: snapshot.page.items.map { ($0.id, $0) })
             layout = ClipboardHistoryLayout(references, management: true)
             checked.formIntersection(navigation.order)
+            if let savedSearch, !resultQuery.isEmpty {
+                focus = savedSearch.focus
+                anchor = savedSearch.anchor
+                restoredSearchOffset = savedSearch.offset
+                self.savedSearch = nil
+            }
             if let anchor, layout.entry(for: anchor) == nil { self.anchor = nil }
             if focus.flatMap({ layout.entry(for: $0) }) == nil { focus = references.first?.id }
         } catch {
@@ -130,6 +153,27 @@ final class HistoryManagement {
             anchor = id
             if toggle { toggleGroup([id]) }
         }
+    }
+
+    private func resetNavigation() {
+        jumpTarget = nil
+        savedSearch = nil
+        restoredSearchOffset = nil
+    }
+
+    func jumpToTime(of id: UUID) {
+        guard !loading, !resultQuery.isEmpty, !query.isEmpty, navigation.offsets[id] != nil else { return }
+        let search = SavedSearch(query: query, focus: focus, anchor: anchor, offset: viewport.offset)
+        select(id)
+        query = ""
+        savedSearch = search
+        jumpTarget = id
+    }
+
+    func returnToSearch() {
+        guard canReturnToSearch, let savedSearch else { return }
+        query = savedSearch.query
+        self.savedSearch = savedSearch
     }
 
     func move(_ delta: Int) {

@@ -23,11 +23,24 @@ final class ClipboardStore {
         guard let next = pasteQueue.next else { return "" }
         return captureFilters.maskPasswords ? next.passwordMask ?? next.title : next.title
     }
-    var query = "" { didSet { if query != oldValue { scheduleReload() } } }
+    private var searchText = ""
+    var query: String {
+        get { searchText }
+        set {
+            guard searchText != newValue else { return }
+            searchText = newValue
+            scheduleReload()
+        }
+    }
     var filter: ClipboardFilter = .all { didSet { if filter != oldValue { scheduleReload() } } }
     var sourceFilter: HistorySourceKey? { didSet { if sourceFilter != oldValue { scheduleReload() } } }
     private(set) var selection = ClipboardSelection() {
-        didSet { if selection.focusedID != oldValue.focusedID { selectedDetail = nil } }
+        didSet {
+            if selection.focusedID != oldValue.focusedID {
+                selectedDetail = nil
+                jumpTarget = nil
+            }
+        }
     }
     var selectedID: ClipboardItem.ID? {
         get { selection.focusedID }
@@ -74,6 +87,20 @@ final class ClipboardStore {
     // The input can advance while the previous result is still on screen.
     private var publishedQuery = ""
     var resultQuery: String { isDebugMode ? query : publishedQuery }
+    private struct SavedSearch {
+        let query: String
+        let level: ClipboardSearch.Level
+        let selection: ClipboardSelection
+        let offset: Double
+    }
+
+    let viewport = HistoryViewportPosition()
+    private var savedSearch: SavedSearch?
+    var canReturnToSearch: Bool { savedSearch != nil && query.isEmpty }
+    private(set) var restoredSearchOffset: Double?
+    private(set) var jumpTarget: UUID?
+    // Wait for the layout without keywords, even when the result already had focus.
+    var timelineJumpID: UUID? { resultQuery.isEmpty ? jumpTarget : nil }
     private(set) var historyRevision = UUID()
     // Changing the search or the filters doesn't change the sidebar totals.
     private(set) var historyCountsRevision = UUID()
@@ -756,6 +783,8 @@ final class ClipboardStore {
     }
 
     func prepareForPresentation(at date: Date = .now) {
+        savedSearch = nil
+        restoredSearchOffset = nil
         recentSelectionIDs = nil
         let filtersChanged = resetPresentationFilters(at: date)
         lastDismissal = nil
@@ -801,6 +830,9 @@ final class ClipboardStore {
     }
 
     func invalidatePresentation(at date: Date = .now) {
+        savedSearch = nil
+        restoredSearchOffset = nil
+        jumpTarget = nil
         if isPresented {
             lastDismissal = (date, filter)
             isPresented = false
@@ -922,6 +954,33 @@ final class ClipboardStore {
         copyError = nil
     }
 
+    func jumpToTime(of id: UUID) {
+        guard !isSearching, !isLoading, !storageBlocked, !resultQuery.isEmpty, !query.isEmpty,
+              navigation.referenceOffset(for: id) != nil else { return }
+        let search = SavedSearch(query: query, level: searchLevel, selection: selection, offset: viewport.offset)
+        moveSelection(to: id)
+        searchText = ""
+        scheduleReload(jumpingTo: id, search: search)
+    }
+
+    func returnToSearch() {
+        guard canReturnToSearch, let savedSearch else { return }
+        searchText = savedSearch.query
+        selectsFirstResultOnReload = false
+        selection = savedSearch.selection
+        scheduleReload(search: savedSearch)
+        if isDebugMode {
+            reconcileSelection()
+            finishSearchReturn()
+        }
+    }
+
+    private func finishSearchReturn() {
+        guard let savedSearch, !query.isEmpty else { return }
+        restoredSearchOffset = savedSearch.offset
+        self.savedSearch = nil
+    }
+
     func moveSelection(to id: UUID, extending: Bool = false) {
         let index = navigation
         guard index.offsets[id] != nil else { return }
@@ -1041,6 +1100,8 @@ final class ClipboardStore {
 
     func clearHistory() {
         guard !isDebugMode, !storageBlocked, !isLoading else { return }
+        savedSearch = nil
+        restoredSearchOffset = nil
         pasteQueue.cancel()
         captureGeneration += 1
         recentCopies = ClipboardRecentCopies()
@@ -1675,7 +1736,10 @@ final class ClipboardStore {
     }
 
     @discardableResult
-    private func scheduleReload() -> Bool {
+    private func scheduleReload(jumpingTo id: UUID? = nil, search: SavedSearch? = nil) -> Bool {
+        jumpTarget = id
+        savedSearch = search
+        restoredSearchOffset = nil
         guard hasStarted, !isLoading, !storageBlocked, !isDebugMode, !isPreparingPresentation else { return false }
         deferImageOCRBackfill()
         cancelImageOCRSearchRefresh()
@@ -1709,7 +1773,10 @@ final class ClipboardStore {
         let requestedSource = sourceFilter
         let normalizedQuery = requestedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let resets = resetsLoadedResults
-        var level = resets ? ClipboardSearch.Level.literal : searchLevel
+        // Either side of a timestamp jump can be many pages into the list.
+        let jumpIDs: Set<UUID> = savedSearch == nil ? [] : selectedIDs
+        let initialLevel = normalizedQuery.isEmpty ? .literal : savedSearch?.level ?? ClipboardSearch.Level.literal
+        var level = resets ? initialLevel : searchLevel
         if expanding, let next = level.next { level = next }
         let previousCount = expanding ? resultReferences.count : 0
         let limit = expanding ? loadedLimit + pageSize : loadedLimit
@@ -1717,7 +1784,7 @@ final class ClipboardStore {
         repeat {
             snapshot = try await persistence.resultSnapshot(query: requestedQuery, filter: requestedFilter,
                 source: requestedSource, limit: limit,
-                retainingIDs: resets ? [] : Set(items.map(\.id)), level: level)
+                retainingIDs: resets ? jumpIDs : Set(items.map(\.id)), level: level)
             #if PASKET_BENCHMARK
             RenderProbe.active?.matcherEvaluations += snapshot.matcherEvaluations
             #endif
@@ -1768,6 +1835,7 @@ final class ClipboardStore {
         }
         selectedDetail = detail
         isSearching = false
+        finishSearchReturn()
         hydrateSelection()
     }
 

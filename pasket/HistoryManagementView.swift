@@ -67,7 +67,10 @@ struct HistoryManagementView: View {
             }
             .padding(.leading, 18)
             .frame(width: sidebarWidth, alignment: .leading)
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            HistorySearchIcon(canReturn: model.canReturnToSearch) {
+                model.returnToSearch()
+                searching = true
+            }
             TextField("Search history", text: $model.query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
@@ -194,8 +197,10 @@ struct HistoryManagementView: View {
                     ContentUnavailableView(model.loading ? "Loading history…" : "No matching items", systemImage: "clock")
                 } else {
                     HistoryTimeline(layout: model.layout, now: context.date, focus: model.focus, marks: model.checked,
-                                    revision: model.revision, isSearchingHistory: !model.query.isEmpty,
-                                    load: model.load, toggle: model.toggleGroup, footer: { EmptyView() }) { id, tile in
+                                    revision: model.revision, isSearchingHistory: !model.resultQuery.isEmpty,
+                                    load: model.load, toggle: model.toggleGroup, jump: model.jumpToTime,
+                                    jumpID: model.timelineJumpID, viewportPosition: model.viewport,
+                                    restoreOffset: model.restoredSearchOffset, footer: { EmptyView() }) { id, tile in
                         cell(id, tile: tile)
                     }
                 }
@@ -209,7 +214,7 @@ struct HistoryManagementView: View {
     private func cell(_ id: UUID, tile: Bool) -> some View {
         if let item = model.summaries[id] {
             let inputs = HistoryButtonInputs(commands: model.revision, item: item, selection: model.rowState(for: id),
-                                             tile: tile, query: model.query)
+                                             tile: tile, query: model.resultQuery)
             HistoryButtonContent(inputs: inputs, store: store, management: model) { label in
                 ManagementRow(model: model, label: label)
             }

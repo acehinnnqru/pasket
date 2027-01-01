@@ -31,8 +31,20 @@ For more room in Timeline and Management, open **Settings → Appearance → His
 Set **Source app**, **Source device**, or both to **Icon**. Pasket shows the app
 icon and uses colored clouds for other Macs. Hover over an icon to see the names.
 
-Click a timestamp to mark a group. To mark one entry, click its circle or press
-**Tab** while it's focused. Numbers beside marked entries show the paste order.
+During a search, click a timestamp to clear the keywords and see what you copied
+around that time. Pasket focuses the first result in the group and keeps your
+filters and paste marks. In Vim mode, each timestamp takes you to its own row
+and returns you to Normal mode.
+
+Click the **←** beside the search field to return to your results. Pasket restores
+your search text, selection and scroll position, including any broader matches
+you opened. Starting a new search, changing a filter or closing the panel
+removes the arrow.
+
+Click the marker next to a timestamp to mark a group. In the scrolling timeline,
+you can also click the time itself when the search field is empty. To mark one
+entry, click its circle or press **Tab** while it's focused. Numbers show the
+paste order.
 
 When you open Timeline, the first entry previews automatically after a brief pause.
 Hover over another entry or use the arrow keys to preview it. Hovering leaves
@@ -167,6 +179,8 @@ in place. Turning off sync leaves existing history and sync files intact.
 
 Open **Management…** from the menu bar or the panel's **…** menu. The window stays
 open while you work in other apps. Filter by date, content type or source app.
+Click a timestamp in search results to see nearby copies with the same filters.
+Use **←** beside search to return. Checked entries stay checked while they match.
 Click a row to preview it. Use checkboxes, **Select Group** or **Select All** to
 export or delete matching entries. Filtering removes hidden items from the selection.
 

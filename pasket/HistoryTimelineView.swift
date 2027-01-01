@@ -256,6 +256,37 @@ struct HistorySourceIcon: View {
     }
 }
 
+// Keep the text field in place as the search icon changes to a Back button.
+struct HistorySearchIcon: View {
+    let canReturn: Bool
+    var showsProgress = false
+    let onReturn: () -> Void
+
+    var body: some View {
+        Image(systemName: "magnifyingglass")
+            .foregroundStyle(.secondary)
+            .opacity(showsProgress || canReturn ? 0 : 1)
+            .accessibilityHidden(true)
+            .overlay {
+                if showsProgress {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Searching history")
+                } else if canReturn {
+                    Button(action: onReturn) {
+                        Image(systemName: "arrow.left").pasketButtonIcon()
+                    }
+                    .buttonStyle(PasketButtonStyle())
+                    .fixedSize()
+                    .focusable(false)
+                    .accessibilityIdentifier("backToHistorySearch")
+                    .accessibilityLabel("Back to search results")
+                    .help("Back to search results")
+                }
+            }
+    }
+}
+
 // Both windows use the same ordered entries. The panel puts group actions in
 // the time gutter, while Management reserves a header above each group.
 struct HistoryTimeline<Cell: View, Footer: View>: View {
@@ -267,6 +298,10 @@ struct HistoryTimeline<Cell: View, Footer: View>: View {
     let isSearchingHistory: Bool
     let load: (Range<Int>) async -> Void
     let toggle: ([UUID]) -> Void
+    let jump: (UUID) -> Void
+    let jumpID: UUID?
+    let viewportPosition: HistoryViewportPosition
+    let restoreOffset: Double?
     var canExpand = false
     var expanding = false
     var expand: () async -> Void = {}
@@ -275,14 +310,17 @@ struct HistoryTimeline<Cell: View, Footer: View>: View {
 
     var body: some View {
         ClipboardHistoryViewport(layout: layout, selectedID: focus, revision: revision, load: load,
-                                 isSearchingHistory: isSearchingHistory, reuseSearchRows: !layout.management,
+                                 isSearchingHistory: isSearchingHistory, jumpID: jumpID,
+                                 viewportPosition: viewportPosition, restoreOffset: restoreOffset,
+                                 reuseSearchRows: !layout.management,
                                  canLoadBroaderMatches: canExpand, isLoadingBroaderMatches: expanding,
                                  loadBroaderMatches: expand, footer: footer) { entry in
             switch entry.id {
             case .day(let date):
                 TimelineDateHeading(date: date, now: now)
             case .batch(let time, let ids):
-                HistoryBatchHeader(time: time, ids: ids, isMarked: marks.isSuperset(of: ids)) { toggle(ids) }
+                HistoryBatchHeader(time: time, ids: ids, isMarked: marks.isSuperset(of: ids),
+                                   jump: isSearchingHistory ? jump : nil) { toggle(ids) }
             case .item(let id):
                 row(entry) { cell(id, false) }
             case .images(let ids):
@@ -307,7 +345,8 @@ struct HistoryTimeline<Cell: View, Footer: View>: View {
         if layout.management {
             content().modifier(TimelineRail())
         } else {
-            content().modifier(TimelineStamp(entry: entry, layout: layout, marks: marks, focus: focus, toggle: toggle))
+            content().modifier(TimelineStamp(entry: entry, layout: layout, marks: marks, focus: focus,
+                                             toggle: toggle, jump: isSearchingHistory ? jump : nil))
         }
     }
 }
@@ -392,10 +431,33 @@ struct HistoryRowRetry: View {
     }
 }
 
+private struct HistoryTimeAction: ViewModifier {
+    let date: Date
+    let id: UUID?
+    let jump: ((UUID) -> Void)?
+
+    func body(content: Content) -> some View {
+        if let id, let jump {
+            Button { jump(id) } label: {
+                content.foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(PasketButtonStyle())
+            .controlSize(.mini)
+            .focusable(false)
+            .accessibilityIdentifier("jumpToHistoryTime")
+            .accessibilityLabel("Jump to \(date.formatted(date: .abbreviated, time: .shortened))")
+            .help("Clear search and show nearby copies")
+        } else {
+            content
+        }
+    }
+}
+
 struct HistoryBatchHeader: View {
     let time: Date
     let ids: [UUID]
     let isMarked: Bool
+    let jump: ((UUID) -> Void)?
     let toggle: () -> Void
 
     var body: some View {
@@ -404,6 +466,7 @@ struct HistoryBatchHeader: View {
                 .frame(width: 16)
             Text(time, format: .dateTime.hour().minute())
                 .font(.system(size: 12, weight: .medium)).monospacedDigit()
+                .modifier(HistoryTimeAction(date: time, id: ids.first, jump: jump))
             Text(ids.count == 1 ? "1 item" : "\(ids.count) items")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
             Spacer()
@@ -439,15 +502,17 @@ struct HistoryBatchTime: View {
     let reference: ClipboardHistoryReference
     let ids: [UUID]
     let isMarked: Bool
+    let jump: ((UUID) -> Void)?
     let toggle: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
             VStack(alignment: .trailing, spacing: 1) {
-                Text(reference.copiedAt, format: .dateTime.month().day()).foregroundStyle(.secondary)
+                Text(reference.copiedAt, format: .dateTime.month().day()).foregroundStyle(Color.secondary)
                 Text(reference.copiedAt, format: .dateTime.hour().minute())
             }
             .font(.system(size: 11)).monospacedDigit()
+            .modifier(HistoryTimeAction(date: reference.copiedAt, id: reference.id, jump: jump))
             .frame(width: 66, alignment: .trailing)
             Group {
                 if ids.first == reference.id {
@@ -498,17 +563,13 @@ struct TimelineStamp: ViewModifier {
     let marks: Set<UUID>
     let focus: UUID?
     let toggle: ([UUID]) -> Void
+    let jump: ((UUID) -> Void)?
     @State private var hover = false
 
     func body(content: Content) -> some View {
         if let group = entry.batchIndex, case .batch(let date, let ids) = layout.entries[group].id {
             let first = ids.first.flatMap { layout.entry(for: $0)?.y } == entry.y
             let last = ids.last.flatMap { layout.entry(for: $0)?.y } == entry.y
-            let active = first && marks.isSuperset(of: ids)
-            let focused = first && (focus.map { ids.contains($0) } ?? false)
-            let label = ids.count == 1 ? (active ? "Unmark item" : "Mark for pasting")
-                                        : (active ? "Deselect Group" : "Select Group")
-            let count = ids.count == 1 ? "1 item" : "\(ids.count) items"
             HStack(spacing: 4) {
                 ZStack(alignment: .topTrailing) {
                     if !(first && last) {
@@ -518,38 +579,54 @@ struct TimelineStamp: ViewModifier {
                             .padding(.bottom, last ? entry.height / 2 : -ClipboardHistoryLayout.spacing / 2)
                             .frame(width: 32)
                     }
-                    if first {
-                        Button { toggle(ids) } label: {
-                            HStack(spacing: 8) {
-                                Text(date, format: .dateTime.hour().minute())
-                                    .monospacedDigit().lineLimit(1)
-                                ZStack {
-                                    if active || hover {
-                                        Image(systemName: active ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(Color.accentColor)
-                                    } else {
-                                        Circle().fill(focused ? Color.accentColor : Color.secondary.opacity(0.55))
-                                            .frame(width: 7, height: 7)
-                                    }
-                                }.pasketButtonIcon()
-                            }
-                            .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(PasketButtonStyle(isActive: active))
-                        .frame(height: 36, alignment: .center)
-                        .controlSize(.small)
-                        .focusable(false)
-                        .onHover { hover = $0 }
-                        .accessibilityIdentifier("toggleTimelineGroup")
-                        .accessibilityLabel(label)
-                        .accessibilityValue("\(date.formatted(date: .omitted, time: .shortened)), \(count)")
-                        .help("\(label) · \(count)")
-                    }
+                    if first { controls(date: date, ids: ids) }
                 }
                 .frame(width: 96, height: entry.height, alignment: .topTrailing)
                 content
             }.padding(.trailing, 8)
         } else { content }
+    }
+
+    private func controls(date: Date, ids: [UUID]) -> some View {
+        let active = marks.isSuperset(of: ids)
+        let focused = focus.map { ids.contains($0) } ?? false
+        let label = ids.count == 1 ? (active ? "Unmark item" : "Mark for pasting")
+                                   : (active ? "Deselect Group" : "Select Group")
+        let count = ids.count == 1 ? "1 item" : "\(ids.count) items"
+        let time = Text(date, format: .dateTime.hour().minute()).monospacedDigit().lineLimit(1)
+        return HStack(spacing: 0) {
+            if let jump {
+                time.modifier(HistoryTimeAction(date: date, id: ids.first, jump: jump))
+            }
+            Button { toggle(ids) } label: {
+                HStack(spacing: 8) {
+                    if jump == nil { time }
+                    Group {
+                        if active || hover {
+                            Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(Color.accentColor)
+                        } else if jump != nil {
+                            Image(systemName: "circle.dotted")
+                                .foregroundStyle(focused ? Color.accentColor : Color.secondary)
+                        } else {
+                            Circle().fill(focused ? Color.accentColor : Color.secondary.opacity(0.55))
+                                .frame(width: 7, height: 7)
+                        }
+                    }
+                    .pasketButtonIcon()
+                }
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(PasketButtonStyle(isActive: active))
+            .controlSize(.small)
+            .focusable(false)
+            .onHover { hover = $0 }
+            .accessibilityIdentifier("toggleTimelineGroup")
+            .accessibilityLabel(label)
+            .accessibilityValue("\(date.formatted(date: .omitted, time: .shortened)), \(count)")
+            .help("\(label) · \(count)")
+        }
+        .frame(height: ClipboardHistoryLayout.rowHeight)
     }
 }
 

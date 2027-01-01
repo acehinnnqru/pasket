@@ -68,6 +68,7 @@ struct ContentView: View {
 
     @FocusState private var searchFocused: Bool
     @State private var editingPresentation: UUID?
+    @State private var wasEditingSearch = false
     @State private var visual: VisualSession?
     @State private var rowWindow = HistoryRowWindow()
     @State private var previewTextSelection: PreviewTextSelection?
@@ -633,9 +634,12 @@ struct ContentView: View {
         }
         .onChange(of: store.query) {
             timelinePreview.cancelAutomatic()
-            rowWindow.reset()
+            if store.jumpTarget == nil && store.restoredSearchOffset == nil { rowWindow.reset() }
             // Persisted results reconcile once, when their new order is published.
             if store.isDebugMode { store.reconcileSelection() }
+        }
+        .onChange(of: store.timelineJumpID) {
+            if let id = store.timelineJumpID, store.selectedID == id { previewFocus() }
         }
         .onChange(of: store.filter) {
             timelinePreview.cancelAutomatic()
@@ -826,17 +830,9 @@ struct ContentView: View {
 
     private var searchBar: some View {
         HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
+            HistorySearchIcon(canReturn: store.canReturnToSearch, showsProgress: showsSearchProgress,
+                              onReturn: returnToSearch)
                 .font(.system(size: 16, weight: .regular))
-                .foregroundStyle(.secondary)
-                .opacity(showsSearchProgress ? 0 : 1)
-                .overlay {
-                    if showsSearchProgress {
-                        ProgressView()
-                            .controlSize(.small)
-                            .accessibilityLabel("Searching history")
-                    }
-                }
             searchInput
             if isNormalMode {
                 HStack(spacing: 6) {
@@ -971,6 +967,9 @@ struct ContentView: View {
         let query = store.resultQuery
         let marked = store.markedIDs
         let numbers = pastePositions(for: marked)
+        let jump: (UUID) -> Void = jumpToTime
+        let jumpID = store.timelineJumpID
+        let restoreOffset = store.restoredSearchOffset
         let presentationID = store.presentationID
         let revision = store.historyRevision
         let load: (Range<Int>) async -> Void = { range in
@@ -981,6 +980,7 @@ struct ContentView: View {
             if shortcuts.vimModeEnabled {
                 let timeline = store.historyLayout()
                 HistoryRowList(items: store.historyReferences, selectedID: store.selectedID, revision: revision,
+                               jumpID: jumpID, viewportPosition: store.viewport, restoreOffset: restoreOffset,
                                window: $rowWindow, acceptsScroll: !isMenuPresented && !isDialogPresented
                                    && !store.isSearching && selectedPreviewText == nil,
                                load: load, canExpand: store.canLoadBroaderMatches,
@@ -988,7 +988,8 @@ struct ContentView: View {
                                footer: { broaderMatchesButton }) { reference, number in
                     HStack(spacing: 8) {
                         if let ids = timeline.batch(containing: reference.id) {
-                            HistoryBatchTime(reference: reference, ids: ids, isMarked: marked.isSuperset(of: ids)) {
+                            HistoryBatchTime(reference: reference, ids: ids, isMarked: marked.isSuperset(of: ids),
+                                             jump: query.isEmpty ? nil : jump) {
                                 toggleMarks(ids)
                             }
                         }
@@ -1000,7 +1001,9 @@ struct ContentView: View {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     HistoryTimeline(layout: store.historyLayout(), now: context.date, focus: store.selectedID,
                                     marks: marked, revision: revision, isSearchingHistory: !query.isEmpty,
-                                    load: load, toggle: toggleMarks, canExpand: store.canLoadBroaderMatches,
+                                    load: load, toggle: toggleMarks, jump: jump, jumpID: jumpID,
+                                    viewportPosition: store.viewport, restoreOffset: restoreOffset,
+                                    canExpand: store.canLoadBroaderMatches,
                                     expanding: store.isLoadingBroaderMatches, expand: { await store.loadBroaderMatches() },
                                     footer: { broaderMatchesButton }) { id, tile in
                         historyCell(id: id, item: loaded[id], number: nil, order: numbers[id], query: query, tile: tile)
@@ -1020,6 +1023,24 @@ struct ContentView: View {
             result[id] = reversePasteOrder ? ids.count - index : index + 1
         }
         return result
+    }
+
+    private func jumpToTime(_ id: UUID) {
+        guard !store.isSearching else { return }
+        wasEditingSearch = keyboardMode == .insert
+        previewTextSelection = nil
+        store.jumpToTime(of: id)
+        if wasEditingSearch { endSearch() }
+        else { restoreSearchFocus() }
+    }
+
+    private func returnToSearch() {
+        previewTextSelection = nil
+        store.returnToSearch()
+        if shortcuts.vimModeEnabled {
+            editingPresentation = wasEditingSearch ? store.presentationID : nil
+        }
+        restoreSearchFocus()
     }
 
     private func toggleMarks(_ ids: [UUID]) {
@@ -2630,7 +2651,8 @@ struct PasketButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let sizing: (verticalPadding: CGFloat, minimumHeight: CGFloat) = switch controlSize {
-        case .mini, .small: (4, 26)
+        case .mini: (0, 26)
+        case .small: (4, 26)
         case .large, .extraLarge: (6, 34)
         default: (6, 28)
         }
@@ -2648,7 +2670,7 @@ struct PasketButtonStyle: ButtonStyle {
             .labelStyle(PasketButtonLabelStyle())
             .font(.system(size: 12, weight: .regular))
             .foregroundStyle(tint)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, controlSize == .mini ? 4 : 9)
             .padding(.vertical, sizing.verticalPadding)
             .frame(minHeight: sizing.minimumHeight)
             .background {

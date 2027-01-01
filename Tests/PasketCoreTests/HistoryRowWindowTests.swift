@@ -36,6 +36,16 @@ struct HistoryRowWindowTests {
         #expect(window.first == 0)
     }
 
+    @Test func timestampJumpShowsContextWithoutLeavingEmptySlotsAtTheEdges() {
+        var window = HistoryRowWindow()
+        window.center(15, count: items.count)
+        #expect(window.rows(in: items) == items[11...19])
+        window.center(29, count: items.count)
+        #expect(window.rows(in: items) == items[21...29])
+        window.center(1, count: items.count)
+        #expect(window.first == 0)
+    }
+
     @Test func wheelRenumbersImmediatelyAndPagingResumesOnScreen() {
         var window = HistoryRowWindow()
         window.scroll(by: 1, count: items.count)
@@ -107,6 +117,8 @@ struct HistoryRowListTests {
         monitor.handleScroll(try #require(NSEvent(cgEvent: event)))
         await settle(host)
         #expect(model.rows.first == 1)
+        let saved = model.viewport.offset
+        #expect(saved == 1)
         #expect(model.selected == model.items.first?.id)
         #expect(model.requests.count == 1)
 
@@ -121,6 +133,15 @@ struct HistoryRowListTests {
         monitor.onScroll?(1)
         await settle(host)
         #expect(model.expansions == 1)
+
+        // Back restores where the user scrolled even when focus was left above the window.
+        model.selected = model.items.first?.id
+        model.restoreOffset = saved
+        await settle(host)
+        #expect(model.rows.first == 1)
+        model.selected = model.items[70].id
+        await settle(host)
+        #expect(model.rows.first == 62)
 
         model.acceptsScroll = false
         await settle(host)
@@ -144,6 +165,8 @@ struct HistoryRowListTests {
     let items = (0..<100).map { _ in ClipboardHistoryReference(id: UUID(), copiedAt: .now) }
     let revision = UUID()
     var selected: UUID?
+    let viewport = HistoryViewportPosition()
+    var restoreOffset: Double?
     var rows = HistoryRowWindow()
     var acceptsScroll = true
     var requests: [Range<Int>] = []
@@ -157,6 +180,7 @@ private struct RowListFixtureView: View {
 
     var body: some View {
         HistoryRowList(items: model.items, selectedID: model.selected, revision: model.revision,
+                       viewportPosition: model.viewport, restoreOffset: model.restoreOffset,
                        window: $model.rows, acceptsScroll: model.acceptsScroll,
                        load: { model.requests.append($0) }, canExpand: true,
                        expand: { model.expansions += 1 }, footer: { Text("More") }) { item, number in

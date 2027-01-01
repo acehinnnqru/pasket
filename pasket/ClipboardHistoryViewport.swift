@@ -1,11 +1,19 @@
 import SwiftUI
 
+// Read once when leaving search. Recording scroll events must not redraw the panel.
+@MainActor final class HistoryViewportPosition {
+    var offset = 0.0 // Points in a scroll view, first row index in numbered mode.
+}
+
 struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
     let layout: ClipboardHistoryLayout
     let selectedID: UUID?
     let revision: UUID
     let load: (Range<Int>) async -> Void
     var isSearchingHistory = false
+    var jumpID: UUID?
+    var viewportPosition: HistoryViewportPosition?
+    var restoreOffset: Double?
     var reuseSearchRows = false
     var canLoadBroaderMatches = false
     var isLoadingBroaderMatches = false
@@ -111,8 +119,10 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
             }
         }
         .scrollPosition($position)
+        .onAppear { viewportPosition?.offset = viewport.minY }
         .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in
             viewport = rect
+            viewportPosition?.offset = rect.minY
             // Keep half the extra rows ahead of each edge between updates.
             // Reveal and search expansion still use the exact visible rectangle.
             if rect.height != renderBounds.height || abs(rect.minY - renderBounds.minY) >= ClipboardHistoryLayout.overscan / 2 {
@@ -140,6 +150,17 @@ struct ClipboardHistoryViewport<Row: View, Footer: View>: View {
             if isSearchingHistory && !isUserScrolling { revealSelection() }
         }
         .onChange(of: renderBounds.height) { revealSelection() }
+        .onChange(of: jumpID) {
+            guard let jumpID, jumpID == selectedID, let entry = layout.entry(for: jumpID) else { return }
+            let offset = entry.y + (entry.height - viewport.height) / 2
+            position.scrollTo(y: max(0, min(offset, layout.height - viewport.height)))
+        }
+        // Restore after focus changes because the user may have scrolled away from the selection.
+        .onChange(of: restoreOffset) {
+            guard let restoreOffset else { return }
+            let height = layout.height + (canLoadBroaderMatches ? ClipboardHistoryLayout.footerHeight : 0)
+            position.scrollTo(y: max(0, min(restoreOffset, height - viewport.height)))
+        }
     }
 
     private func revealSelection() {

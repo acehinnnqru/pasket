@@ -141,6 +141,46 @@ struct HistoryManagementTests {
         }
     }
 
+    @Test func managementTimestampJumpKeepsChecksAndOnlyClearsItsOwnSearch() async throws {
+        let now = Date.now
+        let entries = (0..<120).map {
+            ClipboardItem.text("Draft \($0)", source: .unknown, at: now.addingTimeInterval(-Double($0)))
+        }
+        try await withStore(entries) { store, _ in
+            store.query = "Draft 2"
+            await store.flush()
+            let management = HistoryManagement(store: store)
+            management.query = "Draft 11"
+            management.period = .week
+            await management.reload(management.request(at: .now))
+            management.toggleGroup([entries[11].id])
+            management.viewport.offset = 123.5
+            management.jumpToTime(of: entries[115].id)
+            #expect(management.timelineJumpID == nil)
+            await management.reload(management.request(at: .now))
+            #expect(management.resultQuery.isEmpty && management.query.isEmpty)
+            #expect(management.references.count == entries.count)
+            #expect(management.period == .week)
+            #expect(management.focus == entries[115].id)
+            #expect(management.timelineJumpID == entries[115].id)
+            #expect(management.checked == [entries[11].id])
+            management.move(1)
+            #expect(management.canReturnToSearch)
+            management.returnToSearch()
+            await management.reload(management.request(at: .now))
+            #expect(management.query == "Draft 11")
+            #expect(management.restoredSearchOffset == 123.5)
+            #expect(management.focus == entries[11].id)
+            #expect(management.checked == [entries[11].id])
+            #expect(!management.canReturnToSearch)
+            management.jumpToTime(of: entries[115].id)
+            management.period = .all
+            #expect(!management.canReturnToSearch)
+            #expect(store.query == "Draft 2")
+            #expect(store.selectedID == entries[2].id)
+        }
+    }
+
     @Test func managementSelectionAndDeletionAreIndependentOfPanelFilters() async throws {
         let now = Date.now
         let notes = ClipboardSource(name: "Notes", bundleIdentifier: "example.notes")

@@ -143,6 +143,71 @@ struct ClipboardHistoryViewportTests {
         #expect(scroll.documentVisibleRect.maxY >= selected.maxY - 1)
     }
 
+    @Test func timestampJumpCentersAnAlreadyFocusedResultInTheNewLayout() async throws {
+        _ = NSApplication.shared
+        let model = ViewportFixture()
+        let history = model.references
+        let result = history[825]
+        model.references = [result]
+        model.selectedID = result.id
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: TimelineFrames.minimumWidth, height: 480),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let hosting = NSHostingView(rootView: ViewportFixtureView(model: model))
+        window.contentView = hosting
+        await settle(hosting)
+        let scroll = try #require(findScrollView(in: hosting))
+        model.references = history
+        model.jumpID = result.id
+        await settle(hosting)
+        let target = try #require(model.layout.entry(for: result.id))
+        #expect(abs(scroll.documentVisibleRect.midY - (target.y + target.height / 2)) < 1)
+        #expect(model.requests.contains { $0.contains(825) })
+    }
+
+    @Test(arguments: [false, true])
+    func backRestoresTheExactSearchOffsetEvenWithOffscreenFocus(management: Bool) async throws {
+        _ = NSApplication.shared
+        let model = ViewportFixture()
+        model.management = management
+        let history = model.references
+        let matches = Array(history.suffix(150))
+        model.references = matches
+        model.selectedID = matches[0].id
+        model.viewport.offset = 900
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: TimelineFrames.minimumWidth, height: 480),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let hosting = NSHostingView(rootView: ViewportFixtureView(model: model, search: true))
+        window.contentView = hosting
+        await settle(hosting)
+        let scroll = try #require(findScrollView(in: hosting))
+        #expect(model.viewport.offset == 0)
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: 2_435))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        await settle(hosting)
+        let saved = model.viewport.offset
+        #expect(abs(saved - 2_435) < 1)
+
+        model.references = history
+        model.selectedID = matches[65].id
+        model.jumpID = model.selectedID
+        await settle(hosting)
+        #expect(model.viewport.offset > model.layout.height / 2)
+        model.references = matches
+        model.selectedID = matches[0].id
+        model.jumpID = nil
+        model.restoreOffset = saved
+        await settle(hosting)
+        #expect(abs(scroll.documentVisibleRect.minY - saved) < 1)
+        model.selectedID = matches[1].id
+        await settle(hosting)
+        let entry = try #require(model.layout.entry(for: matches[1].id))
+        #expect(abs(scroll.documentVisibleRect.minY - entry.y) < 1)
+    }
+
     @Test func layoutAndProgrammaticScrollingDoNotEagerlyExpandSearch() async throws {
         _ = NSApplication.shared
         let model = ViewportFixture()
@@ -182,6 +247,9 @@ struct ClipboardHistoryViewportTests {
     @ObservationIgnored var frames: [ClipboardHistoryLayout.Entry.ID: CGRect] = [:]
     let revision = UUID()
     var selectedID: UUID?
+    var jumpID: UUID?
+    let viewport = HistoryViewportPosition()
+    var restoreOffset: Double?
     var loaded = false
     var suffix = ""
     @ObservationIgnored var rendered: [UUID: [String]] = [:]
@@ -205,7 +273,8 @@ private struct ViewportFixtureView: View {
         let suffix = model.suffix
         ClipboardHistoryViewport(layout: model.layout, selectedID: model.selectedID, revision: model.revision,
                                  load: { model.requests.append($0) },
-                                 isSearchingHistory: search, reuseSearchRows: search,
+                                 isSearchingHistory: search, jumpID: model.jumpID,
+                                 viewportPosition: model.viewport, restoreOffset: model.restoreOffset, reuseSearchRows: search,
                                  canLoadBroaderMatches: model.canExpand,
                                  loadBroaderMatches: { model.expansions += 1 },
                                  footer: { Text("Find broader matches") }) { entry in

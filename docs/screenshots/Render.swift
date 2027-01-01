@@ -86,7 +86,13 @@ struct Screenshots {
             return panel(view, width: width, height: TimelineFrames.height, windows: windows)
         }
 
-        store.selectedID = icons[0].id
+        store.query = "Preview"
+        await store.flush()
+        store.jumpToTime(of: icons[0].id)
+        await store.flush()
+        guard store.canReturnToSearch, store.selectedID == icons[0].id else {
+            throw ClipboardStorageError.invalidHistory
+        }
         await store.loadPreview(for: icons[0])
         try await save("history", historyPanel(preview: true), preview: true)
 

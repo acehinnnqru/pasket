@@ -293,6 +293,8 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   empty search field and **All Apps**.
 - The history panel borrows keyboard focus without activating Pasket, preserving the previous
   application's input focus and caret when it closes.
+  Clicking outside history and its preview or switching to another app dismisses both
+  without reactivating the original app. An attached sheet keeps history open.
   It opens on the current desktop, including over full-screen apps. Switching away from its Space
   dismisses history without activating the previous application or following onto the destination desktop.
 - **Return**, double-click, or **Paste** copies the complete item, closes the panel,
@@ -897,6 +899,11 @@ and independence from the surface style.
 
 For the desktop smoke test:
 
+- Open history from an editor. Click back in the same editor, click another Pasket window,
+  and switch apps with Command-Tab, reopening history between checks. History and its preview
+  should disappear immediately and leave focus at the destination. Clicking or resizing the
+  preview should keep history open. Repeat with a Save Image sheet open and verify that the
+  sheet stays usable. Cancel it and check that clicking outside dismisses history again.
 - Open history, then switch desktops with a trackpad gesture and Control-Left/Right. The panel
   must not remain over the destination desktop during the transition, return when switching back,
   or pull focus back to the previous application. Repeat between desktops showing windows from

@@ -31,17 +31,23 @@
 
 ## Submitting changes
 
+- Use your judgment to decide when to commit changes within the requested
+  scope and how to split them. GPG-sign every commit you create. Do not ask
+  for separate approval of individual commits or commit messages.
 - A request to submit changes to this repository includes opening and merging
-  a pull request unless the user specifies a narrower scope. Push the approved,
-  GPG-signed commit to a topic branch. Never push directly to `main` from a
-  local checkout.
+  a pull request unless the user specifies a narrower scope. Push to a topic
+  branch. Never push directly to `main` from a local checkout.
 - Open a draft PR against `main`, then mark it **Ready for review** to trigger
   [CI](docs/DEVELOPMENT.md#validation). If the head changes, return the PR to
   draft and mark it ready again to test the new commit.
 - Wait for required checks and reviews, merge the PR, and verify the result
   on `main`. Report the PR link and merge commit. If blocked, report the
   outstanding check, review or conflict without bypassing branch protections.
-- The individual approval, signing and automated version-bump rules below apply.
+- The only signing exception is the version-bump commit created by
+  `.github/workflows/bump-version.yml`. Manually choosing the release channel
+  and bump type and dispatching that workflow authorizes its one unsigned
+  version-bump commit and corresponding tag. The workflow must display the
+  exact change and commit message and pass validation before committing.
 
 ## Commit messages
 
@@ -50,13 +56,6 @@
 - Write the subject and any body or footers in English. Keep the description concise, use the imperative mood, and omit a trailing period from the subject.
 - Add a scope when it helps identify the affected area, such as `fix(clipboard): preserve selection after deleting a history item`.
 - Mark breaking changes with `!` before the colon or a `BREAKING CHANGE:` footer.
-- These message requirements do not waive individual commit approval or GPG signing requirements.
-- Exception: the user permits unsigned version-bump commits created by
-  `.github/workflows/bump-version.yml`. Manually choosing the release channel
-  and bump type and dispatching that workflow authorizes its one predictable version-bump commit
-  and corresponding tag, without a second approval. The workflow must display
-  the exact change and commit message and pass validation before committing.
-  All other commits still require individual approval and GPG signing.
 
 ## Build validation
 
@@ -71,4 +70,4 @@
 - Keep the signing override scoped to the build command. Do not change the project's signing settings.
 - If Swift macro compilation fails with `sandbox-exec: sandbox_apply: Operation not permitted`, request approval to rerun the same unsigned build outside the sandbox. Do not change the toolchain or signing settings to work around that sandbox restriction.
 - Confirm the full app compiles successfully before reporting compilation as passed. Core tests alone do not validate the SwiftUI app, and compilation alone does not establish that UI behavior was manually verified.
-- These instructions concern app code signing only. All requirements for GPG-signed Git commits and individual commit approval remain in effect.
+- The unsigned build override applies only to app code signing. Git commits still require GPG signatures.

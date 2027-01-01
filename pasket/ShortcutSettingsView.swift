@@ -443,7 +443,7 @@ struct ShortcutSettingsView: View {
             generalRow(item)
         #if PASKET_DIRECT
         case .updates:
-            SettingsControlRow(title: item.rawValue, detail: "Automatic checks, installation and beta updates.") {
+            SettingsControlRow(title: item.rawValue, detail: "Automatic checks, installation and test updates.") {
                 updatesButton
             }
         #endif
@@ -2099,16 +2099,17 @@ struct UpdateSettingsView: View {
                 AutomaticInstallationRow(updates: updates)
                 Divider().opacity(0.35)
                 SettingsToggleRow(
-                    title: "Include beta updates",
-                    detail: "Try beta versions and release candidates early. They may be less stable. Turning this off keeps your current version until a newer stable release is available.",
-                    isOn: Binding(get: { updates.channel.includesBeta }, set: updates.setIncludesBeta),
+                    title: "Include test updates",
+                    detail: "Get the latest test build alongside stable releases. Test builds may be less reliable. Turn this off to wait for the next stable release.",
+                    isOn: Binding(get: { updates.channel.includesTestUpdates }, set: updates.setIncludesTestUpdates),
+                    // Keep the existing identifier for accessibility clients.
                     accessibilityIdentifier: "includeBetaUpdates"
                 )
                 .disabled(updates.sessionInProgress)
                 Divider().opacity(0.35)
                 SettingsControlRow(title: "Version \(AppVersion.current.displayString)",
                                    detail: updates.availableVersion.map { "Version \($0) is available." }
-                                       ?? (updates.channel.includesBeta ? "Stable and beta updates" : "Stable updates only")) {
+                                       ?? (updates.channel.includesTestUpdates ? "Stable and test updates" : "Stable updates only")) {
                     Button("Check for Updates…", action: updates.checkForUpdates)
                         .buttonStyle(PasketButtonStyle())
                         .disabled(!updates.canCheck)

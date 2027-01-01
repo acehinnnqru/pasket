@@ -156,7 +156,7 @@ verify_profile
         self.assertEqual(options["teamID"], TEAM)
 
     def test_only_alpha_is_restricted_to_internal_testflight(self):
-        for tag in ("v1.2.3-alpha.1", "v1.2.3-beta.1", "v1.2.3-rc.1", "v1.2.3"):
+        for tag in ("v1.2.3-alpha.1", "v1.2.3-beta.1", "v1.2.3-rc.1", "v1.2.3-test.1", "v1.2.3"):
             options = export_options(TEAM, BUNDLE, PROFILE_UUID, IDENTITY, "INSTALLER_HASH", tag)
             self.assertEqual(options["testFlightInternalTestingOnly"], tag == "v1.2.3-alpha.1")
 

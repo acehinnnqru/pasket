@@ -3,11 +3,10 @@
 [Back to the README](../README.md) · [Development guide](DEVELOPMENT.md)
 
 Use **Actions → Bump version and release → Run workflow** on the default branch.
-Choose a release **channel**: `alpha`, `beta`, `rc`, or `stable`. Choose a **bump**
-of `patch`, `minor`, or `major` when starting a new cycle after a stable release.
-The channel defaults to `alpha`; the bump defaults to `patch`. The workflow
-calculates the exact next tag from existing Git tags instead of accepting a
-manually entered version.
+The **channel** defaults to `test` to avoid publishing a stable release by accident.
+Choose `stable` to publish a stable release directly or finish a test cycle.
+After a stable release, choose a **bump** of `patch` (the default), `minor`, or
+`major`. The workflow calculates the next version from existing Git tags.
 
 Every release automatically publishes GitHub ZIP/DMG assets and uploads the same
 version to TestFlight. No upload checkbox is required. Configure both the GitHub
@@ -15,31 +14,25 @@ release signing secrets and the TestFlight signing secrets described below. Comp
 the [Sparkle and Pages setup](#updates-for-github-downloads) before the first release
 with in-app updates.
 
-For example, after releasing `1.0.0`:
-
 | Current tag | Channel | Bump | Next tag |
 | --- | --- | --- | --- |
-| `v1.0.0` | alpha | patch | `v1.0.1-alpha.1` |
-| `v1.0.1-alpha.1` | alpha | ignored | `v1.0.1-alpha.2` |
-| `v1.0.1-alpha.2` | beta | ignored | `v1.0.1-beta.1` |
-| `v1.0.1-beta.1` | rc | ignored | `v1.0.1-rc.1` |
-| `v1.0.1-rc.1` | stable | ignored | `v1.0.1` |
-| `v1.0.1` | stable | minor | `v1.1.0` |
+| `v1.0.0` | test | patch | `v1.0.1-test.1` |
+| `v1.0.1-test.1` | test | ignored | `v1.0.1-test.2` |
+| `v1.0.1-test.2` | stable | ignored | `v1.0.1` |
+| `v1.0.0` | stable | patch | `v1.0.1` |
+| `v1.0.0` | stable | minor | `v1.1.0` |
 
-Within a prerelease cycle, selecting the same channel increments its sequence;
-advancing to another channel starts at `.1`. Channels may be skipped, including
-releasing stable directly, but cannot move backward. Finishing a prerelease
-cycle keeps its base version: `v1.0.1-rc.1` becomes `v1.0.1`, not `v1.0.2`.
-Finish the current cycle before starting a different base version. With no
-existing release tags, the first release uses the project's current version
-(currently `1.0.0`), so the bump choice is ignored for that first release.
+During a test cycle, the base version stays fixed. Each `test` release increments
+the sequence by one. Choosing `stable` removes the suffix and closes the cycle.
+The workflow still validates historical `alpha`, `beta`, and `rc` tags. An open
+cycle on one of those channels can continue with `test.1` or finish with `stable`
+at the same base version. With no existing tags, the first release uses the
+project's current version and ignores the bump choice.
 
-The workflow updates `MARKETING_VERSION` in every Xcode configuration and
-increments `CURRENT_PROJECT_VERSION` by one for every release, including same-base
-prereleases and the final stable release. Apple bundle versions stay numeric:
-the tag and asset names include `alpha`/`beta`/`rc`, while the unique build number
-distinguishes installations of the same base version. Existing tags identify
-the release stage; no separate release-state file is maintained.
+The workflow sets `MARKETING_VERSION` to the numeric base version in every
+Xcode configuration. Each release increments `CURRENT_PROJECT_VERSION` by one
+so test builds and the final stable release have distinct build numbers.
+Test tags and asset names include the `-test.N` suffix.
 
 Before changing anything, the workflow checks that project version/build values
 agree across configurations and match the latest tag's committed project. It
@@ -54,8 +47,8 @@ its tag. On Ubuntu, the workflow checks the proposed version against the
 release history, displays the exact diff and commit message, and tests the
 version tooling. If version validation fails, it creates neither a commit nor
 a tag. After validation, it creates an unsigned commit such as
-`chore(release): bump version to 1.0.1-alpha.1` and the corresponding lightweight
-tag `v1.0.1-alpha.1`, then pushes the default branch and tag atomically. If the
+`chore(release): bump version to 1.0.1-test.1` and the corresponding lightweight
+tag `v1.0.1-test.1`, then pushes the default branch and tag atomically. If the
 default branch has moved since the run started, the job stops; start a new run
 on the latest code. It never force-pushes or moves existing tags. This
 unsigned-commit exception applies only to this manually requested CI version update.
@@ -76,7 +69,6 @@ notary service, staples the ticket, and publishes these GitHub Release assets
 - `pasket-v1.2.4-universal.dmg`: contains the same app and an Applications shortcut
   for drag-and-drop installation. The disk image is also signed, notarized, and stapled.
 - `pasket-v1.2.4-universal.dmg.sig` contains the Sparkle signature of the final DMG.
-  Alpha releases omit this file.
 
 There is no separate `.app` asset: an app is a directory bundle, and the ZIP
 preserves its structure, signature, and notarization ticket for downloading.
@@ -164,11 +156,10 @@ owner; the workflows do not change protection rules or register deploy keys.
 
 You can also push a tag manually, but its committed project version and build
 number must follow the same progression rules. With no existing tags, project
-version `1.0.0` can be released as `v1.0.0`, `v1.0.0-alpha.1`, `v1.0.0-beta.1`,
-or `v1.0.0-rc.1`. Prerelease numbers must start at 1, increase by one within a
-channel, and use only `alpha`, `beta`, or `rc`. All `v*` tags are treated as
-release records, so keep unrelated tags outside this namespace. Pre-release
-tags are marked as GitHub prereleases and never become the Latest release.
+version `1.0.0` can be released as `v1.0.0` or `v1.0.0-test.1`. Test numbers
+start at 1 for each base version and increase by one. All `v*` tags are treated
+as release records, so keep unrelated tags outside this namespace. GitHub marks
+test releases as prereleases and excludes them from the Latest release.
 Neither route changes project signing settings.
 
 When the packaging script exits, it restores the original keychain search list
@@ -188,10 +179,11 @@ TestFlight upload. Use the dedicated TestFlight workflow below when only that
 upload needs a retry. An interrupted GitHub asset upload
 can resume while the release is still a draft. Published releases are never
 overwritten. If a failure requires a code change, fix the code and request another
-release. For alpha/beta/rc, select the same channel to increment its sequence;
-after stable, select the desired channel and a patch bump. Keep the old tag for
-traceability. Old tags remain retryable after newer releases. A new manual run
-uses the selected branch's workflow and checks out the scripts from the tag.
+release. During a test cycle, select `test` to increment its sequence.
+After stable, select the desired channel and a patch bump. Keep the old tag for
+traceability. To retry an older tag, start a new manual run from `main`.
+The workflow builds the tagged app and uses the version tooling and feed generator
+from the selected default-branch commit so it can read newer `-test.N` tags.
 For `v1.2.3`, dispatch from `main` to apply the XML output fix to the runner's
 copy of the packaging script. The tagged application, signing and verification
 requirements stay unchanged.
@@ -231,11 +223,16 @@ Before the first direct build, configure these two items once.
    project site. Keep the site URL in [updates.py](../.github/scripts/updates.py)
    in sync with Pages.
 
-| Release stage | Stable subscription | Beta subscription | TestFlight eligibility |
+| Release channel | Stable only | Include test updates | TestFlight eligibility |
 | --- | --- | --- | --- |
-| Alpha | — | — | Internal only |
-| Beta or RC | — | Yes | Internal and external |
-| Stable | Yes | Yes | Internal and external |
+| `test` | — | Yes | Internal and external |
+| `stable` | Yes | Yes | Internal and external |
+
+In GitHub builds, open **Settings → General → Updates…** and turn on
+**Include test updates** to receive the latest test build alongside stable
+updates. Pasket preserves the previous beta preference. Older builds that only
+recognize the beta channel need a stable update with test support or a manual
+installation of a new build before they can discover test updates.
 
 The [direct build script](../.github/scripts/build-direct.sh) uses a checksum-pinned
 Sparkle framework and generates the direct-only plist and entitlements. The packaging
@@ -243,7 +240,7 @@ script signs the nested helpers and framework before sealing and notarizing Pask
 After stapling, the workflow signs the final DMG with Sparkle. The EdDSA signature
 travels with the GitHub release so retries can verify the same bytes.
 
-After a non-alpha release goes live, the release workflow calls
+After a test or stable release goes live, the release workflow calls
 [Publish the signed update feed](../.github/workflows/updates.yml) with the
 validated release commit and tag. Changes to the
 [appcast generator](../.github/scripts/appcast.py) on `main` also trigger this
@@ -251,15 +248,18 @@ workflow. These runs use the merged script and require the latest stable release
 to be signed. They leave tags, downloads and TestFlight untouched.
 
 The Pages job runs one at a time and rebuilds the feed from published releases.
-It checks the latest stable image and any newer beta or RC, embeds the GitHub
-release notes as Markdown, and signs and verifies the feed before deployment.
-Re-running an older job cannot promote an older beta over a newer stable release.
+The feed lists the latest signed stable build without a Sparkle channel tag.
+It adds the latest signed test build on the `test` channel if that build is
+newer than the stable build or no signed stable build exists. This keeps older
+test builds out of the feed even on retries. The job verifies the images, embeds
+GitHub release notes as Markdown, and signs and verifies the feed before deployment.
 If only deployment fails, rerun the failed Pages job in the existing run.
 
 After publishing, check that Pages serves the signed XML unchanged.
 Test an upgrade between two signed builds in Applications.
-Verify Stable skips prereleases, Beta accepts RC, and both receive the subsequent
-stable release. Check installation on quit, relaunch, clipboard history, and
+Verify that only users with **Include test updates** enabled see the latest
+test build and that both groups receive the next stable release.
+Check installation on quit, relaunch, clipboard history, and
 Accessibility access. Versions predating Sparkle need one manual installation.
 See the [Sparkle guide](https://sparkle-project.org/documentation/) and
 [sandboxing requirements](https://sparkle-project.org/documentation/sandboxing/).
@@ -273,16 +273,15 @@ channel can succeed or be retried independently. It uses the same release tag, n
 marketing version, and unique build number. Xcode's automatic build-number changes
 are disabled to preserve the version reserved by the tag.
 
-Every **Release macOS app** run automatically calls this workflow for the release
-tag, including tag pushes, manual runs for an existing tag, and reusable workflow
-calls. This applies to alpha, beta, rc, and stable releases. There is no upload
-opt-in checkbox or enablement variable. **Bump version and release** starts the release
-workflow through its tag push; it does not call TestFlight separately.
+**Release macOS app** automatically calls this workflow for both `test` and
+`stable` releases unless a manual retry selects **Retry GitHub packaging and
+updates only**. **Bump version and release** starts the release workflow through
+its tag push.
 
 TestFlight handles updates. The archive uses the regular Xcode configuration and
 the upload script rejects Sparkle dependencies, embedded frameworks and feed settings.
-Alpha exports set `testFlightInternalTestingOnly`. For a beta, RC, or stable build,
-add the processed build to the external group behind the
+To distribute a test or stable build to external testers, add the processed
+build to the group behind the
 [public invitation](https://testflight.apple.com/join/zmTpjDWR) and complete any
 [required review](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/).
 An upload alone does not distribute a build to this group.

@@ -48,49 +48,50 @@ class TestFeed(unittest.TestCase):
             self.assertTrue(entitlements)
 
     def test_selection_does_not_regress_on_late_retries(self):
-        tags = ["v1.2.0-beta.1", "v1.2.0-rc.1", "v1.1.0", "v1.2.0-alpha.1", "v1.0.0"]
-        self.assertEqual(items(tags, "v1.1.0"), ["v1.2.0-rc.1", "v1.1.0"])
-        self.assertEqual(items(["v1.2.0"] + tags, "v1.2.0-beta.1"), ["v1.2.0"])
+        tags = ["v1.2.0-test.10", "v1.2.0-test.9", "v1.1.0", "v1.1.0-test.11", "v1.0.0"]
+        self.assertEqual(items(tags, "v1.1.0"), ["v1.2.0-test.10", "v1.1.0"])
+        self.assertEqual(items(["v1.2.0"] + tags, "v1.2.0-test.9"), ["v1.2.0"])
+        self.assertEqual(items(["v1.3.0"] + tags, "v1.2.0-test.10"), ["v1.3.0"])
 
-    def test_unsigned_draft_and_alpha_are_excluded(self):
+    def test_unsigned_draft_and_retired_channels_are_excluded(self):
         old = release("v1.0.0")
         old["assets"].pop()
-        data = [old, release("v1.1.0-alpha.1"), release("v1.1.0-rc.1", draft=True)]
+        data = [old, release("v1.1.0-test.2", draft=True)]
+        data.extend(release(f"v1.1.0-{channel}.1") for channel in ("alpha", "beta", "rc"))
         for entry in data:
             with self.assertRaises(ValueError):
                 candidates(data, entry["tag_name"])
-        data.append(release("v1.1.0-beta.1"))
-        self.assertEqual(len(candidates(data, "v1.1.0-beta.1")), 1)
+        data.append(release("v1.1.0-test.1"))
+        self.assertEqual([v.tag for v, _ in candidates(data, "v1.1.0-test.1")], ["v1.1.0-test.1"])
         data[-1]["assets"].pop(0)
         with self.assertRaises(ValueError):
-            candidates(data, "v1.1.0-beta.1")
+            candidates(data, "v1.1.0-test.1")
 
-    def test_xml_uses_numeric_build_and_default_channel(self):
-        for stage in ("beta", "rc"):
-            preview = "v1.3.0-" + stage + ".2"
-            selected = candidates([release("v1.2.2"), release(preview)], preview)
-            xml = feed([(v, data, build, "sig", 123) for (v, data), build in zip(selected, [22, 19])])
-            channel = ET.fromstring(xml).find("channel")
-            self.assertEqual(channel.findtext("s:bundleIdentifier", namespaces=NS), BUNDLE_ID)
-            beta, stable = channel.findall("item")
-            self.assertEqual(beta.findtext("s:channel", namespaces=NS), "beta")
-            self.assertIsNone(stable.find("s:channel", NS))
-            self.assertEqual(beta.findtext("s:version", namespaces=NS), "22")
-            self.assertEqual(beta.findtext("s:shortVersionString", namespaces=NS), preview[1:])
-            self.assertEqual(beta.findtext("description"), release(preview)["body"])
-            for item in (beta, stable):
-                self.assertEqual(item.find("description").get(f"{{{SPARKLE}}}format"), "markdown")
-            enclosure = beta.find("enclosure")
-            self.assertTrue(enclosure.get("url").endswith(f"/{preview}/{dmg_name(preview)}"))
-            self.assertEqual(enclosure.get(f"{{{SPARKLE}}}edSignature"), "sig")
-            self.assertEqual(enclosure.get("length"), "123")
+    def test_xml_uses_numeric_build_and_only_labels_the_test_channel(self):
+        preview = "v1.3.0-test.2"
+        selected = candidates([release("v1.2.2"), release(preview)], preview)
+        xml = feed([(v, data, build, "sig", 123) for (v, data), build in zip(selected, [22, 19])])
+        channel = ET.fromstring(xml).find("channel")
+        self.assertEqual(channel.findtext("s:bundleIdentifier", namespaces=NS), BUNDLE_ID)
+        test, stable = channel.findall("item")
+        self.assertEqual(test.findtext("s:channel", namespaces=NS), "test")
+        self.assertIsNone(stable.find("s:channel", NS))
+        self.assertEqual(test.findtext("s:version", namespaces=NS), "22")
+        self.assertEqual(test.findtext("s:shortVersionString", namespaces=NS), preview[1:])
+        self.assertEqual(test.findtext("description"), release(preview)["body"])
+        for item in (test, stable):
+            self.assertEqual(item.find("description").get(f"{{{SPARKLE}}}format"), "markdown")
+        enclosure = test.find("enclosure")
+        self.assertTrue(enclosure.get("url").endswith(f"/{preview}/{dmg_name(preview)}"))
+        self.assertEqual(enclosure.get(f"{{{SPARKLE}}}edSignature"), "sig")
+        self.assertEqual(enclosure.get("length"), "123")
 
     def test_only_direct_configuration_requests_sparkle_services(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            configure(root, "v1.2.3-rc.2", base64.b64encode(bytes(32)).decode())
+            configure(root, "v1.2.3-test.2", base64.b64encode(bytes(32)).decode())
             info = plistlib.loads((root / "Direct.plist").read_bytes())
-            self.assertEqual(info["PasketRelease"], "1.2.3-rc.2")
+            self.assertEqual(info["PasketRelease"], "1.2.3-test.2")
             for key in ("SUEnableDownloaderService", "SUEnableInstallerLauncherService",
                         "SUEnableAutomaticChecks", "SURequireSignedFeed",
                         "SUVerifyUpdateBeforeExtraction", "SURequireFeedBundleIdentifier"):

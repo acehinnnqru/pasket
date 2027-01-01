@@ -150,9 +150,14 @@ Choose **Check for Updates…** from the menu bar, or choose **Updates…** in t
 to manage automatic checks and installation. If your version has no update controls,
 install a newer GitHub release manually once to get them.
 
-Turn on **Include beta updates** to receive betas and release candidates alongside
-stable releases. Turning it off keeps your current version until a newer stable
-release is available. Alpha builds are available by manual download only.
+In **Settings → General → Updates…**, turn on **Include test updates** and click
+**Check for Updates…** to look for the latest test build. Automatic checks use
+the same setting. Turning it off keeps your current version until a newer stable
+release is available.
+
+If you still see **Include beta updates**, install a stable release with test
+support or download a test build from [GitHub Releases](https://github.com/acehinnnqru/pasket/releases).
+Pasket carries your previous choice over to the new setting.
 
 ## Development
 

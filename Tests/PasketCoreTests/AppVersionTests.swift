@@ -8,7 +8,7 @@ struct AppVersionTests {
         #expect(version.displayString == "1.2.3 (42)")
     }
 
-    @Test(arguments: ["1.2.3", "1.2.3-alpha.1", "1.2.3-beta.2", "1.2.3-rc.3"])
+    @Test(arguments: ["1.2.3", "1.2.3-test.1", "1.2.3-alpha.1", "1.2.3-beta.2", "1.2.3-rc.3"])
     func directBuildPreservesReleaseLabel(release: String) {
         let version = AppVersion(info: [
             "PasketRelease": release, "CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "42"

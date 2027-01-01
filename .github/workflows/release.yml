@@ -51,6 +51,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Older parsers reject the entire tag history once a -test.N tag exists.
+      - name: Use the default branch's version tooling for manual retries
+        if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        run: git restore --source="$GITHUB_SHA" -- .github/scripts/version.py .github/scripts/test_version.py
+
       - name: Validate the release tag
         id: tag
         run: |
@@ -58,8 +63,12 @@ jobs:
           python3 .github/scripts/version.py check "$RELEASE_TAG" >/dev/null 2>&1
           commit="$(git rev-parse --verify HEAD)"
           printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
-          # Pre-updater tags must remain retryable without new tooling.
+          # All historical alpha, beta and RC tags predate the updater.
           if [[ -f .github/scripts/build-direct.sh ]]; then
+            if [[ "$RELEASE_TAG" == *-* && "$RELEASE_TAG" != *-test.* ]]; then
+              echo '::error::Choose test or stable for new releases.'
+              exit 1
+            fi
             echo "sparkle=true" >> "$GITHUB_OUTPUT"
           fi
           echo 'Release tag validation succeeded.'
@@ -115,6 +124,11 @@ jobs:
           [[ "${xcode_version%%$'\n'*}" == "Xcode 27.1" ]]
           echo 'Toolchain validation succeeded.'
 
+      # The packaging script repeats the version check on the tagged project.
+      - name: Use the same version parser as validation for manual retries
+        if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        run: git restore --source="$GITHUB_SHA" -- .github/scripts/version.py
+
       - name: Prepare the pinned Sparkle distribution
         if: needs.validate.outputs.sparkle == 'true'
         env:
@@ -166,7 +180,7 @@ jobs:
           fi
 
       - name: Sign the stapled update image
-        if: needs.validate.outputs.sparkle == 'true' && !contains(env.RELEASE_TAG, '-alpha.')
+        if: needs.validate.outputs.sparkle == 'true'
         env:
           SPARKLE_DIR: ${{ runner.temp }}/sparkle
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
@@ -203,7 +217,7 @@ jobs:
           category=asset-upload
           base="$asset_directory/pasket-$RELEASE_TAG-universal"
           assets=("$base.zip" "$base.dmg")
-          if [[ "$SPARKLE" == true && "$RELEASE_TAG" != *-alpha.* ]]; then
+          if [[ "$SPARKLE" == true ]]; then
             assets+=("$base.dmg.sig")
           fi
           gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber >/dev/null 2>&1
@@ -214,7 +228,7 @@ jobs:
   updates:
     name: Publish the signed update feed
     needs: [validate, release]
-    if: needs.validate.outputs.sparkle == 'true' && !contains(inputs.tag || github.ref_name, '-alpha.')
+    if: needs.validate.outputs.sparkle == 'true'
     permissions:
       contents: read
       pages: write

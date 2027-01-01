@@ -13,7 +13,7 @@ import tempfile
 from xml.etree import ElementTree as ET
 
 from updates import BUNDLE_ID
-from version import PROJECT, git, parse_tag, read_versions
+from version import CHANNELS, PROJECT, git, parse_tag, read_versions
 
 
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
@@ -25,7 +25,7 @@ def dmg_name(tag):
 
 
 def candidates(releases, expected_tag):
-    """Keep the newest stable and, only if newer, the newest beta/RC."""
+    """Keep the latest stable release and the latest test build if it is newer."""
     selected = {}
     found = False
     for entry in releases:
@@ -34,19 +34,19 @@ def candidates(releases, expected_tag):
         if entry["draft"] or dmg_name(tag) + ".sig" not in assets:
             continue  # Also excludes releases predating Sparkle.
         version = parse_tag(tag)
-        if version.stage == 0:
+        if version.channel not in CHANNELS:
             continue
         if dmg_name(tag) not in assets:
             raise ValueError("Signed release is missing the disk image")
         if tag == expected_tag:
             found = True
-        channel = "" if version.stage == 3 else "beta"
+        channel = version.channel
         if channel not in selected or version > selected[channel][0]:
             selected[channel] = (version, entry)
     if not found:
         raise ValueError("Expected signed release is not published")
-    if "beta" in selected and "" in selected and selected["beta"][0] < selected[""][0]:
-        del selected["beta"]
+    if "test" in selected and "stable" in selected and selected["test"][0] < selected["stable"][0]:
+        del selected["test"]
     return sorted(selected.values(), key=lambda item: item[0], reverse=True)
 
 
@@ -63,8 +63,8 @@ def feed(items):
         ET.SubElement(item, f"{{{SPARKLE}}}version").text = str(build)
         ET.SubElement(item, f"{{{SPARKLE}}}shortVersionString").text = version.label
         ET.SubElement(item, f"{{{SPARKLE}}}minimumSystemVersion").text = "26.0"
-        if version.stage != 3:
-            ET.SubElement(item, f"{{{SPARKLE}}}channel").text = "beta"
+        if version.channel != "stable":
+            ET.SubElement(item, f"{{{SPARKLE}}}channel").text = version.channel
         notes = ET.SubElement(item, "description", {f"{{{SPARKLE}}}format": "markdown"})
         notes.text = entry.get("body") or f"Pasket {version.label}"
         url = f"https://github.com/acehinnnqru/pasket/releases/download/{version.tag}/{dmg_name(version.tag)}"

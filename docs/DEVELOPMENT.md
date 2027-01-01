@@ -127,8 +127,16 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   stored bundle identifier, falling back to name only for records without one.
   Source attribution uses the existing capture metadata. Grouping follows the
   latest saved time for each distinct item. Search keeps dates, groups and image strips in Timeline.
-  Click a time to mark a whole group. Timeline shows individual circles on hover
-  and while any items are marked. Filled circles show paste order.
+  Click the marker to mark a whole group. The time shares that action outside
+  search. In search results, the time clears the query and centers the group's
+  first matching ID in the new layout. Numbered rows use their own ID. Keep
+  filters and marks, and retain the destination summary across page boundaries.
+  Management uses the same jump with its own filters, focus and checked items.
+  The Back arrow restores the previous query, match level, focus and viewport
+  after the results reload. Each window keeps one return point until the search
+  or filters change or the window closes. Keep Escape behavior unchanged.
+  Timeline shows individual circles on hover and while any items are marked.
+  Filled circles show paste order.
 - **Management…** in the menu bar and More actions opens a resizable window with its own
   query, local-day range, focus and checkboxes. It reads from the same persistence actor,
   including every search level in time order. The sidebar and date picker filter the results together.

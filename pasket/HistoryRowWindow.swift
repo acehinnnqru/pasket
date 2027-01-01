@@ -28,9 +28,17 @@ nonisolated struct HistoryRowWindow {
         if index >= first + capacity { first = index - capacity + 1 }
     }
 
+    mutating func center(_ index: Int, count: Int) {
+        scroll(to: index - capacity / 2, count: count)
+    }
+
+    mutating func scroll(to index: Int, count: Int) {
+        first = max(0, min(index, count - capacity))
+    }
+
     mutating func scroll(by distance: Int, count: Int) {
         let end = max(0, count - capacity)
-        first = min(end, max(0, min(first, end) + distance))
+        scroll(to: min(first, end) + distance, count: count)
     }
 
     // Page the list and cursor together. A wheel gesture may have left the
@@ -130,6 +138,9 @@ struct HistoryRowList<Row: View, Footer: View>: View {
     let items: [ClipboardHistoryReference]
     let selectedID: UUID?
     let revision: UUID
+    var jumpID: UUID?
+    var viewportPosition: HistoryViewportPosition?
+    var restoreOffset: Double?
     @Binding var window: HistoryRowWindow
     let acceptsScroll: Bool
     let load: (Range<Int>) async -> Void
@@ -185,6 +196,17 @@ struct HistoryRowList<Row: View, Footer: View>: View {
             }
         }
         .onChange(of: items.count) { window.scroll(by: 0, count: items.count) }
+        .onChange(of: jumpID) {
+            if let jumpID, jumpID == selectedID, let index = items.firstIndex(where: { $0.id == jumpID }) {
+                window.center(index, count: items.count)
+            }
+        }
+        .onChange(of: restoreOffset) {
+            if let restoreOffset { window.scroll(to: Int(restoreOffset), count: items.count) }
+        }
+        .onChange(of: visible.startIndex, initial: true) {
+            viewportPosition?.offset = Double(visible.startIndex)
+        }
         .task(id: LoadRequest(revision: revision, pages: start..<end)) {
             await load((start * pageSize)..<(end * pageSize))
         }

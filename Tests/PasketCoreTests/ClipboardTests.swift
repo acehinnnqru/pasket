@@ -128,6 +128,98 @@ struct ClipboardTests {
         await fixture.cleanUp()
     }
 
+    @Test func timestampJumpRetainsTheExactDistantResultAndMarksWithinFilters() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        let notes = ClipboardSource(name: "Notes", bundleIdentifier: "test.notes")
+        let now = Date.now
+        let entries = (0..<300).map { index in
+            let title = [85, 260].contains(index) ? "Meeting" : "Note"
+            return ClipboardItem.text("\(title) \(index)", source: notes, at: now.addingTimeInterval(-Double(index)))
+        }
+        let other = ClipboardItem.text("Meeting elsewhere", source: .unknown, at: now)
+        let link = ClipboardItem.text("https://example.com/meeting", source: notes, at: now)
+        try await ClipboardPersistence(directory: fixture.directory).save(ClipboardHistory(items: [link, other] + entries))
+        await fixture.start()
+        store.filter = .text
+        store.sourceFilter = .bundle("test.notes")
+        store.query = "Meeting"
+        await store.flush()
+        #expect(store.historyReferences.map(\.id) == [entries[85].id, entries[260].id])
+        store.toggleMarks([entries[85].id])
+        store.jumpToTime(of: entries[260].id)
+        #expect(store.timelineJumpID == nil)
+        await store.flush()
+        #expect(store.query.isEmpty && store.resultQuery.isEmpty)
+        #expect(store.historyReferences.map(\.id) == entries.map(\.id))
+        #expect(store.timelineJumpID == entries[260].id)
+        #expect(store.selectedItem == entries[260])
+        #expect(store.markedIDs == [entries[85].id])
+        #expect(store.items.count == ClipboardHistoryLayout.pageSize + 2)
+        store.moveSelection(by: 1)
+        await store.flush()
+        #expect(store.selectedID == entries[261].id)
+        #expect(store.timelineJumpID == nil)
+        #expect(store.canReturnToSearch)
+        store.returnToSearch()
+        await store.flush()
+        #expect(!store.canReturnToSearch)
+        #expect(store.query == "Meeting")
+        #expect(store.selectedIDs == [entries[85].id])
+        #expect(store.markedIDs == [entries[85].id])
+        #expect(store.historyReferences.map(\.id) == [entries[85].id, entries[260].id])
+        store.jumpToTime(of: entries[260].id)
+        store.query = "Note 21"
+        await store.flush()
+        #expect(store.timelineJumpID == nil)
+        #expect(!store.canReturnToSearch)
+        #expect(store.restoredSearchOffset == nil)
+        #expect(store.resultQuery == "Note 21")
+        #expect(store.selectedID == entries[21].id)
+        await fixture.cleanUp()
+    }
+
+    @Test func backRestoresBroaderMatchesAndDistantFocusOnlyInTheCurrentPanel() async throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        let now = Date.now
+        let literals = (0..<80).map {
+            ClipboardItem.text("help \($0)", source: .unknown, at: now.addingTimeInterval(-Double($0)))
+        }
+        let initials = ClipboardItem.text("Loki Phrase", source: .unknown, at: now.addingTimeInterval(-100))
+        try await ClipboardPersistence(directory: fixture.directory).save(ClipboardHistory(items: literals + [initials]))
+        await fixture.start()
+        store.prepareForPresentation()
+        store.query = "  lp "
+        await store.flush()
+        await store.loadBroaderMatches()
+        store.moveSelection(to: initials.id)
+        await store.flush()
+        let results = store.historyReferences
+        store.viewport.offset = 2_400.5
+        store.jumpToTime(of: literals[3].id)
+        await store.flush()
+        store.viewport.offset = 0
+        store.returnToSearch()
+        #expect(store.restoredSearchOffset == nil)
+        await store.flush()
+        #expect(store.query == "  lp ")
+        #expect(store.searchLevel == .initials)
+        #expect(store.historyReferences == results)
+        #expect(store.selectedItem == initials)
+        #expect(store.restoredSearchOffset == 2_400.5)
+
+        store.jumpToTime(of: initials.id)
+        await store.flush()
+        store.invalidatePresentation()
+        store.prepareForPresentation()
+        await store.flush()
+        #expect(!store.canReturnToSearch)
+        #expect(store.restoredSearchOffset == nil)
+        #expect(store.query.isEmpty)
+        await fixture.cleanUp()
+    }
+
     @Test func snapshotsKeepRequestedAndRetainedSummariesInIndexOrder() async throws {
         let fixture = try Fixture()
         let persistence = ClipboardPersistence(directory: fixture.directory)

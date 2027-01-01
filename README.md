@@ -21,11 +21,12 @@
 ### Find and preview earlier copies
 
 Search by keyword or use **Filter** to narrow the timeline by content type
-and source app. Preview a result, then press **Return** to paste it into
+and source app. Click a timestamp to see nearby copies, then use the back
+arrow to return to your results. Preview an entry and press **Return** to paste it into
 the app you were using. Turn on **Search Text in Images**
 to find screenshots by the words in them. Recognition runs on your Mac.
 
-![Clipboard timeline with three Dock icons and a larger preview of the blue icon](docs/images/history.png)
+![Timeline after a timestamp jump with a back arrow beside search and a preview of the blue Dock icon](docs/images/history.png)
 
 ### Paste several things together
 
@@ -34,7 +35,7 @@ signature. Mark each line with **Tab** and check the numbers for paste order.
 **Paste Together** also works with groups of files or, in supported apps,
 multiple images.
 
-![Search results for Mail with three lines numbered in signature order](docs/images/paste-together.png)
+![Mail search results with clickable timestamps and three lines numbered in signature order](docs/images/paste-together.png)
 
 ### Fill one field at a time
 

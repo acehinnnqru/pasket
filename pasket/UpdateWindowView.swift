@@ -1,9 +1,17 @@
 #if PASKET_DIRECT
 import SwiftUI
 
+@Observable final class UpdateWindowLayout {
+    var visibleFrame: CGRect?
+
+    // Leave a little room between the window and the menu bar or Dock.
+    var bounds: CGRect? { visibleFrame?.insetBy(dx: 0, dy: 16) }
+}
+
 struct UpdateWindowView: View {
     @ObservedObject var updates: AppUpdates
     let dockIcon: DockIconPreferences
+    let layout: UpdateWindowLayout
     @Environment(\.pasketReduceMotion) private var reduceMotion
     private var session: UpdateSession { updates.session }
     private var appName: String { session.version.map { "Pasket \($0)" } ?? "Pasket" }
@@ -36,6 +44,7 @@ struct UpdateWindowView: View {
             }
         }
         .frame(width: 420)
+        .frame(maxHeight: layout.bounds?.height)
         .fixedSize(horizontal: false, vertical: true)
         .modifier(PasketSurface())
         .onWindowEscape(perform: session.close)
@@ -94,8 +103,7 @@ struct UpdateWindowView: View {
     }
 
     private func releaseNotes(_ notes: AttributedString) -> some View {
-        let maxHeight: CGFloat = 180
-        return VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
             SettingsSectionHeader(title: "What’s New")
             let text = Text(notes)
                 .font(.system(size: 13))
@@ -106,12 +114,13 @@ struct UpdateWindowView: View {
                 .accessibilityIdentifier("updateReleaseNotes")
             ViewThatFits(in: .vertical) {
                 text
-                ScrollView { text }.frame(height: maxHeight)
+                ScrollView { text }
             }
-            .frame(maxHeight: maxHeight)
+            .frame(maxHeight: 420)
             .padding(12)
             .modifier(SettingsCard())
         }
+        .layoutPriority(-1)
         .accessibilityElement(children: .contain)
     }
 

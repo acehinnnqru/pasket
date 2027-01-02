@@ -109,9 +109,11 @@ Omit that line and its gap when neither is available.
 Dock icon, status card and content insets. Keep the status or progress beside the icon
 and the actions in a fixed footer. Use the same automatic installation row as Settings.
 Release notes use selectable 13-point text with 4 points of line spacing. Let short
-notes fit their content and scroll longer notes within 180 points so the version,
-preference and actions remain visible on a small screen. With reduced motion, show
-status text in place of indeterminate progress and retain measurable progress.
+notes fit their content and give longer notes up to 420 points before scrolling.
+Leave 16 points above and below the window within the current screen's visible frame.
+On smaller screens, shrink the notes viewport first so the version, preference and
+actions remain visible. With reduced motion, show status text in place of
+indeterminate progress and retain measurable progress.
 
 ## Settings layout
 
@@ -668,7 +670,9 @@ use Up and Down to change the preview without changing the checked items.
 Timeline should retain its fixed-width tiles.
 Verify that Select All covers filtered results across pages and the window retains its frame after reopening.
 Verify that Escape dismisses its date picker before the window. In About, check the selected
-Dock icon, both version formats, and the GitHub link.
+Dock icon, both version formats, and the GitHub link. In Pasket Update, check short
+and scrolling notes, including notes loaded after the window opens. Verify that the
+footer stays visible when moving the window between screens of different heights.
 For Live Text previews, verify the I-beam over recognized text, direct dragging and
 Command-C, aspect-fit alignment after resizing, and that clicking search or changing
 items clears the preview selection.

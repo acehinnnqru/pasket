@@ -69,6 +69,16 @@ struct SettingsNavigationTests {
         #expect(navigation.results().items == [.login])
     }
 
+    @Test(arguments: ["Text Separator", "Paste Together", "blank line", "分隔符", "合并粘贴", "换行"])
+    func pasteSeparatorIsSearchableInGeneral(_ query: String) {
+        var navigation = SettingsNavigation()
+        navigation.search(query)
+        let results = navigation.results()
+        #expect(results.items == [.textSeparator])
+        #expect(results.counts == [.general: 1])
+        #expect(results.sections.first?.id == .panel)
+    }
+
     @Test func historySourceOptionsAreSearchableInAppearance() {
         var navigation = SettingsNavigation()
         navigation.search("history source icon")

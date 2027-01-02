@@ -380,15 +380,23 @@ horizontal padding 9, and a 12-point regular label, matching Restore Defaults in
 Primary actions share a subtle accent fill and outline instead of a separate solid-fill style.
 
 Grouped action menus use a minimum row height of 32 and 8-point horizontal content padding.
+In multi-selection **Options**, keep all actions one click away. Group **Merge Images**
+with the controls that affect only the merged PNG. Give layout and background one row
+each to fit the smallest panel. Use the current choice’s name below the row title
+in 11-point secondary text with a 3-point gap. Keep the 16-point symbols and gradient
+samples inside separate menu buttons with the standard 8-point horizontal padding
+and a 2-point gap between buttons. Use `PasketShape.compact` for each sample and the
+exported gradient colors. The square samples leave space for all five backgrounds.
+Outline the selected control in the accent color and expose the choice name on hover
+and to accessibility tools. Keep the selected layout and background visible when
+moving the keyboard highlight. **Round Outer Corners** affects only the outer contour
+of the exported PNG.
 
-The image merge **Background** submenu replaces the paste action rows in place so all
-presets fit within the history panel. It uses the same menu surface and row style.
-A 32 × 16 point gradient sample uses `PasketShape.compact` and the exported colors.
-The sample matches the icon height and spans twice its width to show the color transition.
-Keep the preset name and selected checkmark visible so color alone never conveys selection.
-**Round Outer Corners** uses the same checkmark treatment as **Reverse Order**. It affects
-only the outer contour of the exported PNG. Source images retain their own corner shapes.
-The exported PNG uses pixel dimensions independent of these menu measurements.
+Keep **Reverse Order** between dividers. Name the affected actions for the current
+selection in 11-point secondary text below the title. Align the checkmark and shortcut
+with the title and allow 6 points of vertical padding so the description can wrap.
+Keep **Pin** separate because it always uses history order. The **Text Separator**
+for **Paste Together** is a saved preference in **General → History panel**.
 
 Use `PasketPicker` for date ranges in Statistics and Management, type-filter memory
 in Settings and equivalent single-selection dropdowns. They share `PasketPickerLabel`

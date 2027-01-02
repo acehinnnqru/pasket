@@ -12,6 +12,7 @@ enum ClipboardPin {
 @MainActor @Observable
 final class ClipboardStore {
     let filterPreferences: ClipboardFilterPreferences
+    let pastePreferences: ClipboardPastePreferences
     let captureFilters: ClipboardCaptureFilters
     let syncPreferences: ClipboardSyncPreferences
     private(set) var syncError: String?
@@ -202,10 +203,11 @@ final class ClipboardStore {
     private let pageSize = ClipboardHistoryLayout.pageSize
 
     init(directory: URL = ClipboardPersistence.applicationDirectory(), pasteboard: NSPasteboard = .general,
-         filterPreferences: ClipboardFilterPreferences? = nil, statisticsDefaults: UserDefaults = .standard,
-         captureFilters: ClipboardCaptureFilters? = nil, syncPreferences: ClipboardSyncPreferences? = nil,
-         syncDrive: ClipboardSyncDrive = ClipboardSyncDrive()) {
+         filterPreferences: ClipboardFilterPreferences? = nil, pastePreferences: ClipboardPastePreferences? = nil,
+         statisticsDefaults: UserDefaults = .standard, captureFilters: ClipboardCaptureFilters? = nil,
+         syncPreferences: ClipboardSyncPreferences? = nil, syncDrive: ClipboardSyncDrive = ClipboardSyncDrive()) {
         self.filterPreferences = filterPreferences ?? ClipboardFilterPreferences()
+        self.pastePreferences = pastePreferences ?? ClipboardPastePreferences()
         self.captureFilters = captureFilters ?? ClipboardCaptureFilters()
         self.syncPreferences = syncPreferences ?? ClipboardSyncPreferences()
         self.syncDrive = syncDrive

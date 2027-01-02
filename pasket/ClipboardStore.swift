@@ -337,8 +337,14 @@ final class ClipboardStore {
 
     var selectedItem: ClipboardItem? {
         guard let item = filteredItems.first(where: { $0.id == selectedID }) else { return nil }
-        return !isDebugMode && selectedDetail?.id == item.id && selectedDetail?.copiedAt == item.copiedAt
-            ? selectedDetail : item
+        return previewDetail(for: item) ?? item
+    }
+
+    // A summary can end in the middle of a URL and still look like a valid link.
+    func previewDetail(for item: ClipboardItem, hoverDetail: ClipboardItem? = nil) -> ClipboardItem? {
+        let detail = item.id == selectedID ? selectedDetail : hoverDetail
+        guard !isDebugMode, let detail, detail.id == item.id, detail.copiedAt == item.copiedAt else { return nil }
+        return detail
     }
     var canSelectText: Bool {
         guard !isDebugMode, !isLoading, !isSearching, !storageBlocked,
@@ -418,8 +424,8 @@ final class ClipboardStore {
         }
         // History summaries only carry the first 500 characters.
         let detail: ClipboardItem
-        if let selectedDetail, selectedDetail.id == item.id, selectedDetail.copiedAt == item.copiedAt {
-            detail = selectedDetail
+        if let loaded = previewDetail(for: item) {
+            detail = loaded
         } else {
             guard let loaded = try? await loadFullItem(item.id) else { return nil }
             detail = loaded
@@ -1398,6 +1404,26 @@ final class ClipboardStore {
 
     func imageData(for image: ClipboardImage) async throws -> Data {
         try await persistence.imageData(image)
+    }
+
+    func imageToSave(for item: ClipboardItem) -> ClipboardImage? {
+        guard item.kind == .image, !isDebugMode, !unavailableItems.contains(item.id) else { return nil }
+        return item.image
+    }
+
+    // Resolve again on click. The original may have moved or disappeared since the preview opened.
+    func revealFiles(for item: ClipboardItem, inFinder reveal: ([URL]) -> Void) throws {
+        guard !isDebugMode, item.kind == .file, !item.files.isEmpty else { return }
+        do {
+            try ClipboardFileAccess.withResolvedFiles(item.files) { urls, files in
+                updateFiles(files, for: item.id, replacing: item.files)
+                unavailableItems.remove(item.id)
+                reveal(urls)
+            }
+        } catch {
+            unavailableItems.insert(item.id)
+            throw error
+        }
     }
 
     // Hovering a summary needs the untruncated content without replacing the

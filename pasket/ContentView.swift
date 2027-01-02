@@ -7,6 +7,7 @@ struct ContentView: View {
     @Bindable var shortcuts: GlobalShortcutManager
     @Bindable var pasteController: ClipboardPasteController
     var onDismiss: () -> Void
+    var onPreviewOpened: () -> Void = {}
     var onPasteCopiedItem: (UInt32?) -> Void
     var onOpenSettings: () -> Void
     var onOpenManagement: () -> Void = {}
@@ -48,19 +49,21 @@ struct ContentView: View {
         store.selectedItem.map(identity)
     }
 
-    private var previewItem: ClipboardItem? {
+    private var previewSummary: ClipboardItem? {
         guard store.isPresented, keyboardMode != .visual else { return nil }
         guard !isDialogPresented,
               let id = timelinePreview.displayedID(focus: store.selectedID, pinned: appearance.keepTimelinePreviewOpen)
         else { return nil }
-        if id == store.selectedID { return store.selectedItem }
-        guard let summary = store.filteredItems.first(where: { $0.id == id }) else { return nil }
-        if let hoverDetail, hoverDetail.id == id, hoverDetail.copiedAt == summary.copiedAt { return hoverDetail }
-        return summary
+        return store.filteredItems.first(where: { $0.id == id })
     }
 
     private var previewIdentity: PreviewIdentity? {
-        previewItem.map(identity)
+        previewSummary.map(identity)
+    }
+
+    private var hoverSummary: ClipboardItem? {
+        guard let item = previewSummary, item.id != store.selectedID, !item.hasImagePreview else { return nil }
+        return item
     }
 
     private enum HistoryMenu { case filter, options, more }
@@ -138,12 +141,7 @@ struct ContentView: View {
 
     private var selectedImageToSave: ClipboardImage? {
         guard store.selectedIDs.count == 1, let item = store.selectedItem else { return nil }
-        return imageToSave(for: item)
-    }
-
-    private func imageToSave(for item: ClipboardItem) -> ClipboardImage? {
-        guard item.kind == .image, !store.isDebugMode, !store.unavailableItems.contains(item.id) else { return nil }
-        return item.image
+        return store.imageToSave(for: item)
     }
 
     var body: some View {
@@ -545,7 +543,7 @@ struct ContentView: View {
     @ViewBuilder
     private var floatingPreview: some View {
         if let historyWindows {
-            TimelinePreviewHost(windows: historyWindows, detail: previewItem.map { item in
+            TimelinePreviewHost(windows: historyWindows, detail: previewSummary.map { item in
                 itemPreview(for: item)
                     .id(item.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -564,14 +562,13 @@ struct ContentView: View {
         historyLayout
         .modifier(TimelinePreviewDelay(preview: timelinePreview, enabled: canPreviewAutomatically,
                                        historyWindows: historyWindows))
-        .task(id: previewIdentity) {
-            let item = previewItem
+        .task(id: previewIdentity) { await store.loadPreview(for: previewSummary) }
+        // The same visible item can switch between focus and hover without changing its ID.
+        .task(id: hoverSummary.map(identity)) {
             hoverDetail = nil
-            await store.loadPreview(for: item)
-            if let item, item.id != store.selectedID, !item.hasImagePreview, !Task.isCancelled {
-                let detail = await store.loadHoverDetail(for: item)
-                if !Task.isCancelled { hoverDetail = detail }
-            }
+            guard let item = hoverSummary else { return }
+            let detail = await store.loadHoverDetail(for: item)
+            if !Task.isCancelled { hoverDetail = detail }
         }
         .task(id: selectionIdentity) { if store.isPresented { await store.loadSelection() } }
         .onChange(of: keyboardMode) {
@@ -1139,7 +1136,7 @@ struct ContentView: View {
         .accessibilityAddTraits(selection.selected ? .isSelected : [])
         .contextMenu {
             let ids = selection.selected ? store.selectedIDs : [item.id]
-            if ids.count == 1, let image = imageToSave(for: item) {
+            if ids.count == 1, let image = store.imageToSave(for: item) {
                 Button("Save Image…", systemImage: "square.and.arrow.down") { onSaveImage(image) }
                     .accessibilityIdentifier("saveClipboardImageFromRow")
             }
@@ -1151,8 +1148,11 @@ struct ContentView: View {
         }
     }
 
-    private func itemPreview(for item: ClipboardItem) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+    private func itemPreview(for summary: ClipboardItem) -> some View {
+        let detail = store.previewDetail(for: summary, hoverDetail: hoverDetail)
+        let item = detail ?? summary
+        let presentation = store.presentationID
+        return VStack(alignment: .leading, spacing: 16) {
             ClipboardKindBadge(kind: item.kind)
             Group {
                 switch item.kind {
@@ -1177,17 +1177,27 @@ struct ContentView: View {
                     }
                 default:
                     ScrollView {
-                        ClipboardTextPreview(text: item.content,
-                                             mask: store.captureFilters.maskPasswords ? item.passwordMask : nil)
+                        ClipboardTextPreview(
+                            text: item.content, mask: store.captureFilters.maskPasswords ? item.passwordMask : nil,
+                            destination: detail?.previewURL,
+                            onOpened: { if store.presentationID == presentation { onPreviewOpened() } },
+                            onError: { if store.presentationID == presentation { previewError($0) } }
+                        )
                     }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .layoutPriority(1)
+            ClipboardPreviewButton(store: store, item: item, onSaveImage: onSaveImage,
+                                   onReveal: onPreviewOpened, onError: previewError)
             information(for: item)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
+    }
+
+    private func previewError(_ message: String) {
+        store.toasts.show(message, source: .notice, title: "Preview", style: .error)
     }
 
     private func imagePreview(for item: ClipboardItem) -> some View {
@@ -2526,23 +2536,36 @@ struct ClipboardKindBadge: View {
     }
 }
 
-struct ClipboardTextPreview: View {
-    let text: String
-    let mask: String?
+struct ClipboardPreviewButton: View {
+    let store: ClipboardStore
+    let item: ClipboardItem
+    let onSaveImage: (ClipboardImage) -> Void
+    var onReveal: () -> Void = {}
+    let onError: (String) -> Void
 
     var body: some View {
         Group {
-            if let mask {
-                // Never copy the display-only asterisks via native text selection.
-                Text(verbatim: mask).textSelection(.disabled)
-            } else {
-                Text(text).textSelection(.enabled)
+            if let image = store.imageToSave(for: item) {
+                Button("Save Image…", systemImage: "square.and.arrow.down") { onSaveImage(image) }
+                    .disabled(store.pasteQueue.isPasting)
+                    .accessibilityIdentifier("savePreviewImage")
+            } else if item.kind == .file, !item.files.isEmpty, !store.isDebugMode {
+                Button("Reveal in Finder", systemImage: "folder") {
+                    do {
+                        try store.revealFiles(for: item) { urls in
+                            NSWorkspace.shared.activateFileViewerSelecting(urls)
+                            onReveal()
+                        }
+                    } catch {
+                        onError("A file is unavailable. Copy the original files again in Finder to update their location.")
+                    }
+                }
+                .disabled(store.unavailableItems.contains(item.id))
+                .accessibilityIdentifier("revealPreviewFiles")
             }
         }
-        .font(.system(size: 14))
-        .lineSpacing(3)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(PasketButtonStyle(hasBackground: true))
+        .fixedSize()
     }
 }
 
@@ -2598,36 +2621,6 @@ struct ClipboardImagePreview: View {
             transaction.animation = nil
             transaction.disablesAnimations = true
         }
-    }
-}
-
-enum PasketShape {
-    static let controlRadius: CGFloat = 8
-    static let menuInset: CGFloat = 6
-    static let panelRadius: CGFloat = 20
-
-    static var compact: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-    }
-
-    static var control: RoundedRectangle {
-        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-    }
-
-    static var card: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-    }
-
-    static var menu: RoundedRectangle {
-        // Keep the outer curve concentric with the inset menu items.
-        RoundedRectangle(cornerRadius: controlRadius + menuInset, style: .continuous)
-    }
-}
-
-extension View {
-    // Keep the symbol centered at its natural size. Text and shortcuts sit outside this frame.
-    func pasketButtonIcon() -> some View {
-        frame(width: 14, height: 16)
     }
 }
 

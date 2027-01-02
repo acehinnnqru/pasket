@@ -19,10 +19,10 @@ when the change belongs to every instance; avoid copying its implementation into
 
 | Component | Location | Responsibility |
 | --- | --- | --- |
-| `PasketShape` | [ContentView.swift](pasket/ContentView.swift) | Compact, control, card, and menu shapes |
+| `PasketShape` | [PasketShape.swift](pasket/PasketShape.swift) | Compact, control, card, and menu shapes |
 | `PasketBadgeStyle`, `ClipboardKindBadge` | [ContentView.swift](pasket/ContentView.swift) | Noninteractive badges for Setup and the item type in both history previews |
 | `PasketButtonStyle` | [ContentView.swift](pasket/ContentView.swift) | Standard buttons and their interaction states |
-| `pasketButtonIcon()` | [ContentView.swift](pasket/ContentView.swift) | Centered icon frame for buttons, independent of symbol dimensions |
+| `pasketButtonIcon()` | [PasketShape.swift](pasket/PasketShape.swift) | Centered icon frame for buttons, independent of symbol dimensions |
 | `PasketPicker`, `PasketPickerMenu`, `PasketPickerOverlay` | [ContentView.swift](pasket/ContentView.swift) | Single-selection dropdowns and their window-level presentation |
 | `PasketPickerLabel`, `PasketPickerOption` | [ContentView.swift](pasket/ContentView.swift) | Shared dropdown triggers and options for Timeline, Management, Settings, and Statistics |
 | `PasketCloseButton` | [ContentView.swift](pasket/ContentView.swift) | Window and notification close controls |
@@ -564,6 +564,17 @@ When **Mask Passwords** is enabled, use the same masked text in history rows,
 previews, pins, the paste queue, and accessibility labels.
 Render the mask as nonselectable text so copying a selection cannot substitute
 the displayed asterisks for the original. Preserve ordinary text selection elsewhere.
+
+In Timeline and Management previews, keep web and email addresses in primary
+text without an underline. A secondary arrow after the last line of a web address
+signals that it opens even before hover. On hover, tint the arrow or show the
+email envelope in the accent color and add a 0.12 accent fill in `PasketShape.control`.
+Use regular button padding and reserve the symbol's space so wrapping stays stable.
+Keep the symbol outside the selectable text. Preserve the link pointer, accessible
+action and native drag selection. For files and captured images, place a single
+labeled `PasketButtonStyle` button below the preview content, aligned to its
+leading edge and outside the scroll area. This keeps the action visible without
+covering the image or its Live Text selection.
 
 History image previews and loaded thumbnails have no added background fill, so image
 transparency and aspect-fit margins reveal the surrounding panel or row surface.

@@ -113,18 +113,35 @@ nonisolated struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
 
     static func classify(_ text: String) -> ClipboardKind {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !value.contains(where: \.isWhitespace),
-           let url = URLComponents(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-           let host = url.host, !host.isEmpty, url.url != nil {
-            return .link
-        }
+        if webURL(value) != nil { return .link }
+        return isEmailAddress(value) ? .email : .text
+    }
+
+    // Use only with the full item. A truncated history summary can still be a valid URL.
+    var previewURL: URL? {
+        guard kind == .link || kind == .email, passwordMask == nil else { return nil }
+        let value = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == .link { return Self.webURL(value) }
+
+        // A literal ? or # in the address must never introduce mail headers or a fragment.
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "@.-_~+"))
+        guard Self.isEmailAddress(value), let recipient = value.addingPercentEncoding(withAllowedCharacters: allowed)
+        else { return nil }
+        return URL(string: "mailto:\(recipient)")
+    }
+
+    private static func webURL(_ value: String) -> URL? {
+        guard !value.contains(where: \.isWhitespace),
+              let url = URLComponents(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              let host = url.host, !host.isEmpty else { return nil }
+        return url.url
+    }
+
+    private static func isEmailAddress(_ value: String) -> Bool {
         let emailPattern = #"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$"#
-        if value.range(of: emailPattern, options: .regularExpression) != nil,
-           let local = value.split(separator: "@").first, !local.hasPrefix("."), !local.hasSuffix("."),
-           !local.contains("..") {
-            return .email
-        }
-        return .text
+        guard value.range(of: emailPattern, options: .regularExpression) != nil,
+              let local = value.split(separator: "@").first else { return false }
+        return !local.hasPrefix(".") && !local.hasSuffix(".") && !local.contains("..")
     }
 }
 

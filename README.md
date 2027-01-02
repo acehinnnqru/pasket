@@ -48,9 +48,10 @@ or app and use **Paste Next**. Copying something new ends the queue.
 
 ### Merge images into one PNG
 
-Select two or more images. In **Options**, arrange them side by side, stack
-them vertically or make a grid. Keep the gaps transparent or choose a gradient
-background. **Merge Images** copies the PNG and keeps the originals in history.
+Select two or more images. In **Options**, click a layout icon to arrange them
+side by side, stack them vertically or make a grid. Keep the gaps transparent
+or pick a gradient swatch. **Merge Images** copies the PNG and keeps the
+originals in history.
 
 ![Merge Images options with three numbered icons and the Grid layout selected](docs/images/merge-images.png)
 

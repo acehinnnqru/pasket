@@ -69,18 +69,23 @@ remembers both widths. Double-click a side to reset that window's width.
 
 Select multiple entries with **Command-click**, **Shift-click**, or **Tab**,
 or use **Select Recent** (**Shift-Tab**) to select your latest batch of copies,
-then choose **Paste Together**. The result depends on what you selected.
+then choose **Paste Together** (**Option-1**). The result depends on what you selected.
 
 - Combine text, links, and emails with a new line, space, blank line, or no separator.
 - Paste multiple file entries as a group.
 - Paste several images together in apps that support multiple clipboard images.
 
-**Reverse Order** is on by default for Paste Together, Merge Images and Paste Queue.
-The numbers beside marked entries show the order. Turn it off in **Options** to start at the top.
+Choose **Text Separator** under **Settings → General → History panel**.
+Pasket remembers your choice between launches. The default is **New Line**.
+
+**Options → Reverse Order** (**Option-7**) is on by default. The numbers beside
+marked entries show the order for **Paste Together**, **Start Paste Queue**, and
+**Merge Images**. The menu shows which of these actions apply to your selection.
+Turn off **Reverse Order** to start at the top. **Pin** always uses history order.
 
 ## Fill one field at a time
 
-Use **Start Paste Queue** to work through a selection in order. Pasket pastes the
+Use **Start Paste Queue** (**Option-2**) to work through a selection in order. Pasket pastes the
 first item. Move to the next field or app and use **Paste Next** for the next one.
 If no Paste Next shortcut is set, Pasket offers to configure one before starting.
 You can also use the panel and menu bar controls.
@@ -95,13 +100,17 @@ Copying something new cancels the queue.
 Select two or more images and choose **Options → Merge Images** (**Option-3**).
 Pasket selects the merged PNG at the top of history, shows its preview, and copies it to
 the clipboard. Press **Return** to paste it or **Option-P** to pin it.
-Two images go side by side by default. Three or more use a grid. You can also stack
-them vertically with **Top to Bottom**. By default, images have a 12-pixel transparent gap.
-For a framed PNG, choose **Options → Background** and select **Aurora**, **Sunset**,
-**Mint**, or **Graphite** before merging. Each preset adds a continuous gradient and soft shadows.
+
+To adjust the PNG before merging, click a layout icon or background swatch in **Options**.
+Use **↑/↓** to move between rows, **←/→** to move between choices, and **Return** to select.
+Two images default to **Side by Side** (**Option-4**). Three or more default to **Grid**
+(**Option-6**). To stack images vertically, choose **Top to Bottom** (**Option-5**).
+
+**None** leaves a 12-pixel transparent gap between images. **Aurora**, **Sunset**,
+**Mint**, and **Graphite** add a continuous gradient and soft shadows.
 Use **Options → Round Outer Corners** to switch between rounded and square corners on the merged PNG.
 Each source image keeps its own shape. Outer corners default to square with **None** and rounded
-with a gradient. Changing the selection resets both options.
+with a gradient. Changing the selection resets the layout, background, and corners.
 
 To keep a copy on disk, choose **Save Image…** in the preview or right-click
 the merged image and choose the same command.

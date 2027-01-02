@@ -85,7 +85,6 @@ struct ContentView: View {
     @State private var pasteFeedback = 0
     @State private var isOptionHeld = false
     @State private var pasteControlFrame: CGRect = .zero
-    @State private var textSeparator: ClipboardTextSeparator = .newline
     @State private var mergeLayout: ClipboardImageMergeLayout?
     @State private var mergeStyle = ClipboardImageMergeStyle()
     @State private var reversePasteOrder = true
@@ -188,12 +187,13 @@ struct ContentView: View {
                                                      takesFocus: !isOptionHeld, canSaveImage: selectedImageToSave != nil,
                                                      onSelect: performAction, onDismiss: dismissMenus)
                         } else {
-                            ClipboardPasteActionsMenu(canCombine: store.canCombineSelection,
-                                                      canPaste: store.canCopySelection && !store.isSearching && !store.pasteQueue.isPasting,
-                                                      canPin: store.canPinSelection, pinShortcut: shortcuts.pinShortcut,
-                                                      imageCount: store.canMergeSelection ? store.selectedIDs.count : 0,
+                            let menu = ClipboardPasteMenu(canCombine: store.canCombineSelection,
+                                                          imageCount: store.canMergeSelection ? store.selectedIDs.count : 0,
+                                                          canPaste: store.canCopySelection && !store.isSearching && !store.pasteQueue.isPasting,
+                                                          canPin: store.canPinSelection)
+                            ClipboardPasteActionsMenu(menu: menu, pinShortcut: shortcuts.pinShortcut,
                                                       showsNumberShortcuts: isOptionHeld,
-                                                      separator: $textSeparator, mergeLayout: $mergeLayout,
+                                                      mergeLayout: $mergeLayout,
                                                       mergeStyle: $mergeStyle,
                                                       reversed: $reversePasteOrder,
                                                       onPaste: { dismissMenus(); pasteCombinedSelection() },
@@ -596,7 +596,6 @@ struct ContentView: View {
             isOptionHeld = false
             presentedMenu = nil
             reversePasteOrder = true
-            textSeparator = .newline
             mergeLayout = nil
             mergeStyle = ClipboardImageMergeStyle()
             isConfirmingDeletion = false
@@ -1553,7 +1552,7 @@ struct ContentView: View {
     private func pasteCombinedSelection() {
         guard store.selectedIDs.count == 1 || store.canCombineSelection else { return }
         let presentation = store.presentationID
-        let separator = textSeparator
+        let separator = store.pastePreferences.separator
         let reversed = reversePasteOrder
         let keyCode = pasteInvocationKey
         Task {
@@ -1898,115 +1897,68 @@ private struct ClipboardMenuSurface: ViewModifier {
     }
 }
 
-private struct ClipboardPasteActionsMenu: View {
-    @Environment(\.historyNormalMode) private var normalMode
-    @Environment(\.historyKeymap) private var keymap
-    private enum Row: Hashable {
-        case together, queue, merge, pin, reverse, background, roundedCorners, back
-        case preset(ClipboardImageBackground)
-        case separator(ClipboardTextSeparator)
-        case layout(ClipboardImageMergeLayout)
-
-        var title: String {
-            switch self {
-            case .together: "Paste Together"
-            case .queue: "Start Paste Queue"
-            case .merge: "Merge Images"
-            case .pin: "Pin"
-            case .background: "Background"
-            case .roundedCorners: "Round Outer Corners"
-            case .back: "Back to Options"
-            case .preset(let value): value.rawValue
-            case .reverse: "Reverse Order"
-            case .separator(let value): value.title
-            case .layout(let value): value.title
-            }
-        }
-
-        var symbol: String? {
-            switch self {
-            case .together: "doc.on.clipboard"
-            case .queue: "text.insert"
-            case .merge: "photo.stack"
-            case .pin: "pin"
-            case .back: "chevron.left"
-            case .background: "paintpalette"
-            default: nil
-            }
+private extension ClipboardPasteMenu.Action {
+    var title: String {
+        switch self {
+        case .together: "Paste Together"
+        case .queue: "Start Paste Queue"
+        case .merge: "Merge Images"
+        case .pin: "Pin"
+        case .roundedCorners: "Round Outer Corners"
+        case .preset(let value): value.rawValue
+        case .reverse: "Reverse Order"
+        case .layout(let value): value.title
         }
     }
 
-    let canCombine: Bool
-    let canPaste: Bool
-    let canPin: Bool
+    var symbol: String? {
+        switch self {
+        case .together: "doc.on.clipboard"
+        case .queue: "text.insert"
+        case .merge: "photo.stack"
+        case .pin: "pin"
+        case .layout(.horizontal): "rectangle.split.2x1"
+        case .layout(.vertical): "rectangle.split.1x2"
+        case .layout(.grid): "square.grid.2x2"
+        default: nil
+        }
+    }
+}
+
+private struct ClipboardPasteActionsMenu: View {
+    private typealias Action = ClipboardPasteMenu.Action
+    @Environment(\.historyNormalMode) private var normalMode
+    @Environment(\.historyKeymap) private var keymap
+    let menu: ClipboardPasteMenu
     let pinShortcut: GlobalShortcut?
-    let imageCount: Int
     let showsNumberShortcuts: Bool
-    @Binding var separator: ClipboardTextSeparator
     @Binding var mergeLayout: ClipboardImageMergeLayout?
     @Binding var mergeStyle: ClipboardImageMergeStyle
     @Binding var reversed: Bool
-    @State private var showsBackgrounds = false
     var onPaste: () -> Void
     var onQueue: () -> Void
     var onPin: () -> Void
     var onMerge: (ClipboardImageMergeLayout) -> Void
     var onDismiss: () -> Void
-    @State private var highlighted: Row? = .together
-    @State private var lastHighlighted: Row = .together
+    @State private var highlighted: Action? = .together
+    @State private var lastHighlighted: Action = .together
+    @State private var backgroundKeys = false
     @FocusState private var isFocused: Bool
+
     private var selectedLayout: ClipboardImageMergeLayout {
-        mergeLayout ?? .defaultLayout(for: imageCount)
+        mergeLayout ?? .defaultLayout(for: menu.imageCount)
     }
 
-    private var pasteActions: [Row] {
-        imageCount > 1 ? [.together, .queue, .merge] : [.together, .queue]
-    }
-
-    private var pasteOptions: [Row] {
-        imageCount > 1 ? ClipboardImageMergeLayout.allCases.map(Row.layout)
-            : ClipboardTextSeparator.allCases.map(Row.separator)
-    }
-
-    // Pin has its own shortcut. Keep the numbered paste and merge actions stable.
-    private var numberedRows: [Row] { pasteActions + pasteOptions + [.reverse] }
-
-    private func shortcut(for row: Row) -> String? {
-        switch row {
+    private func shortcut(for action: Action) -> String? {
+        switch action {
         case .pin: keymap.hint(.pin)
-        case .background: keymap.hint(.background)
         case .roundedCorners: keymap.hint(.roundedCorners)
-        case .back: keymap.hint(.back)
-        case .preset(let value): ClipboardImageBackground.allCases.firstIndex(of: value).map { String($0 + 1) }
-        default: numberedRows.firstIndex(of: row).map { String($0 + 1) }
+        default: action.number.map { String($0) }
         }
     }
 
-    private var rows: [Row] {
-        if showsBackgrounds {
-            return [.back] + ClipboardImageBackground.allCases.map(Row.preset)
-        }
-        // A two-image grid duplicates Side by Side.
-        var options = pasteOptions.filter { $0 != .layout(.grid) || imageCount > 2 }
-        if imageCount > 1 { options += [.background, .roundedCorners] }
-        return pasteActions + [.pin] + options + [.reverse]
-    }
-
-    private var enabledRows: [Row] {
-        rows.filter { row in
-            switch row {
-            case .together: canCombine && canPaste
-            case .queue, .merge: canPaste
-            case .pin: canPin
-            case .separator: canCombine
-            case .layout, .reverse, .background, .roundedCorners, .back, .preset: true
-            }
-        }
-    }
-
-    private func isSelected(_ row: Row) -> Bool {
-        switch row {
-        case .separator(let value): value == separator
+    private func isSelected(_ action: Action) -> Bool {
+        switch action {
         case .layout(let value): value == selectedLayout
         case .preset(let value): value == mergeStyle.background
         case .roundedCorners: mergeStyle.roundedCorners
@@ -2017,74 +1969,131 @@ private struct ClipboardPasteActionsMenu: View {
 
     private var menuRows: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(rows, id: \.self) { row in
-                if row == .separator(.newline) || row == .layout(.horizontal) {
-                    if !canCombine, imageCount == 0 {
-                        Text(ClipboardBatch.unsupportedMessage)
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true).padding(8)
+            ForEach(menu.rows, id: \.self) { row in
+                if let first = row.first {
+                    if first == .merge || first == .reverse || first == .pin {
+                        Divider().padding(.horizontal, 8).padding(.vertical, 4)
                     }
-                    Divider().padding(.horizontal, 8).padding(.vertical, 4)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(imageCount > 1 ? "Merge Images Only" : "Paste Together Only")
-                            .font(.system(size: 11, weight: .semibold))
-                        if imageCount > 1 {
-                            Text(canCombine ? "Save and copy as one PNG" : "Combine images and files as one PNG")
-                                .font(.system(size: 11))
-                        } else {
-                            Text("Separate text with").font(.system(size: 11))
-                        }
+                    switch first {
+                    case .layout:
+                        choices(row, title: "Layout", value: selectedLayout.title)
+                    case .preset:
+                        choices(row, title: "Background", value: mergeStyle.background.rawValue, isBackground: true)
+                            .accessibilityIdentifier("mergeImageBackground")
+                    default:
+                        actionButton(first)
                     }
-                    .foregroundStyle(.secondary).padding(8)
-                }
-                if row == .reverse {
-                    Divider().padding(.horizontal, 8).padding(.vertical, 4)
-                    Text(imageCount > 1 ? "Applies to pasting and merging" : "Applies to Paste Together and Paste Queue")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true).padding(8)
-                }
-                Button { choose(row) } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: row.symbol ?? "checkmark")
-                            .frame(width: 16)
-                            .opacity(row.symbol != nil || isSelected(row) ? 1 : 0)
-                        Text(row.title).frame(maxWidth: .infinity, alignment: .leading)
-                        if row == .background {
-                            Text(mergeStyle.background.rawValue).foregroundStyle(.secondary)
-                            swatch(mergeStyle.background)
-                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                        } else if case .preset(let value) = row {
-                            swatch(value)
-                        }
-                        if normalMode, !showsNumberShortcuts, let key = shortcut(for: row) {
-                            ShortcutKeycap(key: key).foregroundStyle(.secondary)
-                        } else if row == .pin, let pinShortcut {
-                            ShortcutKeycaps(shortcut: pinShortcut).foregroundStyle(.secondary)
-                        } else if showsNumberShortcuts, let index = numberedRows.firstIndex(of: row) {
-                            Text("\(index + 1)")
-                                .monospacedDigit().foregroundStyle(.secondary)
-                        }
+                    if first == .together, !menu.canCombine {
+                        Text("Use Paste Queue for mixed content.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 8)
                     }
-                }
-                .buttonStyle(PasketMenuItemStyle(isHighlighted: highlighted == row, isSelected: isSelected(row)))
-                .accessibilityIdentifier("pinClipboardItem", isEnabled: row == .pin)
-                .accessibilityHint("Keep each selected item in a separate floating window", isEnabled: row == .pin)
-                .accessibilityIdentifier("mergeImageRoundedCorners", isEnabled: row == .roundedCorners)
-                .accessibilityHint("Round the four outer corners of the merged PNG", isEnabled: row == .roundedCorners)
-                .accessibilityIdentifier("mergeImageBackground", isEnabled: row == .background)
-                .accessibilityIdentifier("mergeClipboardImages", isEnabled: row == .merge)
-                .accessibilityHint("Show the merged image in history and copy it to the clipboard", isEnabled: row == .merge)
-                .focusable(false)
-                .disabled(!enabledRows.contains(row))
-                .onHover { hovering in
-                    if hovering, enabledRows.contains(row) {
-                        highlighted = row
-                        lastHighlighted = row
-                    }
-                    else if highlighted == row { highlighted = nil }
                 }
             }
+        }
+    }
+
+    private func actionButton(_ action: Action) -> some View {
+        Button { choose(action) } label: {
+            HStack(alignment: action == .reverse ? .firstTextBaseline : .center, spacing: 8) {
+                Image(systemName: action.symbol ?? "checkmark")
+                    .frame(width: 16)
+                    .opacity(action.symbol != nil || isSelected(action) ? 1 : 0)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(action.title)
+                    if action == .reverse {
+                        Text(menu.reverseScope)
+                            .font(.system(size: 11)).foregroundStyle(Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                shortcutHint(for: action)
+            }
+            .padding(.vertical, action == .reverse ? 6 : 0)
+        }
+        .buttonStyle(PasketMenuItemStyle(isHighlighted: highlighted == action, isSelected: isSelected(action)))
+        .accessibilityIdentifier("pinClipboardItem", isEnabled: action == .pin)
+        .accessibilityHint("Keep each selected item in a separate floating window", isEnabled: action == .pin)
+        .accessibilityIdentifier("mergeImageRoundedCorners", isEnabled: action == .roundedCorners)
+        .accessibilityHint("Round the four outer corners of the merged PNG", isEnabled: action == .roundedCorners)
+        .accessibilityIdentifier("mergeClipboardImages", isEnabled: action == .merge)
+        .accessibilityHint("Show the merged image in history and copy it to the clipboard", isEnabled: action == .merge)
+        .focusable(false)
+        .disabled(!menu.isEnabled(action))
+        .onHover { hover($0, over: action) }
+    }
+
+    private func choices(_ actions: [Action], title: String, value: String, isBackground: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                Text(value).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if isBackground, normalMode, !showsNumberShortcuts, let key = keymap.hint(backgroundKeys ? .back : .background) {
+                ShortcutKeycap(key: key).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 2) {
+                ForEach(actions, id: \.self) { action in
+                    Button { choose(action) } label: {
+                        if case .preset(let preset) = action {
+                            VStack(spacing: 2) {
+                                swatch(preset)
+                                if backgroundKeys, let key = shortcut(for: action) {
+                                    ShortcutKeycap(key: key).fixedSize().frame(width: 16)
+                                }
+                            }
+                        } else if let symbol = action.symbol {
+                            HStack(spacing: 8) {
+                                Image(systemName: symbol).frame(width: 16)
+                                shortcutHint(for: action)
+                            }
+                        }
+                    }
+                    .buttonStyle(PasketMenuItemStyle(isHighlighted: highlighted == action, isSelected: isSelected(action)))
+                    .overlay {
+                        if isSelected(action) {
+                            PasketShape.control.strokeBorder(Color.accentColor).allowsHitTesting(false)
+                        }
+                    }
+                    .focusable(false)
+                    .help(action.title)
+                    .accessibilityLabel(action.title)
+                    .onHover { hover($0, over: action) }
+                }
+            }
+            .fixedSize()
+        }
+        .padding(.leading, 8)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+    }
+
+    @ViewBuilder
+    private func swatch(_ value: ClipboardImageBackground) -> some View {
+        Group {
+            if value == .transparent {
+                Image(systemName: "nosign")
+            } else {
+                PasketShape.compact
+                    .fill(LinearGradient(colors: value.colors.map { Color(cgColor: $0) },
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+        }
+        .frame(width: 16, height: 16)
+    }
+
+    @ViewBuilder
+    private func shortcutHint(for action: Action) -> some View {
+        if normalMode, !showsNumberShortcuts, let key = shortcut(for: action) {
+            ShortcutKeycap(key: key).foregroundStyle(.secondary).opacity(backgroundKeys ? 0 : 1)
+        } else if action == .pin, let pinShortcut {
+            ShortcutKeycaps(shortcut: pinShortcut).foregroundStyle(.secondary)
+        } else if showsNumberShortcuts, let number = action.number {
+            Text("\(number)").monospacedDigit().foregroundStyle(.secondary)
         }
     }
 
@@ -2094,78 +2103,94 @@ private struct ClipboardPasteActionsMenu: View {
             .modifier(ClipboardMenuSurface(opensUpward: true))
             .focusable().focusEffectDisabled().focused($isFocused)
             .onAppear {
-                lastHighlighted = enabledRows.first ?? .reverse
-                highlighted = lastHighlighted
+                highlight(menu.enabledRows.first?.first ?? .reverse)
                 isFocused = true
             }
-            .historyMenuKeys(enabled: normalMode, map: keymap, items: enabledRows, key: shortcut, move: move, select: choose)
+            .historyMenuKeys(enabled: normalMode, map: keymap, items: menu.shortcuts(forBackground: backgroundKeys),
+                             key: shortcut, move: move, select: choose)
             .onKeyPress(.downArrow) { move(by: 1); return .handled }
             .onKeyPress(.upArrow) { move(by: -1); return .handled }
             .onKeyPress(.return) {
-                choose(highlighted ?? lastHighlighted)
+                choose(lastHighlighted)
                 return .handled
             }
-            .onKeyPress(.rightArrow) {
-                guard (highlighted ?? lastHighlighted) == .background else { return .ignored }
-                choose(.background)
-                return .handled
-            }
-            .onKeyPress(.leftArrow) {
-                guard showsBackgrounds else { return .ignored }
-                choose(.back)
-                return .handled
-            }
+            .onKeyPress(.rightArrow) { moveAcross(by: 1) }
+            .onKeyPress(.leftArrow) { moveAcross(by: -1) }
             .onExitCommand {
-                if showsBackgrounds { choose(.back) } else { onDismiss() }
+                if backgroundKeys { endBackgroundKeys() } else { onDismiss() }
             }
-            .background {
-                ShortcutEventMonitor { event in
-                    guard !showsBackgrounds, showsNumberShortcuts, pinShortcut?.matches(event) != true,
-                          event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option else { return false }
-                    let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4,
-                                kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7]
-                    guard let index = keys.firstIndex(of: Int(event.keyCode)) else { return false }
-                    if !event.isARepeat { choose(numberedRows[index]) }
-                    return true
-                }
-            }
+            .background { ShortcutEventMonitor(onKeyDown: handleShortcut) }
             .accessibilityElement(children: .contain).accessibilityLabel("Paste actions and options")
     }
 
-    @ViewBuilder
-    private func swatch(_ value: ClipboardImageBackground) -> some View {
-        if value != .transparent {
-            PasketShape.compact
-                .fill(LinearGradient(colors: value.colors.map { Color(cgColor: $0) },
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 32, height: 16)
-                .accessibilityHidden(true)
+    private func handleShortcut(_ event: NSEvent) -> Bool {
+        if normalMode, menu.imageCount > 1, let key = HistoryKeymap.key(for: event) {
+            if key == keymap.hint(.background) {
+                backgroundKeys = true
+                highlight(.preset(mergeStyle.background))
+                return true
+            }
+            if backgroundKeys, key == keymap.hint(.back) {
+                endBackgroundKeys()
+                return true
+            }
         }
+        guard showsNumberShortcuts, !backgroundKeys, pinShortcut?.matches(event) != true,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option else { return false }
+        let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7]
+        guard let index = keys.firstIndex(of: Int(event.keyCode)) else { return false }
+        if !event.isARepeat, let action = menu.shortcuts(forBackground: false).first(where: { $0.number == index + 1 }) {
+            choose(action)
+        }
+        return true
+    }
+
+    private func endBackgroundKeys() {
+        backgroundKeys = false
+        highlight(.preset(mergeStyle.background))
+    }
+
+    private func highlight(_ action: Action) {
+        lastHighlighted = action
+        highlighted = action
+    }
+
+    private func hover(_ hovering: Bool, over action: Action) {
+        // While Vim numbers target swatches, Return must stay in that row too.
+        if backgroundKeys {
+            guard case .preset = action else { return }
+        }
+        if hovering, menu.isEnabled(action) { highlight(action) }
+        else if highlighted == action { highlighted = nil }
     }
 
     private func move(by offset: Int) {
-        let rows = enabledRows
-        guard !rows.isEmpty else { return }
-        // Mouse exit clears only visual feedback, preserving the keyboard action target.
-        let index = rows.firstIndex(of: highlighted ?? lastHighlighted) ?? 0
-        lastHighlighted = rows[(index + offset + rows.count) % rows.count]
-        highlighted = lastHighlighted
+        if backgroundKeys { _ = moveAcross(by: offset); return }
+        let rows = menu.enabledRows
+        guard let index = rows.firstIndex(where: { $0.contains(lastHighlighted) }) else { return }
+        let row = rows[(index + offset + rows.count) % rows.count]
+        if let action = row.first(where: isSelected) ?? row.first { highlight(action) }
     }
 
-    private func choose(_ row: Row) {
-        guard enabledRows.contains(row) else { return }
-        switch row {
+    private func moveAcross(by offset: Int) -> KeyPress.Result {
+        guard let row = menu.enabledRows.first(where: { $0.contains(lastHighlighted) }),
+              row.count > 1, let index = row.firstIndex(of: lastHighlighted) else { return .ignored }
+        highlight(row[(index + offset + row.count) % row.count])
+        return .handled
+    }
+
+    private func choose(_ action: Action) {
+        guard menu.isEnabled(action) else { return }
+        backgroundKeys = false
+        switch action {
         case .together: onPaste()
         case .queue: onQueue()
         case .pin: onPin()
         case .merge: onMerge(selectedLayout)
         case .roundedCorners: mergeStyle.roundedCorners.toggle()
-        case .background, .back, .preset:
-            if case .preset(let value) = row { mergeStyle.background = value }
-            showsBackgrounds = row == .background
-            lastHighlighted = showsBackgrounds ? .preset(mergeStyle.background) : .background
-            highlighted = lastHighlighted
-        case .separator(let value): separator = value
+        case .preset(let value):
+            mergeStyle.background = value
+            highlight(action)
         case .layout(let value): mergeLayout = value
         case .reverse: reversed.toggle()
         }

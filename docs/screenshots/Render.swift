@@ -59,6 +59,7 @@ struct Screenshots {
         sync.updateDevices([remote.uuidString: "Studio Mac"])
         let store = ClipboardStore(directory: directory, pasteboard: board,
                                    filterPreferences: ClipboardFilterPreferences(defaults: defaults),
+                                   pastePreferences: ClipboardPastePreferences(defaults: defaults),
                                    statisticsDefaults: defaults, captureFilters: ClipboardCaptureFilters(defaults: defaults),
                                    syncPreferences: sync,
                                    syncDrive: ClipboardSyncDrive(identityToken: { nil }, containerURL: { nil }))

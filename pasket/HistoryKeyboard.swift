@@ -100,7 +100,7 @@ nonisolated enum HistoryCommand: String, CaseIterable {
         case .settings: ("Open Settings", ",")
         case .background: ("Choose image background", "b")
         case .roundedCorners: ("Toggle rounded corners", "c")
-        case .back: ("Return from image backgrounds", "h")
+        case .back: ("Leave background shortcuts", "h")
         case .paste: ("Paste", "↩")
         case .escape: ("Back or dismiss", "esc")
         }

@@ -236,20 +236,29 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
 - With multiple entries selected, **Paste Together** combines text, links, and emails using a new
   line by default, writes images as separate PNG or GIF pasteboard items in one operation, or writes
   file entries as one group of file references. Multiple-image paste requires destination app
-  support. **Options** lets you choose New Line, Space, Blank Line, or None as the text separator
-  and toggle **Reverse Order**. Numbers beside marked entries reflect that order. All selected content
-  is loaded and all files are resolved before writing. An unavailable item stops the action.
+  support. **Settings → General → History panel → Text Separator** saves the choice of New Line,
+  Space, Blank Line, or None across launches. The separator applies only to text, links, and emails.
+  All selected content is loaded and all files are resolved before writing. An unavailable
+  item stops the action.
+- **Options → Reverse Order** (Option-7) is on by default. The numbers beside marked entries
+  show the order for **Paste Together** (Option-1), **Start Paste Queue** (Option-2), and
+  **Merge Images**. The menu lists the affected actions for the current selection.
+  **Pin** stays in its own group and always uses history order.
 - For two or more images, **Options → Merge Images** (Option-3) copies one PNG in the numbered
   order and selects it at the top of history. The panel stays open with the merged image in
   the preview. Press Return to paste it or use **Options → Pin** to open a floating window.
   Merging clears the search and switches Files to Images so the result is visible.
   Repeating the same merge reuses the entry. Saved images and individual image file references can be mixed.
-  Layout, background, and corner options replace text separators and reset when the selection changes.
-  Two images default to **Side by Side**.
-  Larger selections default to **Grid**, filled left to right, then top to bottom.
-  **Top to Bottom** stacks images vertically. Images keep their pixel dimensions and are
+  Layout, background, and corner controls appear with **Merge Images** and reset when the selection changes.
+  Click an icon or swatch, or use Up/Down to move between rows, Left/Right to move within
+  the layout or background row, and Return to select. In Vim Normal mode, **b** assigns
+  1–5 to the background swatches until you select one or cancel with **h** or Escape.
+  **c** toggles the outer corners.
+  Two images default to **Side by Side** (Option-4).
+  Larger selections default to **Grid** (Option-6), filled left to right, then top to bottom.
+  **Top to Bottom** (Option-5) stacks images vertically. Images keep their pixel dimensions and are
   centered in their cells. GIFs contribute their first frame.
-  **Background → None** leaves a 12-pixel transparent gap between rows and columns with no
+  The **None** background leaves a 12-pixel transparent gap between rows and columns with no
   outer border. **Aurora**, **Sunset**, **Mint**, and **Graphite** fill the entire canvas with
   one diagonal gradient. They add a 32-pixel outer inset, 16-pixel gaps, and a soft shadow per image.
   **Round Outer Corners** defaults to off for **None** and on for gradients. Toggling it overrides
@@ -1021,10 +1030,13 @@ For the desktop smoke test:
    Command-click separated rows, Shift-click across date groups, and Command-Shift-click to append
    a range. Extend and shrink with Shift-Up/Down, including across the first 50 loaded rows. Confirm
    plain arrows preserve mouse selections and Tab marks while moving focus, filtering drops hidden
-   selections, and the numbers on marked rows follow Reverse Order. Check every separator with text,
-   links, and emails, and paste multiple file
-   entries into Finder. Paste three images together into an app that supports multiple clipboard
-   images and check normal and reversed order. Verify Paste Queue remains available.
+   selections, and the numbers on marked rows follow Reverse Order. Check that the actions listed
+   for Reverse Order match each selection and that pins always open in history order.
+   Try each **Text Separator** in **Settings → General → History panel** with text, links,
+   and emails. Check that it survives a relaunch and that Option-3 through Option-6 have
+   no effect on text. Check that merge controls appear only for two or more images.
+   Paste multiple file entries into Finder. Paste three images together into an app that supports
+   multiple clipboard images and check normal and reversed order. Verify Paste Queue remains available.
    Pin two long notes with **Options → Pin**, then select several images and press Option-P.
    Check that each entry opens in its own window, the notes show their full text, and the
    clipboard stays unchanged. Pin a mixed selection that includes an existing pin and
@@ -1033,13 +1045,14 @@ For the desktop smoke test:
    with the new PNG selected and visible at the top, previewed side by side, then in a grid.
    Confirm no pin opens automatically. Press Option-P to pin the result and check that the
    clipboard still contains the merged PNG.
-   Select the originals again. Open **Background** with Right Arrow, choose a gradient with
-   Up/Down and Return, and merge. Check the gradient across the gaps and outer inset.
+   Select the originals again. Click a layout icon and a gradient swatch. Repeat using
+   Up/Down, Left/Right, and Return. Check that **Grid** and Option-6 are available only
+   for three or more images. Merge and check the gradient across the gaps and outer inset.
    Repeat with **Round Outer Corners** off and check that the PNG has square outer corners.
    Merge a square-cornered image with a rounded one and verify both retain their shapes.
    With **None**, turn on **Round Outer Corners** and check that the corners are transparent.
    Reopen the menu with a new selection and verify **None** is selected. Check that Escape
-   returns from the backgrounds to the main menu before dismissing it.
+   dismisses Options from the layout or background row.
    Switch to **Top to Bottom** and test Option-3 with reversed order.
    A missing file or image must leave the clipboard unchanged. Mixed types must offer
    Start Paste Queue as the primary action and explain why Paste Together is disabled.

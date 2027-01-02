@@ -65,7 +65,7 @@ enum SettingsGroup: String, CaseIterable {
         switch self {
         case .startup: [.login]
         case .sync: [.sync]
-        case .panel: [.preview, .filter, .folder]
+        case .panel: [.preview, .filter, .textSeparator, .folder]
         #if PASKET_DIRECT
         case .updates: [.updates]
         #endif
@@ -88,6 +88,7 @@ enum SettingsItem: String, CaseIterable {
     case sync = "Sync Clipboard History"
     case preview = "Keep Timeline preview open"
     case filter = "Remember type filter"
+    case textSeparator = "Text Separator"
     case folder = "Default Image Save Folder"
     #if PASKET_DIRECT
     case updates = "Software Updates"
@@ -123,6 +124,7 @@ enum SettingsItem: String, CaseIterable {
         case .sync: "iCloud Drive Apple Account device name Handoff Universal Clipboard 同步 云盘 账号 设备名 机器名 剪贴板 接力 通用剪贴板"
         case .preview: "window 时间线 预览 窗口 固定"
         case .filter: "memory reset types minute seconds until quit 筛选 过滤 记住 记忆 类型"
+        case .textSeparator: "paste together delimiter new line newline space blank line none 文本分隔符 合并粘贴 一起粘贴 换行 空格 空行 无"
         case .folder: "directory path picture export 图片 图像 保存 文件夹 路径 导出"
         #if PASKET_DIRECT
         case .updates: "automatic check install stable test beta release version 更新 升级 版本 正式版 测试版"

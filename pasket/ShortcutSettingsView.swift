@@ -35,7 +35,7 @@ struct ShortcutSettingsView: View {
     @State private var impactChanged = false
 
     private enum SettingsPicker: Equatable {
-        case typeFilter, appearance, motion, sourceApp, sourceDevice
+        case typeFilter, textSeparator, appearance, motion, sourceApp, sourceDevice
     }
 
     private enum KeymapFeedback {
@@ -439,7 +439,7 @@ struct ShortcutSettingsView: View {
     @ViewBuilder
     private func settingRow(_ item: SettingsItem) -> some View {
         switch item {
-        case .login, .sync, .preview, .filter, .folder:
+        case .login, .sync, .preview, .filter, .textSeparator, .folder:
             generalRow(item)
         #if PASKET_DIRECT
         case .updates:
@@ -528,11 +528,13 @@ struct ShortcutSettingsView: View {
     #endif
 
     private func generalRow(_ item: SettingsItem) -> some View {
+        @Bindable var pastePreferences = store.pastePreferences
         let symbol = switch item {
         case .login: "power"
         case .sync: "icloud"
         case .preview: "rectangle.split.2x1"
         case .filter: "line.3.horizontal.decrease"
+        case .textSeparator: "text.alignleft"
         default: "folder"
         }
         return HStack(alignment: .top, spacing: 10) {
@@ -588,6 +590,13 @@ struct ShortcutSettingsView: View {
                             memory.title
                         }
                         .accessibilityIdentifier("clipboardFilterMemory")
+                    }
+                case .textSeparator:
+                    SettingsControlRow(title: item.rawValue, detail: "Applies only to text, links, and emails in Paste Together.") {
+                        PasketPicker(title: item.rawValue, selection: $pastePreferences.separator,
+                                     isPresented: pickerPresentation(.textSeparator),
+                                     options: ClipboardTextSeparator.allCases) { $0.title }
+                            .accessibilityIdentifier("clipboardTextSeparator")
                     }
                 case .folder:
                     imageSaveFolderRow

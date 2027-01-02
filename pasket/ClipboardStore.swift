@@ -9,6 +9,11 @@ enum ClipboardPin {
     case files([ClipboardFile])
 }
 
+nonisolated enum ClipboardShareItem: Sendable {
+    case text(String)
+    case image(CGImage)
+}
+
 @MainActor @Observable
 final class ClipboardStore {
     let filterPreferences: ClipboardFilterPreferences
@@ -373,6 +378,72 @@ final class ClipboardStore {
 
     var canPinSelection: Bool {
         canCopySelection && !isSearching && !isStorageBlocked && !pasteQueue.isPasting
+    }
+
+    var canShareSelection: Bool {
+        canPinSelection && selectedItems.allSatisfy { item in
+            item.kind != .file || (!item.files.isEmpty && item.files.allSatisfy(\.isImage))
+        }
+    }
+
+    func shareSelection(reverse: Bool = false) async -> [ClipboardShareItem]? {
+        guard canShareSelection else { return nil }
+        let presentation = presentationID
+        let ids = selectedIDs
+        let selection = selectedItems
+        let maskPasswords = captureFilters.maskPasswords
+        func isCurrent() -> Bool {
+            !Task.isCancelled && presentationID == presentation && selectedIDs == ids && !isSearching
+                && captureFilters.maskPasswords == maskPasswords
+        }
+
+        // Bound the decoded inputs as well as the final canvas. A Finder copy can
+        // contain many images even when only one history entry is selected.
+        var remainingPixels = ClipboardLimits.imagePixels
+        var contents: [ClipboardShareItem] = []
+        func appendImage(_ image: CGImage) throws {
+            remainingPixels -= image.width * image.height
+            guard remainingPixels >= 0 else { throw ClipboardStorageError.largeImage }
+            contents.append(.image(image))
+        }
+
+        do {
+            for item in reverse ? selection.reversed() : selection {
+                guard isCurrent() else { return nil }
+                switch item.kind {
+                case .text, .link, .email:
+                    guard let detail = await loadHoverDetail(for: item), detail.kind == item.kind else {
+                        throw ClipboardStorageError.invalidHistory
+                    }
+                    let text = maskPasswords ? detail.passwordMask ?? detail.content : detail.content
+                    contents.append(.text(text))
+                case .image:
+                    guard let image = item.image else { throw ClipboardStorageError.missingImage }
+                    try appendImage(await persistence.previewImage(image))
+                case .file:
+                    var files: [ClipboardFile] = []
+                    for file in item.files {
+                        guard isCurrent() else { return nil }
+                        let preview = try await persistence.previewImageFile(file, includeAnimation: false)
+                        try appendImage(preview.image)
+                        files.append(preview.file)
+                    }
+                    guard isCurrent() else { return nil }
+                    updateFiles(files, for: item.id, replacing: item.files)
+                }
+            }
+        } catch {
+            guard isCurrent() else { return nil }
+            let message = (error as? ClipboardStorageError) == .largeImage
+                ? "The selected images are too large. Select fewer images and try again."
+                : "An item is unavailable. Check your selection and try again."
+            toasts.show(message, source: .notice, title: "Could Not Share Selection", style: .error)
+            return nil
+        }
+        guard isCurrent(), canShareSelection, selectedItems.elementsEqual(selection, by: {
+            $0.id == $1.id && $0.copiedAt == $1.copiedAt && $0.isConcealed == $1.isConcealed
+        }) else { return nil }
+        return contents
     }
 
     func pinSelection() async -> [(id: UUID, content: ClipboardPin)]? {
@@ -1151,13 +1222,28 @@ final class ClipboardStore {
 
     @discardableResult
     func copyImagePreviewText(_ text: String) -> Bool {
-        guard !text.isEmpty, !isCopying, !pasteQueue.isPasting else { return false }
+        guard !text.isEmpty else { return false }
+        return copyWithoutRecording(failure: "Could not copy the selected image text.") {
+            $0.setString(text, forType: .string)
+        }
+    }
+
+    @discardableResult
+    func copyShareImage(_ png: Data) -> Bool {
+        guard !png.isEmpty else { return false }
+        return copyWithoutRecording(failure: "Could not copy the share image.") {
+            $0.setData(png, forType: .png)
+        }
+    }
+
+    private func copyWithoutRecording(failure: String, write: (NSPasteboard) -> Bool) -> Bool {
+        guard !isCopying, !pasteQueue.isPasting else { return false }
         pasteQueue.cancel()
         copiedChangeCount = nil
         pasteboard.clearContents()
-        let copied = pasteboard.setString(text, forType: .string)
+        let copied = write(pasteboard)
         monitor.checkpoint()
-        copyError = copied ? nil : "Could not copy the selected image text."
+        copyError = copied ? nil : failure
         return copied
     }
 
@@ -1426,8 +1512,8 @@ final class ClipboardStore {
         }
     }
 
-    // Hovering a summary needs the untruncated content without replacing the
-    // selected detail used for paste, pin and multi-selection actions.
+    // Hovering and sharing summaries need the untruncated content without
+    // replacing the selected detail used for paste and pin actions.
     func loadHoverDetail(for item: ClipboardItem) async -> ClipboardItem? {
         guard !isDebugMode else { return item }
         let presentation = presentationID

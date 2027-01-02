@@ -454,6 +454,9 @@ struct ShortcutSettingsView: View {
             shortcutRow(.openSettings, description: "History panel only", icon: Image(systemName: "gearshape"))
         case .pin:
             shortcutRow(.pin, description: "Keep selected items on screen", icon: Image(systemName: "pin"))
+        case .share:
+            shortcutRow(.share, description: "Share selected text and images as a PNG",
+                        icon: Image(systemName: "square.and.arrow.up"))
         case .delete:
             shortcutRow(.deleteSelectedItem, description: "History panel only · Optional", icon: Image(systemName: "trash"))
         case .pasteNext:

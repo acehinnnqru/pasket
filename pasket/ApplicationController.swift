@@ -271,6 +271,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 onOpenManagement: { [weak self] in self?.showManagement() },
                 onPin: { [weak self] in Task { await self?.pinSelection() } },
                 onSaveImage: { [weak self] image in Task { await self?.saveImage(image) } },
+                imageSavePreferences: imageSavePreferences,
                 onStartPasteQueue: { [weak self] items, key in self?.startPasteQueue(items, invocationKeyCode: key) },
                 onPasteNext: { [weak self] key in self?.pasteNextQueuedItem(invocationKeyCode: key) },
                 onRelaunch: { [weak self] in self?.requestRelaunch() },

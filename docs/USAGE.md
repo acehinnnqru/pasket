@@ -75,7 +75,7 @@ then choose **Paste Together**. The result depends on what you selected.
 - Paste multiple file entries as a group.
 - Paste several images together in apps that support multiple clipboard images.
 
-**Reverse Order** is on by default for Paste Together, Merge Images and Paste Queue.
+**Reverse Order** is on by default for Paste Together, Merge Images, Share as Image and Paste Queue.
 The numbers beside marked entries show the order. Turn it off in **Options** to start at the top.
 
 ## Fill one field at a time
@@ -119,6 +119,19 @@ Text and file pins have a draggable header. Scroll and select
 long text, or use the magnifying glass to preview a file and the folder to reveal
 it in Finder. Pinning leaves the clipboard unchanged. Pins close when you close
 their windows or quit Pasket.
+
+## Share text and images as a picture
+
+Select one or more entries in Timeline and press **Option-S** or choose
+**Options → Share as Image…**. You can mix text, links, email addresses
+and images. Each text entry appears on a frosted card. Adjacent images
+share a row in pairs. The numbers beside the entries show their order.
+GIFs use the first frame.
+
+Choose a background in the preview. Use **Copy Image** (**Command-C**) to
+copy the PNG, **Save…** (**Command-S**) to save it to a file, or **Share…**
+to open the macOS share menu. Press **Escape** to close the preview.
+Opening the preview leaves your clipboard unchanged.
 
 ## Navigate with Vim keys
 
@@ -207,8 +220,8 @@ transient and automatically generated copies.
 
 In **Settings → Privacy**, you can change these options independently.
 
-- **Mask Passwords** is on by default. History, pins, and the paste queue show
-  a mask like `abc***xyz`. Pasting always uses the original text.
+- **Mask Passwords** is on by default. History, pins, share images and the paste queue
+  show a mask like `abc***xyz`. Pasting the original entry always uses its full text.
 - **Skip Passwords** is off by default. Turn it on to skip future matches of
   both kinds during collection and iCloud sync. Detection can miss passwords
   or flag other text.
@@ -264,7 +277,7 @@ the first frame of animated GIFs in Pasket.
 ## Fit Pasket into your workflow
 
 - **Menu bar access**, with an optional Dock icon and **Start at Login**.
-- **Custom shortcuts** for history, Settings, Pin, deleting selections, and Paste Next.
+- **Custom shortcuts** for history, Settings, Pin, Share as Image, deleting selections, and Paste Next.
   If another Pasket action uses the same keys, choose **Override Shortcuts** to review
   the change, then **Override** to move the shortcut to the action you're editing.
 - **Remembered type filters** for a duration you choose.

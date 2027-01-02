@@ -3,7 +3,7 @@ import QuickLook
 import SwiftUI
 
 extension ClipboardPin {
-    static let minimumWindowSize = NSSize(width: 220, height: 112)
+    static let minimumWindowSize = NSSize(width: ClipboardTextPinLayout.minimumWidth, height: 112)
 
     var imageLayout: ClipboardImagePinLayout? {
         guard case .image(let image, _) = self else { return nil }
@@ -20,16 +20,17 @@ extension ClipboardPin {
 
     var windowSize: NSSize {
         let header: CGFloat = 44
-        let width: CGFloat = 360
-        let verticalPadding: CGFloat = 2 * 16
+        let width = ClipboardTextPinLayout.width
+        let verticalPadding = 2 * ClipboardTextPinLayout.verticalInset
         let minimum = Self.minimumWindowSize
         switch self {
         case .text(let text), .password(let text):
             let paragraph = NSMutableParagraphStyle()
-            paragraph.lineSpacing = 3
+            paragraph.lineSpacing = ClipboardTextPinLayout.lineSpacing
             let bounds = (text as NSString).boundingRect(
-                with: NSSize(width: width - 2 * 18, height: 240), options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: NSFont.systemFont(ofSize: 14), .paragraphStyle: paragraph])
+                with: NSSize(width: width - 2 * ClipboardTextPinLayout.horizontalInset, height: 240),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: NSFont.systemFont(ofSize: ClipboardTextPinLayout.fontSize), .paragraphStyle: paragraph])
             return NSSize(width: width, height: max(minimum.height, min(240, ceil(bounds.height)) + header + verticalPadding))
         case .image(let image, _):
             return ClipboardImagePinLayout(imageSize: image.size).initialSize
@@ -82,9 +83,10 @@ struct ClipboardPinView: View {
             case .text(let text), .password(let text):
                 panel {
                     ScrollView {
-                        ClipboardTextPreview(text: text, mask: passwordMask).padding(.horizontal, 18)
+                        ClipboardTextPreview(text: text, mask: passwordMask)
+                            .padding(.horizontal, ClipboardTextPinLayout.horizontalInset)
                     }
-                    .padding(.vertical, 16)
+                    .padding(.vertical, ClipboardTextPinLayout.verticalInset)
                 }
             case .files(let files):
                 panel { PinnedFilesView(files: files) }

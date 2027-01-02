@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum PasketShape {
+nonisolated enum PasketShape {
     static let controlRadius: CGFloat = 8
     static let menuInset: CGFloat = 6
     static let panelRadius: CGFloat = 20

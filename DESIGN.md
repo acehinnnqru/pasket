@@ -19,7 +19,8 @@ when the change belongs to every instance; avoid copying its implementation into
 
 | Component | Location | Responsibility |
 | --- | --- | --- |
-| `PasketShape` | [PasketShape.swift](pasket/PasketShape.swift) | Compact, control, card, and menu shapes |
+| `PasketShape` | [PasketShape.swift](pasket/PasketShape.swift) | Compact, control, card, menu and panel geometry |
+| `ClipboardBackgroundSwatch` | [ContentView.swift](pasket/ContentView.swift) | Gradient samples for merging and sharing |
 | `PasketBadgeStyle`, `ClipboardKindBadge` | [ContentView.swift](pasket/ContentView.swift) | Noninteractive badges for Setup and the item type in both history previews |
 | `PasketButtonStyle` | [ContentView.swift](pasket/ContentView.swift) | Standard buttons and their interaction states |
 | `pasketButtonIcon()` | [PasketShape.swift](pasket/PasketShape.swift) | Centered icon frame for buttons, independent of symbol dimensions |
@@ -390,6 +391,29 @@ Keep the preset name and selected checkmark visible so color alone never conveys
 only the outer contour of the exported PNG. Source images retain their own corner shapes.
 The exported PNG uses pixel dimensions independent of these menu measurements.
 
+Place **Share as Image…** directly under **Pin** in both Options menus. Show
+its configured shortcut (Option-S by default) without changing the numbered
+paste and merge actions. Keep **Reverse Order** below a divider and describe
+its scope in the accessibility hint so the full image menu fits in Timeline.
+
+The **Share as Image** sheet uses a 520-by-472 frame with dialog insets and
+fixed actions. This leaves room for the full preview toolbar inside the narrowest
+Timeline panel. Show all four gradient swatches in the header
+with a checkmark on the active choice. Each uses the merge menu sample inside
+a standard button with the background name available on hover and to VoiceOver.
+Fit the preview into the available area. When fitting would shrink it below
+Timeline's minimum preview width, scroll vertically at full width for legibility.
+
+The PNG uses three pixels per layout point. Match the text pin's 360-point width,
+type, line spacing, insets and 20-point panel corners. A single short line can
+shrink to the pin's 220-point minimum. Blur the generated background under each
+card so the exported glass stays independent of the desktop. Use light glass
+on the colorful backgrounds and dark glass on Graphite. Leave a 36-point outer
+margin and 16-point gaps. Center short selections on a 16:9 canvas and grow
+vertically for longer ones. Pair adjacent images at a common height and limit
+that height to 1.5 times the card width so a narrow portrait cannot dominate
+the composition. Preserve the source aspect ratios and transparency.
+
 Use `PasketPicker` for date ranges in Statistics and Management, type-filter memory
 in Settings and equivalent single-selection dropdowns. They share `PasketPickerLabel`
 and `PasketPickerMenu`. Triggers use `PasketButtonStyle(isActive:)`. Opening the menu
@@ -561,7 +585,7 @@ Preserve menu checkmarks, selected accessibility traits, and disabled interactio
 When changing state appearance, review all states of the component together.
 
 When **Mask Passwords** is enabled, use the same masked text in history rows,
-previews, pins, the paste queue, and accessibility labels.
+previews, pins, share images, the paste queue, and accessibility labels.
 Render the mask as nonselectable text so copying a selection cannot substitute
 the displayed asterisks for the original. Preserve ordinary text selection elsewhere.
 
@@ -673,6 +697,9 @@ Check the Timeline footer at 600 points with multiple marks in both keyboard mod
 Open Filter at that width with a long app name and enough sources to scroll.
 Check both columns against the trigger height with and without keycaps, then verify
 the checkmarks, arrow keys, number shortcuts, Return, Escape and reset.
+Check **Options → Share as Image…** and Option-S with a short note, wrapped
+paragraphs, three images and a mixed selection. Verify that the menu fits and
+compare the full PNG with the preview after switching backgrounds.
 Verify both window widths at their minimum and after closing and reopening history.
 Check that Management has one toolbar at minimum width with Reset visible and a selection.
 Check one, two and three images in Management at both window widths. Verify that

@@ -3278,7 +3278,7 @@ struct ClipboardTests {
         return try #require(Data(base64Encoded: base64))
     }
 
-    private static func smallPNG(width: Int = 8, height: Int = 6, clearBottomLeft: Bool = false) throws -> Data {
+    static func smallPNG(width: Int = 8, height: Int = 6, clearBottomLeft: Bool = false) throws -> Data {
         let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
                                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                                                   isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
@@ -3290,8 +3290,10 @@ struct ClipboardTests {
     }
 }
 
+private typealias Fixture = ClipboardTestFixture
+
 @MainActor
-private final class Fixture {
+final class ClipboardTestFixture {
     let directory: URL
     let pasteboard = NSPasteboard.withUniqueName()
     var store: ClipboardStore

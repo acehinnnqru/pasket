@@ -125,7 +125,11 @@ struct Screenshots {
             window.hasShadow = content.imageLayout == nil
             return window
         }
-        try await save("pins", pin(.text(sample.brief)), pin(.image(NSImage(data: merged.png)!, animated: nil)))
+        try await save("pins", pin(.text(sample.brief.content)), pin(.image(NSImage(data: merged.png)!, animated: nil)))
+
+        store.selectedID = sample.brief.id
+        let share = ClipboardShareView(store: store, reverse: false, directory: nil, onClose: {})
+        try await save("share-as-image", panel(share, width: 520, height: 472))
 
         store.selectedID = contact[2].id
         shortcuts.vimModeEnabled = true
@@ -185,7 +189,7 @@ struct Screenshots {
     }
 
     func seed(_ persistence: ClipboardPersistence, remote: UUID) async throws
-        -> (icons: [ClipboardItem], contact: [ClipboardItem], brief: String, meeting: ClipboardItem,
+        -> (icons: [ClipboardItem], contact: [ClipboardItem], brief: ClipboardItem, meeting: ClipboardItem,
             link: ClipboardItem, count: Int) {
         let notes = ClipboardSource(name: "Notes", bundleIdentifier: "com.apple.Notes")
         let safari = ClipboardSource(name: "Safari", bundleIdentifier: "com.apple.Safari")
@@ -193,7 +197,13 @@ struct Screenshots {
         let preview = ClipboardSource(name: "Preview", bundleIdentifier: "com.apple.Preview")
         let today = Calendar.current.date(bySettingHour: 10, minute: 24, second: 0, of: .now)!
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: today)!.addingTimeInterval(4 * 3600)
-        let brief = "Dock icon review\n\nWhich two colors are easiest to tell apart at a small size?\n\nSend the final pair to Maya by Friday."
+        let brief = ClipboardItem.text("""
+            Dock icon review
+
+            Which two colors are easiest to tell apart at a small size?
+
+            Send the final pair to Maya by Friday.
+            """, source: notes, at: today)
         var link = ClipboardItem.text("https://example.com/icons", source: safari, at: today.addingTimeInterval(-4))
         link.deviceID = remote
         var icons = [ClipboardItem]()
@@ -220,7 +230,7 @@ struct Screenshots {
             Before the call
             Send the latest mockups to maya@example.com.
             """, source: mail, at: yesterday.addingTimeInterval(-3600))
-        let history = [ClipboardItem.text(brief, source: notes, at: today), link] + icons + contact + [
+        let history = [brief, link] + icons + contact + [
             ClipboardItem.text("App icon color palette", source: notes, at: yesterday.addingTimeInterval(-1800)),
             ClipboardItem.text("https://example.com/style-guide", source: safari, at: yesterday.addingTimeInterval(-1805)),
             meeting,

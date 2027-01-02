@@ -333,8 +333,16 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   Cancelling keeps saved history available; granting permission never replays a previous paste.
 - Timeline and Management show the clipboard type above the preview. An image copied
   as a file keeps its File badge. Images fit the available space without scrolling.
-  Timeline shows the remaining metadata in an independently scrolling table below.
-  Long table values are truncated; hover to see the complete value.
+  Timeline metadata scrolls independently below the content and its action.
+  Hover over a truncated value to read it in full.
+- In Timeline and Management previews, click a whole HTTP(S) address to open it in
+  the default browser or an email address to start a draft in the default mail app.
+  Drag to select part of the address. Only the full entry can supply a destination.
+  Summaries, concealed entries and addresses inside ordinary text stay inactive.
+- **Reveal in Finder** resolves the original files together, including single image files.
+  Opening a link, composing a message or revealing files dismisses Timeline without
+  reactivating the previous app. Management stays open. Preview actions always use the
+  displayed entry, even when hovering over a row outside the paste selection.
 - Settings groups preferences under General, Shortcuts, History, Privacy, and Appearance.
   Click the header magnifier or press Command-F to search across groups. The sidebar
   shows counts and can narrow the results. Edit matching controls in place, or press
@@ -435,7 +443,7 @@ Pasket never changes your system privacy settings.
   when a thumbnail is missing or unreadable. The detail pane independently loads a preview from the
   saved original, limited to 1,600 pixels on its longest side; only the current preview is retained.
   Copying restores the saved image data.
-- **Save Image…** in the image row's context menu and the More Actions menu exports one captured
+- **Save Image…** in the preview, image row's context menu or More Actions menu exports one captured
   image as its full-size PNG or original GIF. **Default Image Save Folder** in Settings → General
   sets the save dialog's starting directory, and each export uses the destination confirmed
   in that dialog.
@@ -1079,6 +1087,13 @@ For the desktop smoke test:
    Hover over a row for half a second to open a preview, then move to another row
    and check that the content changes without fading again. Verify the preview shows
    full content, the selected row stays put and the search field keeps focus.
+   In Timeline and Management, check the arrow follows the last line of a wrapped
+   web address when resizing. Hover to highlight the arrow or reveal the email
+   envelope. Check that the background fades on exit without shifting the text.
+   Drag through the arrow to select only the address, then click it to open
+   the full URL. Include a query beyond the first 500 characters.
+   Check a mail draft's recipient, revealing a file group in Finder and cancelling
+   **Save Image…**. Confirm the clipboard is unchanged and Return still pastes in Timeline.
    Move out and back during the fade to verify the preview stays open. Move out
    again and check that it closes. With Reduce Motion, only the grace period remains.
    Browse quickly with arrow keys, then pin the preview with the eye or **Shift-V**.

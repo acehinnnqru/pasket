@@ -265,6 +265,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
                 shortcuts: shortcuts,
                 pasteController: pasteController,
                 onDismiss: { [weak self] in self?.hidePanel() },
+                onPreviewOpened: { [weak self] in self?.hidePanel(restorePreviousApplication: false) },
                 onPasteCopiedItem: { [weak self] key in self?.pasteCopiedItem(invocationKeyCode: key) },
                 onOpenSettings: { [weak self] in self?.showSettings() },
                 onOpenManagement: { [weak self] in self?.showManagement() },
@@ -404,16 +405,18 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         return window
     }
 
-    private func saveImage(_ image: ClipboardImage) async {
-        guard !isSavingImage, !store.pasteQueue.isPasting, let panel, panel.isVisible,
-              panel.attachedSheet == nil else { return }
+    private func saveImage(_ image: ClipboardImage, management: HistoryManagement? = nil) async {
+        guard !isSavingImage, !store.pasteQueue.isPasting,
+              let window = management == nil ? panel : managementWindow,
+              window.isVisible, window.attachedSheet == nil else { return }
         isSavingImage = true
         defer { isSavingImage = false }
 
         let presentation = store.presentationID
         do {
             let data = try await store.imageData(for: image)
-            guard store.presentationID == presentation, panel.isVisible, panel.attachedSheet == nil,
+            guard management != nil || store.presentationID == presentation,
+                  window.isVisible, window.attachedSheet == nil,
                   !store.pasteQueue.isPasting else { return }
             let savePanel = NSSavePanel()
             savePanel.title = "Save Image"
@@ -421,14 +424,20 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             savePanel.allowedContentTypes = [image.isGIF ? .gif : .png]
             if let directory = imageSavePreferences.directoryURL { savePanel.directoryURL = directory }
             imageSavePanel = savePanel
-            let response = await savePanel.beginSheetModal(for: panel)
+            let response = await savePanel.beginSheetModal(for: window)
             imageSavePanel = nil
             guard response == .OK, let destination = savePanel.url else { return }
             defer { destination.stopAccessingSecurityScopedResource() }
             try await Task.detached { try data.write(to: destination, options: .atomic) }.value
-            store.toasts.show(destination.lastPathComponent, source: .imageSave, title: "Image Saved", style: .success)
+            if management == nil {
+                store.toasts.show(destination.lastPathComponent, source: .imageSave, title: "Image Saved", style: .success)
+            }
         } catch {
-            store.toasts.show(error.localizedDescription, source: .imageSave, title: "Could Not Save Image", style: .error)
+            if let management {
+                management.error = "Could not save the image. \(error.localizedDescription)"
+            } else {
+                store.toasts.show(error.localizedDescription, source: .imageSave, title: "Could Not Save Image", style: .error)
+            }
         }
     }
 
@@ -674,7 +683,8 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             benchmarkManagement = model
             #endif
             let host = NSHostingView(rootView: HistoryManagementView(
-                model: model, onClose: { [weak window] in window?.close() }
+                model: model, onClose: { [weak window] in window?.close() },
+                onSaveImage: { [weak self] image in Task { await self?.saveImage(image, management: model) } }
             ).modifier(PasketAccentColor(preferences: accentColor))
                 .modifier(PasketAppearance(preferences: appearance)))
             host.sizingOptions = [.minSize]

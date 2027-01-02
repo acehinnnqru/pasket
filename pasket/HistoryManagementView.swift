@@ -3,6 +3,7 @@ import SwiftUI
 struct HistoryManagementView: View {
     @Bindable var model: HistoryManagement
     let onClose: () -> Void
+    let onSaveImage: (ClipboardImage) -> Void
     @State private var choosingDate = false
     @State private var pendingDeletion: Set<UUID> = []
     @State private var confirmingDeletion = false
@@ -229,7 +230,7 @@ struct HistoryManagementView: View {
     private var inspector: some View {
         Group {
             if let id = model.focus {
-                ManagementPreview(store: store, id: id)
+                ManagementPreview(store: store, id: id, onSaveImage: onSaveImage, onError: { model.error = $0 })
                     .id(id)
             } else {
                 ContentUnavailableView("No Selection", systemImage: "doc.text")
@@ -280,6 +281,8 @@ private struct ManagementRow: View {
 private struct ManagementPreview: View {
     let store: ClipboardStore
     let id: UUID
+    let onSaveImage: (ClipboardImage) -> Void
+    let onError: (String) -> Void
     @State private var item: ClipboardItem?
     @State private var image: NSImage?
     @State private var unavailable = false
@@ -306,7 +309,10 @@ private struct ManagementPreview: View {
                     }
                 } else if !item.hasImagePreview {
                     ScrollView {
-                        ClipboardTextPreview(text: item.content, mask: store.captureFilters.maskPasswords ? item.passwordMask : nil)
+                        ClipboardTextPreview(
+                            text: item.content, mask: store.captureFilters.maskPasswords ? item.passwordMask : nil,
+                            destination: store.isDebugMode ? nil : item.previewURL, onError: onError
+                        )
                     }
                 }
             }
@@ -316,6 +322,9 @@ private struct ManagementPreview: View {
                 ProgressView().controlSize(.small)
             }
             Spacer(minLength: 0)
+            if let item {
+                ClipboardPreviewButton(store: store, item: item, onSaveImage: onSaveImage, onError: onError)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(18)

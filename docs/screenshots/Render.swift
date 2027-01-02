@@ -146,8 +146,8 @@ struct Screenshots {
         let manager = HistoryManagement(store: store)
         await manager.reload(manager.request(at: .now))
         manager.toggleGroup(icons.map(\.id))
-        manager.select(icons[1].id)
-        let management = HistoryManagementView(model: manager, onClose: {})
+        manager.select(sample.link.id)
+        let management = HistoryManagementView(model: manager, onClose: {}, onSaveImage: { _ in })
         try await save("management", panel(management, width: 1120, height: 600))
 
         let settings = ShortcutSettingsView(
@@ -185,7 +185,8 @@ struct Screenshots {
     }
 
     func seed(_ persistence: ClipboardPersistence, remote: UUID) async throws
-        -> (icons: [ClipboardItem], contact: [ClipboardItem], brief: String, meeting: ClipboardItem, count: Int) {
+        -> (icons: [ClipboardItem], contact: [ClipboardItem], brief: String, meeting: ClipboardItem,
+            link: ClipboardItem, count: Int) {
         let notes = ClipboardSource(name: "Notes", bundleIdentifier: "com.apple.Notes")
         let safari = ClipboardSource(name: "Safari", bundleIdentifier: "com.apple.Safari")
         let mail = ClipboardSource(name: "Mail", bundleIdentifier: "com.apple.mail")
@@ -226,7 +227,7 @@ struct Screenshots {
             ClipboardItem.text("studio@example.com", source: mail, at: yesterday.addingTimeInterval(-3605))
         ]
         try await persistence.save(ClipboardHistory(items: history))
-        return (icons, contact, brief, meeting, history.count)
+        return (icons, contact, brief, meeting, link, history.count)
     }
 
     func panel(_ view: some View, width: CGFloat, height: CGFloat, windows: HistoryWindows? = nil) -> NSPanel {

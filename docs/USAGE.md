@@ -11,6 +11,15 @@ matches (`hlo` finds `hello`). Ordinary matches appear first. Scroll to the end 
 matches stay within a line with limited character gaps. Filter by content type or source app,
 browse entries grouped by date, and preview text and images before choosing what to paste.
 
+When you copy a web address on its own, click the address or the **↗** in
+the Timeline or Management preview to open it in your browser. Click a
+copied email address to start a draft. Drag across either address to select
+text without opening it.
+
+Choose **Reveal in Finder** for copied files, including image files, or
+**Save Image…** for a captured image. Preview actions apply to the entry
+on display and leave your clipboard unchanged.
+
 On Macs that support Live Text, drag over words in a static image preview to copy
 them as text. Turn on **Search Text in Images** in Settings → History to find newly saved
 images by their text. Choose **Index Existing Images** to search older images too.
@@ -94,7 +103,8 @@ Use **Options → Round Outer Corners** to switch between rounded and square cor
 Each source image keeps its own shape. Outer corners default to square with **None** and rounded
 with a gradient. Changing the selection resets both options.
 
-To keep a copy on disk, right-click the merged image and choose **Save Image…**.
+To keep a copy on disk, choose **Save Image…** in the preview or right-click
+the merged image and choose the same command.
 You can set the **Default Image Save Folder** in **Settings → General**.
 
 ## Keep a copy in view

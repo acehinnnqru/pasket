@@ -2671,6 +2671,10 @@ struct ClipboardTests {
         #expect(item.kind == .file)
         #expect(item.files.first?.path == screenshotURL.resolvingSymlinksInPath().path)
         #expect(item.image == nil)
+        #expect(fixture.store.imageToSave(for: item) == nil)
+        try fixture.store.revealFiles(for: item) { urls in
+            #expect(urls.map { $0.resolvingSymlinksInPath() } == [screenshotURL.resolvingSymlinksInPath()])
+        }
         fixture.store.filter = .images
         await fixture.store.flush()
         fixture.store.reconcileSelection()
@@ -2798,10 +2802,39 @@ struct ClipboardTests {
         #expect(fixture.store.previewImage != nil)
         #expect(!fixture.store.missingPreviews.contains(item.id))
         #expect(fixture.store.canCopySelection)
+        #expect(fixture.store.imageToSave(for: item) == image)
         #expect(await fixture.store.copySelection())
         try FileManager.default.removeItem(at: fixture.directory.appendingPathComponent("Images").appendingPathComponent(image.fileName))
         #expect(await fixture.store.copySelection() == false)
         #expect(fixture.store.unavailableItems.contains(item.id))
+        #expect(fixture.store.imageToSave(for: item) == nil)
+        await fixture.cleanUp()
+    }
+
+    @Test func previewLinksWaitForTheMatchingFullItemWithoutChangingPasteSelection() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        let address = "https://example.com/" + String(repeating: "a", count: 600) + "?page=3#result"
+        await fixture.copy(address)
+        await fixture.copy("Selected text")
+        await fixture.restart()
+        let store = fixture.store
+        let summary = try #require(store.items.last)
+        #expect(summary.content.count < address.count)
+        #expect(ClipboardItem.classify(summary.content) == .link)
+        let selected = store.selectedID
+        #expect(store.previewDetail(for: summary) == nil)
+        let hovered = try #require(await store.loadHoverDetail(for: summary))
+        #expect(store.previewDetail(for: summary, hoverDetail: hovered)?.previewURL?.absoluteString == address)
+        var stale = hovered
+        stale.copiedAt = stale.copiedAt.addingTimeInterval(-1)
+        #expect(store.previewDetail(for: summary, hoverDetail: stale) == nil)
+        #expect(store.selectedID == selected)
+
+        store.selectedID = summary.id
+        #expect(store.previewDetail(for: summary) == nil)
+        await store.loadSelection()
+        #expect(store.previewDetail(for: summary)?.previewURL?.absoluteString == address)
         await fixture.cleanUp()
     }
 
@@ -2942,6 +2975,32 @@ struct ClipboardTests {
         try await persistence.save(ClipboardHistory(items: [item]))
         try await persistence.save(ClipboardHistory())
         await #expect(throws: ClipboardStorageError.self) { try await persistence.imageData(image) }
+        await fixture.cleanUp()
+    }
+
+    @Test func revealingPreviewFilesChecksEveryOriginalWithoutWritingThePasteboard() async throws {
+        let fixture = try Fixture()
+        await fixture.start()
+        let urls = ["First.txt", "Second.txt"].map { fixture.directory.appendingPathComponent($0) }
+        for url in urls { try Data("File content".utf8).write(to: url) }
+        fixture.pasteboard.clearContents()
+        fixture.pasteboard.writeObjects(urls as [NSURL])
+        fixture.store.pollClipboard()
+        await fixture.store.flush()
+        let item = try #require(fixture.store.items.first)
+        await fixture.copy("Keep this selection")
+        let selected = fixture.store.selectedID
+        let changeCount = fixture.pasteboard.changeCount
+        var revealed: [URL] = []
+        try fixture.store.revealFiles(for: item) { revealed = $0 }
+        #expect(revealed.map(\.lastPathComponent) == urls.map(\.lastPathComponent))
+        try FileManager.default.removeItem(at: urls[0])
+        #expect(throws: CocoaError.self) {
+            try fixture.store.revealFiles(for: item) { _ in Issue.record("Revealed a partial group") }
+        }
+        #expect(fixture.store.unavailableItems.contains(item.id))
+        #expect(fixture.store.selectedID == selected)
+        #expect(fixture.pasteboard.changeCount == changeCount)
         await fixture.cleanUp()
     }
 

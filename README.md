@@ -22,11 +22,12 @@
 
 Search by keyword or use **Filter** to narrow the timeline by content type
 and source app. Click a timestamp to see nearby copies, then use the back
-arrow to return to your results. Preview an entry and press **Return** to paste it into
-the app you were using. Turn on **Search Text in Images**
+arrow to return to your results. From the preview, open a link, draft an email,
+reveal files in Finder or save an image. Press **Return** to paste the entry
+into the app you were using. Turn on **Search Text in Images**
 to find screenshots by the words in them. Recognition runs on your Mac.
 
-![Timeline after a timestamp jump with a back arrow beside search and a preview of the blue Dock icon](docs/images/history.png)
+![Timeline after a timestamp jump with a back arrow beside search and Save Image below the blue Dock icon](docs/images/history.png)
 
 ### Paste several things together
 
@@ -92,11 +93,12 @@ on Skip Passwords.**
 ### Manage saved history
 
 Filter by date, type or source app in **Management**. To make room for long
-entries, show apps as icons and other Macs as colored clouds. Preview an
-entry, then export a selection as JSON with saved images or delete it from
-history. Original files stay in place.
+entries, show apps as icons and other Macs as colored clouds. Open a link
+from the preview without changing which entries are checked. Export the
+selection as JSON with saved images or delete it from history. Original
+files stay in place.
 
-![Management with app and type filters, three images selected for export and a mint icon preview](docs/images/management.png)
+![Management with app and type filters, three images checked for export and a link with an arrow in the preview](docs/images/management.png)
 
 ### Keep control of your history
 

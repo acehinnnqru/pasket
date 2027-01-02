@@ -69,7 +69,7 @@ enum SettingsGroup: String, CaseIterable {
         #if PASKET_DIRECT
         case .updates: [.updates]
         #endif
-        case .shortcuts: [.showHistory, .openSettings, .pin, .delete, .pasteNext]
+        case .shortcuts: [.showHistory, .openSettings, .pin, .share, .delete, .pasteNext]
         case .navigation: [.vim]
         case .limits: [.days, .items, .textCharacters, .text, .images, .recycle]
         case .imageSearch: [.ocr, .index]
@@ -95,6 +95,7 @@ enum SettingsItem: String, CaseIterable {
     case showHistory = "Show Clipboard History"
     case openSettings = "Open Settings"
     case pin = "Pin"
+    case share = "Share as Image"
     case delete = "Delete Selected Item"
     case pasteNext = "Paste Next"
     case vim = "Vim mode"
@@ -130,6 +131,7 @@ enum SettingsItem: String, CaseIterable {
         case .showHistory: "global open 剪贴板 历史记录 呼出 全局"
         case .openSettings: "preferences 打开设置 偏好设置"
         case .pin: "keep on screen 固定 置顶"
+        case .share: "picture png 分享 图片 图像"
         case .delete: "remove trash 删除 移除"
         case .pasteNext: "paste queue 粘贴队列 下一个"
         case .vim: "keymaps bindings normal mode search 键位 映射 导航 模式"

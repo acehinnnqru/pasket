@@ -265,7 +265,7 @@ struct ShortcutTests {
         let manager = GlobalShortcutManager(defaults: defaults)
         let deletion = GlobalShortcut(keyCode: UInt32(kVK_Delete), modifiers: UInt32(cmdKey | optionKey), keyLabel: "⌫")
         #expect(manager.setDeletionShortcut(deletion))
-        for candidate in [history, deletion, .defaultSettings, .defaultPin] {
+        for candidate in [history, deletion, .defaultSettings, .defaultPin, .defaultShare] {
             #expect(!manager.setPasteNextShortcut(candidate))
             #expect(manager.pasteNextShortcut == nil)
         }
@@ -369,6 +369,61 @@ struct ShortcutTests {
         #expect(manager.errorMessage?.contains("Pin") == true)
         manager.cancelRecording()
         #expect(manager.pinShortcut == .defaultPin)
+    }
+
+    @Test func shareDefaultsToLocalOptionSAndReservesOnlyItsCurrentShortcut() throws {
+        let suite = "PasketShortcutTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var registrations: [GlobalShortcut] = []
+        let manager = GlobalShortcutManager(defaults: defaults, queueRegistration: { shortcut, _ in
+            registrations.append(shortcut)
+            return noErr
+        }, historyRegistration: { shortcut, _ in
+            registrations.append(shortcut)
+            return noErr
+        })
+        let event = try keyEvent(code: kVK_ANSI_S, modifiers: .option, characters: "s")
+        #expect(manager.shareShortcut?.matches(event) == true)
+        #expect(manager.shareShortcut?.displayName == "⌥S")
+        #expect(manager.reservedHistoryKeys(queueActive: false)["⌥S"] == "Share as Image")
+        manager.beginRecording(.share)
+        manager.record(try keyEvent(code: kVK_ANSI_D, modifiers: .control, characters: "d"))
+        #expect(manager.saveRecording())
+        #expect(GlobalShortcutManager(defaults: defaults).shareShortcut?.displayName == "⌃D")
+        #expect(manager.activeHistoryKeymap(queueActive: false).hint(.halfPageDown) == nil)
+        #expect(manager.setShareShortcut(nil))
+        #expect(GlobalShortcutManager(defaults: defaults).shareShortcut == nil)
+        #expect(manager.activeHistoryKeymap(queueActive: false).hint(.halfPageDown) == "⌃D")
+        manager.beginRecording(.share)
+        manager.stageShortcut(manager.recordingAction.defaultShortcut)
+        #expect(manager.saveRecording())
+        #expect(GlobalShortcutManager(defaults: defaults).shareShortcut == .defaultShare)
+        #expect(registrations.isEmpty)
+    }
+
+    @Test func sharePreservesExistingOptionSBindingsUnlessExplicitlyOverridden() throws {
+        let suite = "PasketShortcutTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let data = try JSONEncoder().encode(GlobalShortcut.defaultShare)
+        for owner in GlobalShortcutManager.RecordingAction.allCases where owner != .share {
+            defaults.set(data, forKey: owner.rawValue)
+            let manager = GlobalShortcutManager(defaults: defaults)
+            #expect(manager.shortcut(for: owner) == .defaultShare)
+            #expect(manager.shareShortcut == nil)
+            #expect(!manager.setShareShortcut(.defaultShare))
+            defaults.removeObject(forKey: owner.rawValue)
+        }
+        let manager = GlobalShortcutManager(defaults: defaults)
+        manager.beginRecording(.pin)
+        manager.stageShortcut(.defaultShare)
+        #expect(manager.recordingConflict == .share)
+        #expect(!manager.saveRecording())
+        #expect(manager.saveRecording(overriding: .share))
+        #expect(manager.pinShortcut == .defaultShare)
+        #expect(manager.setPinShortcut(.defaultPin))
+        #expect(GlobalShortcutManager(defaults: defaults).shareShortcut == nil)
     }
 
     @Test func settingsDefaultsToCommandCommaAndPersistsChangesAndClearing() throws {

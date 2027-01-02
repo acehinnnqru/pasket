@@ -20,6 +20,7 @@ nonisolated struct GlobalShortcut: Codable, Equatable, Sendable {
     )
 
     static let defaultPin = GlobalShortcut(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(optionKey), keyLabel: "P")
+    static let defaultShare = GlobalShortcut(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(optionKey), keyLabel: "S")
     static let defaultPaste = GlobalShortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey), keyLabel: "V")
 
     var eventFlags: CGEventFlags {
@@ -85,19 +86,21 @@ nonisolated struct GlobalShortcut: Codable, Equatable, Sendable {
 @MainActor @Observable
 final class GlobalShortcutManager {
     // Raw values are the existing preferences keys. Load in this order so older
-    // bindings take precedence over the Open Settings and Pin defaults.
+    // bindings take precedence over newly introduced defaults.
     enum RecordingAction: String, CaseIterable {
         case showHistory = "globalInvocationShortcut"
         case deleteSelectedItem = "deleteSelectedItemShortcut"
         case openSettings = "openSettingsShortcut"
         case pasteNext = "pasteNextShortcut"
         case pin = "pinShortcut"
+        case share = "shareShortcut"
 
         var title: String {
             switch self {
             case .showHistory: "Show Clipboard History"
             case .openSettings: "Open Settings"
             case .pin: "Pin"
+            case .share: "Share as Image"
             case .deleteSelectedItem: "Delete Selected Item"
             case .pasteNext: "Paste Next"
             }
@@ -107,6 +110,7 @@ final class GlobalShortcutManager {
             switch self {
             case .openSettings: .defaultSettings
             case .pin: .defaultPin
+            case .share: .defaultShare
             case .showHistory, .deleteSelectedItem, .pasteNext: nil
             }
         }
@@ -120,6 +124,7 @@ final class GlobalShortcutManager {
     var deletionShortcut: GlobalShortcut? { bindings[.deleteSelectedItem] }
     var settingsShortcut: GlobalShortcut? { bindings[.openSettings] }
     var pinShortcut: GlobalShortcut? { bindings[.pin] }
+    var shareShortcut: GlobalShortcut? { bindings[.share] }
     var pasteNextShortcut: GlobalShortcut? { bindings[.pasteNext] }
     var hasHistoryShortcut: Bool { shortcut != nil }
 
@@ -356,6 +361,11 @@ final class GlobalShortcutManager {
     }
 
     @discardableResult
+    func setShareShortcut(_ candidate: GlobalShortcut?) -> Bool {
+        assign(candidate, to: .share)
+    }
+
+    @discardableResult
     func setPasteNextShortcut(_ candidate: GlobalShortcut?) -> Bool {
         assign(candidate, to: .pasteNext)
     }
@@ -384,7 +394,7 @@ final class GlobalShortcutManager {
                     guard registerPasteNext(candidate) else { return false }
                     unregisterPasteNext()
                 }
-            case .openSettings, .pin, .deleteSelectedItem:
+            case .openSettings, .pin, .share, .deleteSelectedItem:
                 break
             }
         }

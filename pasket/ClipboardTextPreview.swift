@@ -21,8 +21,8 @@ struct ClipboardTextPreview: View {
                 Text(verbatim: text).textSelection(.enabled)
             }
         }
-        .font(.system(size: 14))
-        .lineSpacing(3)
+        .font(.system(size: ClipboardTextPinLayout.fontSize))
+        .lineSpacing(ClipboardTextPinLayout.lineSpacing)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
     }

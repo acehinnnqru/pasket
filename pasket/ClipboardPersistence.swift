@@ -838,7 +838,7 @@ actor ClipboardPersistence {
         guard let image = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, fullSizeOptions as CFDictionary)
         else { throw ClipboardStorageError.invalidImage }
         let isGIF = CGImageSourceGetType(imageSource) as String? == UTType.gif.identifier
-        let original = isGIF ? data : try encodePNG(image)
+        let original = isGIF ? data : try Self.encodePNG(image)
         return try storeImage(original, image: image, imageSource: imageSource, isGIF: isGIF, source: source, at: date)
     }
 
@@ -851,7 +851,7 @@ actor ClipboardPersistence {
                                       kCGImageSourceCreateThumbnailWithTransform: true]
         guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary)
         else { throw ClipboardStorageError.invalidImage }
-        let thumbnailData = try encodePNG(thumbnail)
+        let thumbnailData = try Self.encodePNG(thumbnail)
 
         let hash = ClipboardItem.digest(original)
         let payload = ClipboardImage(fileName: hash + (isGIF ? ".gif" : ".png"), thumbnailName: hash + ".thumb.png",
@@ -870,7 +870,7 @@ actor ClipboardPersistence {
         return item
     }
 
-    private func encodePNG(_ image: CGImage) throws -> Data {
+    nonisolated static func encodePNG(_ image: CGImage) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
         else { throw ClipboardStorageError.invalidImage }
@@ -941,7 +941,7 @@ actor ClipboardPersistence {
                 }
             }
             guard let image = context.makeImage() else { throw ClipboardStorageError.invalidImage }
-            let png = try encodePNG(image)
+            let png = try Self.encodePNG(image)
             guard let imageSource = CGImageSourceCreateWithData(png as CFData, nil)
             else { throw ClipboardStorageError.invalidImage }
             let source = ClipboardSource(name: "Pasket", bundleIdentifier: Bundle.main.bundleIdentifier)
@@ -957,12 +957,12 @@ actor ClipboardPersistence {
         return try previewImage(at: url, maxPixelSize: thumbnail ? 480 : 1_600)
     }
 
-    func previewImageFile(_ file: ClipboardFile, thumbnail: Bool = false) throws
+    func previewImageFile(_ file: ClipboardFile, thumbnail: Bool = false, includeAnimation: Bool = true) throws
         -> (image: CGImage, file: ClipboardFile, animatedData: Data?) {
         try ClipboardFileAccess.withResolvedFiles([file]) { urls, updated in
             let url = urls[0]
             let image = try previewImage(at: url, maxPixelSize: thumbnail ? 480 : 1_600)
-            let animatedData = thumbnail ? nil : (try? animatedGIFData(at: url))
+            let animatedData = thumbnail || !includeAnimation ? nil : (try? animatedGIFData(at: url))
             return (image, updated[0], animatedData)
         }
     }

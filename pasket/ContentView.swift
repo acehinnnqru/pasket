@@ -13,6 +13,7 @@ struct ContentView: View {
     var onOpenManagement: () -> Void = {}
     var onPin: () -> Void = {}
     var onSaveImage: (ClipboardImage) -> Void = { _ in }
+    var imageSavePreferences: ClipboardImageSavePreferences?
     var onStartPasteQueue: ([ClipboardItem], UInt32?) -> Void = { _, _ in }
     var onPasteNext: (UInt32?) -> Void = { _ in }
     var onRelaunch: () -> Void = {}
@@ -91,6 +92,7 @@ struct ContentView: View {
     @State private var reversePasteOrder = true
     @AppStorage("hasShownReversePasteOrderHint") private var hasShownReversePasteOrderHint = false
     @State private var isShowingQueueSetup = false
+    @State private var isShowingShare = false
     @State private var pendingQueueItems: [ClipboardItem] = []
     @State private var pendingQueuePresentationID: UUID?
     @State private var startsQueueAfterSetup = false
@@ -131,7 +133,7 @@ struct ContentView: View {
         reversePasteOrder ? Array(store.selectedItems.reversed()) : store.selectedItems
     }
     private var isDialogPresented: Bool {
-        isConfirmingClear || isConfirmingDeletion || isShowingQueueSetup || store.systemAccess.request != nil
+        isConfirmingClear || isConfirmingDeletion || isShowingQueueSetup || isShowingShare || store.systemAccess.request != nil
     }
 
     private var canClearHistory: Bool {
@@ -152,6 +154,12 @@ struct ContentView: View {
             .overlay(alignment: .bottomTrailing) { pasteMenuOverlay }
             .environment(\.historyNormalMode, isNormalMode)
             .environment(\.historyKeymap, keymap)
+            .sheet(isPresented: $isShowingShare, onDismiss: restoreSearchFocus) {
+                ClipboardShareView(store: store, reverse: reversePasteOrder,
+                                   directory: imageSavePreferences?.directoryURL,
+                                   onClose: { isShowingShare = false })
+                    .presentationBackground(.clear)
+            }
             .sheet(isPresented: $isShowingQueueSetup, onDismiss: finishQueueSetup) {
                 ShortcutRecordingView(shortcuts: shortcuts,
                                       onSave: { startsQueueAfterSetup = true; isShowingQueueSetup = false },
@@ -178,19 +186,21 @@ struct ContentView: View {
     @ViewBuilder
     private var pasteMenuOverlay: some View {
         if presentedMenu == .options {
+            let actions = ClipboardItemActions(canPin: store.canPinSelection, pinShortcut: shortcuts.pinShortcut,
+                                               canShare: store.canShareSelection, shareShortcut: shortcuts.shareShortcut)
             GeometryReader { geometry in
                 ZStack(alignment: .bottomTrailing) {
                     Color.clear.contentShape(Rectangle()).onTapGesture(perform: dismissMenus)
                         .accessibilityHidden(true)
                     Group {
                         if store.selectedIDs.count == 1 {
-                            ClipboardMoreActionsMenu(canPin: store.canPinSelection, pinShortcut: shortcuts.pinShortcut,
+                            ClipboardMoreActionsMenu(itemActions: actions,
                                                      takesFocus: !isOptionHeld, canSaveImage: selectedImageToSave != nil,
                                                      onSelect: performAction, onDismiss: dismissMenus)
                         } else {
                             ClipboardPasteActionsMenu(canCombine: store.canCombineSelection,
                                                       canPaste: store.canCopySelection && !store.isSearching && !store.pasteQueue.isPasting,
-                                                      canPin: store.canPinSelection, pinShortcut: shortcuts.pinShortcut,
+                                                      itemActions: actions,
                                                       imageCount: store.canMergeSelection ? store.selectedIDs.count : 0,
                                                       showsNumberShortcuts: isOptionHeld,
                                                       separator: $textSeparator, mergeLayout: $mergeLayout,
@@ -198,7 +208,7 @@ struct ContentView: View {
                                                       reversed: $reversePasteOrder,
                                                       onPaste: { dismissMenus(); pasteCombinedSelection() },
                                                       onQueue: { dismissMenus(); startPasteQueue() },
-                                                      onPin: { performAction(.pin) },
+                                                      onItemAction: performAction,
                                                       onMerge: mergeSelectedImages,
                                                       onDismiss: dismissMenus)
                         }
@@ -311,11 +321,17 @@ struct ContentView: View {
                     }
                     return true
                 }
-                if presentedMenu != .filter, !store.selectedIDs.isEmpty, shortcuts.pinShortcut?.matches(event) == true {
-                    if !event.isARepeat, store.canPinSelection { performAction(.pin) }
-                    return true
+                if presentedMenu != .filter, !store.selectedIDs.isEmpty {
+                    if shortcuts.pinShortcut?.matches(event) == true {
+                        if !event.isARepeat, store.canPinSelection { performAction(.pin) }
+                        return true
+                    }
+                    if shortcuts.shareShortcut?.matches(event) == true {
+                        if !event.isARepeat { performAction(.share) }
+                        return true
+                    }
                 }
-                // A held Option key previews Pin without taking word navigation or typing away from search.
+                // Preview item actions without taking word navigation or typing away from search.
                 if isOptionHeld, presentedMenu == .options, store.selectedIDs.count == 1, searchFocused {
                     presentedMenu = nil
                 }
@@ -600,6 +616,7 @@ struct ContentView: View {
             mergeLayout = nil
             mergeStyle = ClipboardImageMergeStyle()
             isConfirmingDeletion = false
+            isShowingShare = false
             pendingDeletion = []
             if isShowingQueueSetup {
                 startsQueueAfterSetup = false
@@ -1455,8 +1472,7 @@ struct ContentView: View {
                 .focusable(false)
                 .fixedSize()
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("clipboardPanel")) } action: { pasteControlFrame = $0 }
-                .help(selectedCount == 1 ? "Hold Option (⌥) to show item options"
-                      : "Hold Option (⌥) to show pin and paste options, then press a shortcut to choose")
+                .help("Hold Option (⌥) to show Pin, Share as Image and other actions")
                 .accessibilityLabel(selectedCount == 1 ? "Item options" : "Paste actions and options")
                 .accessibilityIdentifier("clipboardPasteActions")
             }
@@ -1619,10 +1635,15 @@ struct ContentView: View {
     }
 
     private func performAction(_ action: ClipboardMoreActionsMenu.Action) {
+        if action == .share, !store.canShareSelection { return }
         dismissMenus()
         switch action {
         case .pin:
             onPin()
+        case .share:
+            isOptionHeld = false
+            searchFocused = false
+            isShowingShare = true
         case .saveImage:
             if let image = selectedImageToSave { onSaveImage(image) }
         case .management:
@@ -1898,11 +1919,32 @@ private struct ClipboardMenuSurface: ViewModifier {
     }
 }
 
+struct ClipboardBackgroundSwatch: View {
+    let value: ClipboardImageBackground
+
+    var body: some View {
+        if value != .transparent {
+            PasketShape.compact
+                .fill(LinearGradient(colors: value.colors.map { Color(cgColor: $0) },
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 32, height: 16)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct ClipboardItemActions {
+    let canPin: Bool
+    let pinShortcut: GlobalShortcut?
+    let canShare: Bool
+    let shareShortcut: GlobalShortcut?
+}
+
 private struct ClipboardPasteActionsMenu: View {
     @Environment(\.historyNormalMode) private var normalMode
     @Environment(\.historyKeymap) private var keymap
     private enum Row: Hashable {
-        case together, queue, merge, pin, reverse, background, roundedCorners, back
+        case together, queue, merge, pin, share, reverse, background, roundedCorners, back
         case preset(ClipboardImageBackground)
         case separator(ClipboardTextSeparator)
         case layout(ClipboardImageMergeLayout)
@@ -1912,7 +1954,8 @@ private struct ClipboardPasteActionsMenu: View {
             case .together: "Paste Together"
             case .queue: "Start Paste Queue"
             case .merge: "Merge Images"
-            case .pin: "Pin"
+            case .pin: ClipboardMoreActionsMenu.Action.pin.title
+            case .share: ClipboardMoreActionsMenu.Action.share.title
             case .background: "Background"
             case .roundedCorners: "Round Outer Corners"
             case .back: "Back to Options"
@@ -1928,7 +1971,8 @@ private struct ClipboardPasteActionsMenu: View {
             case .together: "doc.on.clipboard"
             case .queue: "text.insert"
             case .merge: "photo.stack"
-            case .pin: "pin"
+            case .pin: ClipboardMoreActionsMenu.Action.pin.symbol
+            case .share: ClipboardMoreActionsMenu.Action.share.symbol
             case .back: "chevron.left"
             case .background: "paintpalette"
             default: nil
@@ -1938,8 +1982,7 @@ private struct ClipboardPasteActionsMenu: View {
 
     let canCombine: Bool
     let canPaste: Bool
-    let canPin: Bool
-    let pinShortcut: GlobalShortcut?
+    let itemActions: ClipboardItemActions
     let imageCount: Int
     let showsNumberShortcuts: Bool
     @Binding var separator: ClipboardTextSeparator
@@ -1949,7 +1992,7 @@ private struct ClipboardPasteActionsMenu: View {
     @State private var showsBackgrounds = false
     var onPaste: () -> Void
     var onQueue: () -> Void
-    var onPin: () -> Void
+    var onItemAction: (ClipboardMoreActionsMenu.Action) -> Void
     var onMerge: (ClipboardImageMergeLayout) -> Void
     var onDismiss: () -> Void
     @State private var highlighted: Row? = .together
@@ -1968,7 +2011,7 @@ private struct ClipboardPasteActionsMenu: View {
             : ClipboardTextSeparator.allCases.map(Row.separator)
     }
 
-    // Pin has its own shortcut. Keep the numbered paste and merge actions stable.
+    // Pin and Share have their own shortcuts. Keep the numbered paste and merge actions stable.
     private var numberedRows: [Row] { pasteActions + pasteOptions + [.reverse] }
 
     private func shortcut(for row: Row) -> String? {
@@ -1989,7 +2032,7 @@ private struct ClipboardPasteActionsMenu: View {
         // A two-image grid duplicates Side by Side.
         var options = pasteOptions.filter { $0 != .layout(.grid) || imageCount > 2 }
         if imageCount > 1 { options += [.background, .roundedCorners] }
-        return pasteActions + [.pin] + options + [.reverse]
+        return pasteActions + [.pin, .share] + options + [.reverse]
     }
 
     private var enabledRows: [Row] {
@@ -1997,7 +2040,8 @@ private struct ClipboardPasteActionsMenu: View {
             switch row {
             case .together: canCombine && canPaste
             case .queue, .merge: canPaste
-            case .pin: canPin
+            case .pin: itemActions.canPin
+            case .share: itemActions.canShare
             case .separator: canCombine
             case .layout, .reverse, .background, .roundedCorners, .back, .preset: true
             }
@@ -2039,9 +2083,6 @@ private struct ClipboardPasteActionsMenu: View {
                 }
                 if row == .reverse {
                     Divider().padding(.horizontal, 8).padding(.vertical, 4)
-                    Text(imageCount > 1 ? "Applies to pasting and merging" : "Applies to Paste Together and Paste Queue")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true).padding(8)
                 }
                 Button { choose(row) } label: {
                     HStack(spacing: 8) {
@@ -2051,16 +2092,18 @@ private struct ClipboardPasteActionsMenu: View {
                         Text(row.title).frame(maxWidth: .infinity, alignment: .leading)
                         if row == .background {
                             Text(mergeStyle.background.rawValue).foregroundStyle(.secondary)
-                            swatch(mergeStyle.background)
+                            ClipboardBackgroundSwatch(value: mergeStyle.background)
                             Image(systemName: "chevron.right").foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
                         } else if case .preset(let value) = row {
-                            swatch(value)
+                            ClipboardBackgroundSwatch(value: value)
                         }
                         if normalMode, !showsNumberShortcuts, let key = shortcut(for: row) {
                             ShortcutKeycap(key: key).foregroundStyle(.secondary)
-                        } else if row == .pin, let pinShortcut {
+                        } else if row == .pin, let pinShortcut = itemActions.pinShortcut {
                             ShortcutKeycaps(shortcut: pinShortcut).foregroundStyle(.secondary)
+                        } else if row == .share, let shareShortcut = itemActions.shareShortcut {
+                            ShortcutKeycaps(shortcut: shareShortcut).foregroundStyle(.secondary)
                         } else if showsNumberShortcuts, let index = numberedRows.firstIndex(of: row) {
                             Text("\(index + 1)")
                                 .monospacedDigit().foregroundStyle(.secondary)
@@ -2070,6 +2113,9 @@ private struct ClipboardPasteActionsMenu: View {
                 .buttonStyle(PasketMenuItemStyle(isHighlighted: highlighted == row, isSelected: isSelected(row)))
                 .accessibilityIdentifier("pinClipboardItem", isEnabled: row == .pin)
                 .accessibilityHint("Keep each selected item in a separate floating window", isEnabled: row == .pin)
+                .accessibilityIdentifier(ClipboardMoreActionsMenu.Action.share.accessibilityIdentifier, isEnabled: row == .share)
+                .accessibilityHint(ClipboardMoreActionsMenu.Action.share.help, isEnabled: row == .share)
+                .accessibilityHint("Reverse the numbered order for pasting, sharing and merging", isEnabled: row == .reverse)
                 .accessibilityIdentifier("mergeImageRoundedCorners", isEnabled: row == .roundedCorners)
                 .accessibilityHint("Round the four outer corners of the merged PNG", isEnabled: row == .roundedCorners)
                 .accessibilityIdentifier("mergeImageBackground", isEnabled: row == .background)
@@ -2120,7 +2166,8 @@ private struct ClipboardPasteActionsMenu: View {
             }
             .background {
                 ShortcutEventMonitor { event in
-                    guard !showsBackgrounds, showsNumberShortcuts, pinShortcut?.matches(event) != true,
+                    guard !showsBackgrounds, showsNumberShortcuts,
+                          itemActions.pinShortcut?.matches(event) != true, itemActions.shareShortcut?.matches(event) != true,
                           event.modifierFlags.intersection([.command, .control, .option, .shift]) == .option else { return false }
                     let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4,
                                 kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7]
@@ -2130,17 +2177,6 @@ private struct ClipboardPasteActionsMenu: View {
                 }
             }
             .accessibilityElement(children: .contain).accessibilityLabel("Paste actions and options")
-    }
-
-    @ViewBuilder
-    private func swatch(_ value: ClipboardImageBackground) -> some View {
-        if value != .transparent {
-            PasketShape.compact
-                .fill(LinearGradient(colors: value.colors.map { Color(cgColor: $0) },
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 32, height: 16)
-                .accessibilityHidden(true)
-        }
     }
 
     private func move(by offset: Int) {
@@ -2157,7 +2193,8 @@ private struct ClipboardPasteActionsMenu: View {
         switch row {
         case .together: onPaste()
         case .queue: onQueue()
-        case .pin: onPin()
+        case .pin: onItemAction(.pin)
+        case .share: onItemAction(.share)
         case .merge: onMerge(selectedLayout)
         case .roundedCorners: mergeStyle.roundedCorners.toggle()
         case .background, .back, .preset:
@@ -2176,11 +2213,12 @@ private struct ClipboardMoreActionsMenu: View {
     @Environment(\.historyNormalMode) private var normalMode
     @Environment(\.historyKeymap) private var keymap
     enum Action {
-        case pin, saveImage, deleteUnavailableFiles, clearHistory, management, settings
+        case pin, share, saveImage, deleteUnavailableFiles, clearHistory, management, settings
 
         var title: String {
             switch self {
             case .pin: "Pin"
+            case .share: "Share as Image…"
             case .saveImage: "Save Image…"
             case .deleteUnavailableFiles: "Delete Unavailable Files"
             case .clearHistory: "Delete All Entries…"
@@ -2193,6 +2231,7 @@ private struct ClipboardMoreActionsMenu: View {
         var command: HistoryCommand? {
             switch self {
             case .pin: .pin
+            case .share: nil
             case .saveImage: .saveImage
             case .deleteUnavailableFiles: .deleteUnavailable
             case .clearHistory: .clearHistory
@@ -2204,6 +2243,7 @@ private struct ClipboardMoreActionsMenu: View {
         var symbol: String {
             switch self {
             case .pin: "pin"
+            case .share: "square.and.arrow.up"
             case .saveImage: "square.and.arrow.down"
             case .deleteUnavailableFiles, .clearHistory: "trash"
             case .management: "rectangle.3.group"
@@ -2214,6 +2254,7 @@ private struct ClipboardMoreActionsMenu: View {
         var help: String {
             switch self {
             case .pin: "Keep the selected item in a floating window"
+            case .share: "Preview, copy, save, or share the selection as one image"
             case .saveImage: "Save the selected image to a file"
             case .deleteUnavailableFiles: "Remove history entries with unavailable files. Original files are kept."
             case .clearHistory: "Clear all clipboard history after confirmation"
@@ -2224,6 +2265,7 @@ private struct ClipboardMoreActionsMenu: View {
         var accessibilityIdentifier: String {
             switch self {
             case .pin: "pinClipboardItem"
+            case .share: "shareClipboardSelection"
             case .saveImage: "saveClipboardImage"
             case .deleteUnavailableFiles: "deleteUnavailableClipboardFiles"
             case .clearHistory: "clearClipboardHistory"
@@ -2233,8 +2275,7 @@ private struct ClipboardMoreActionsMenu: View {
         }
     }
 
-    var canPin: Bool?
-    var pinShortcut: GlobalShortcut?
+    var itemActions: ClipboardItemActions?
     var takesFocus = true
     let canSaveImage: Bool
     var canClearHistory = false
@@ -2244,13 +2285,19 @@ private struct ClipboardMoreActionsMenu: View {
     @State private var highlightedAction: Action?
     @FocusState private var isFocused: Bool
 
-    private var isItemMenu: Bool { canPin != nil }
+    private var isItemMenu: Bool { itemActions != nil }
     private var actions: [Action] {
-        let rows: [Action] = isItemMenu ? [.pin, .saveImage] : [.saveImage, .deleteUnavailableFiles, .clearHistory, .management, .settings]
+        let rows: [Action] = isItemMenu ? [.pin, .share, .saveImage] : [.saveImage, .deleteUnavailableFiles, .clearHistory, .management, .settings]
         return rows.filter { $0 != .saveImage || canSaveImage }
     }
     private var enabledActions: [Action] {
-        actions.filter { $0 == .pin ? canPin == true : !$0.isDestructive || canClearHistory }
+        actions.filter { action in
+            switch action {
+            case .pin: itemActions?.canPin == true
+            case .share: itemActions?.canShare == true
+            default: !action.isDestructive || canClearHistory
+            }
+        }
     }
     private var defaultAction: Action? { isItemMenu ? enabledActions.first : .settings }
 
@@ -2273,8 +2320,10 @@ private struct ClipboardMoreActionsMenu: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if normalMode && takesFocus, let command = action.command, let key = keymap.hint(command) {
                             ShortcutKeycap(key: key).foregroundStyle(.secondary)
-                        } else if action == .pin, let pinShortcut {
+                        } else if action == .pin, let pinShortcut = itemActions?.pinShortcut {
                             ShortcutKeycaps(shortcut: pinShortcut).foregroundStyle(.secondary)
+                        } else if action == .share, let shareShortcut = itemActions?.shareShortcut {
+                            ShortcutKeycaps(shortcut: shareShortcut).foregroundStyle(.secondary)
                         }
                     }
                 }

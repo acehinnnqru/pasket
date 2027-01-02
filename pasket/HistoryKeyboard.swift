@@ -241,7 +241,7 @@ extension GlobalShortcutManager {
         let bindings: [(GlobalShortcut?, RecordingAction)] = [
             (shortcut, .showHistory),
             (settingsShortcut, .openSettings), (deletionShortcut, .deleteSelectedItem),
-            (pinShortcut, .pin), (queueActive ? pasteNextShortcut : nil, .pasteNext)
+            (pinShortcut, .pin), (shareShortcut, .share), (queueActive ? pasteNextShortcut : nil, .pasteNext)
         ]
         var result: [String: String] = [:]
         for (shortcut, action) in bindings {

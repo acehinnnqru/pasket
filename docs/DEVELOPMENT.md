@@ -233,6 +233,19 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   Each new window starts at 100%. Refreshing an existing window preserves its opacity.
   Pins stay open independently of history until closed or Pasket quits. Use the close button,
   or focus the window and press Escape or Command-W.
+- **Options → Share as Image…** or **Option-S** opens a preview of one PNG in
+  the numbered selection order. The shortcut works only in the history panel.
+  Change or clear it in **Settings → Shortcuts**. An existing binding for
+  Option-S takes precedence over the default.
+  Text, links and email use their full content with the current password mask.
+  Saved images and Finder groups containing only images use the first frame of each
+  image, in file order within each group. An unavailable item stops the whole operation.
+  Adjacent images share a row in pairs. Changing the gradient redraws the same selection.
+  **Copy Image** (Command-C) writes the PNG without recording a new history entry.
+  **Save…** (Command-S) opens a PNG save dialog and **Share…** opens the system share menu.
+  Escape closes the preview. Loading, changing the background and closing leave the clipboard
+  alone. The input bitmaps together and the output canvas each have a 40-million-pixel
+  limit. The PNG has a 20 MiB limit.
 - With multiple entries selected, **Paste Together** combines text, links, and emails using a new
   line by default, writes images as separate PNG or GIF pasteboard items in one operation, or writes
   file entries as one group of file references. Multiple-image paste requires destination app
@@ -366,7 +379,7 @@ use its close button, Escape, or Command-W to close it. Settings remains a separ
   per key press, with confirmation for multiple entries. No deletion shortcut is assigned by default;
   use **Clear Shortcut** in the recording dialog and **Save Shortcut** to disable it. Clearing any shortcut requires confirmation;
   each history shortcut can also be cleared independently. The menu bar remains available.
-  The history, Settings, Pin, deletion, and Paste Next shortcuts must use different combinations.
+  The history, Settings, Pin, Share as Image, deletion, and Paste Next shortcuts must use different combinations.
 - Click the status light in the panel footer to pause or resume collection, or use the menu bar.
   While collecting, a small dot in the app's accent color gently brightens and dims every 2.8 seconds,
   with the Soft glow treatment: a matching halo strengthens and softens in sync. The icon does not move.
@@ -399,8 +412,8 @@ Pasket never changes your system privacy settings.
 - **Settings → Privacy → Mask Passwords** is on by default. Pasket saves text with
   the `org.nspasteboard.ConcealedType` or legacy `com.agilebits.onepassword` marker and
   text that resembles a password. History shows a one-time notice on the first match,
-  deferred until the next presentation if the panel is hidden. Masking changes only the
-  displayed text. SQLite stores the searchable original in plain text. Pasting preserves
+  deferred until the next presentation if the panel is hidden. Masking applies to displayed
+  text and share images. SQLite stores the searchable original in plain text. Pasting preserves
   the original text and applies the standard concealed marker if any source was marked.
   A duplicate keeps its confidential marker even if the next copy lacks one.
 - **Skip Passwords** is off by default. Enabling it skips future matches of both kinds.
@@ -1029,6 +1042,10 @@ For the desktop smoke test:
    Check that each entry opens in its own window, the notes show their full text, and the
    clipboard stays unchanged. Pin a mixed selection that includes an existing pin and
    verify its position and opacity are preserved. Close each window independently.
+   Choose **Options → Share as Image…** for a long note. Press Option-S for multiple
+   notes, three images and a mixed selection. Check the numbered order and
+   password mask. Change backgrounds and verify that Copy Image,
+   Save and the macOS share menu use the same picture. Cancel and check the selection.
    Choose **Options → Merge Images** for two images, then four. Check that history stays open
    with the new PNG selected and visible at the top, previewed side by side, then in a grid.
    Confirm no pin opens automatically. Press Option-P to pin the result and check that the
@@ -1191,6 +1208,8 @@ the updated desktop checks above have not yet been reported.
 - `ApplicationController.swift`: panel, settings, focus restoration, and termination handling.
 - `AppRelaunch.swift`: launches the current app again and waits for the previous process to exit.
 - `ContentView.swift` covers search, filters, previews and history controls.
+- `ClipboardShareView.swift` presents the share preview and actions.
+  `ClipboardShareImage.swift` lays out and renders the PNG.
 - `TimelinePreview.swift` manages dwell and pinning. `HistoryWindows.swift` hosts
   the nonactivating preview and applies the frames in `HistoryPanelLayout.swift`.
 - `HistoryKeyboard.swift` defines the history keyboard modes and Normal-mode bindings.

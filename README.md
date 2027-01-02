@@ -62,6 +62,14 @@ pin’s opacity. Pinning leaves your clipboard unchanged.
 
 ![A pinned design brief beside two icons merged on an Aurora background](docs/images/pins.png)
 
+### Share text and images as a picture
+
+Select a note, several images or a mix of both and press **Option-S**.
+Pasket puts each note on a frosted card and pairs adjacent images side by side.
+Choose a background, then copy the PNG, save it or share it from the preview.
+
+![Share as Image preview with a Dock icon review note on a frosted card over the Aurora gradient](docs/images/share-as-image.png)
+
 ### Navigate with Vim keys
 
 Turn on **Vim mode** in **Settings → Shortcuts**. Move with **j** and **k**,

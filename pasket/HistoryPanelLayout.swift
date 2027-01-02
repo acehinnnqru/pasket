@@ -1,6 +1,16 @@
 import CoreGraphics
 import Foundation
 
+// The exported text card uses the same reading width and typesetting as a text pin.
+nonisolated enum ClipboardTextPinLayout {
+    static let minimumWidth: CGFloat = 220
+    static let width: CGFloat = 360
+    static let horizontalInset: CGFloat = 18
+    static let verticalInset: CGFloat = 16
+    static let fontSize: CGFloat = 14
+    static let lineSpacing: CGFloat = 3
+}
+
 // Keep the pointer over the same row when the companion appears. Reserve its
 // space before the dwell starts, only shifting the centered frame if needed.
 nonisolated struct TimelineFrames: Equatable {

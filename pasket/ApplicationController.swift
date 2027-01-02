@@ -42,6 +42,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.finishWindowActivation()
     }
 
+    #if PASKET_DIRECT
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        controller.fitUpdateWindowToScreen()
+    }
+    #endif
+
     func applicationWillTerminate(_ notification: Notification) {
         controller.shortcuts.stop()
     }
@@ -108,6 +114,7 @@ final class ApplicationController: NSObject, NSWindowDelegate {
     private var aboutWindow: NSWindow?
     #if PASKET_DIRECT
     private var updateWindow: NSWindow?
+    private let updateLayout = UpdateWindowLayout()
     #endif
     private var setupWindow: NSWindow?
     private weak var pendingKeyWindow: NSWindow?
@@ -541,8 +548,9 @@ final class ApplicationController: NSObject, NSWindowDelegate {
             if panel?.isVisible == true, panel?.attachedSheet == nil { hidePanel(restorePreviousApplication: false) }
         }
         if updateWindow == nil {
+            updateLayout.visibleFrame = screen?.visibleFrame
             let host = NSHostingView(rootView: UpdateWindowView(
-                updates: .shared, dockIcon: dockIcon
+                updates: .shared, dockIcon: dockIcon, layout: updateLayout
             ).modifier(PasketAccentColor(preferences: accentColor))
                 .modifier(PasketAppearance(preferences: appearance)))
             let window = PasketWindow(title: "Pasket Update", size: host.fittingSize)
@@ -561,11 +569,21 @@ final class ApplicationController: NSObject, NSWindowDelegate {
         }
     }
 
+    func windowDidChangeScreen(_ notification: Notification) {
+        if notification.object as? NSWindow === updateWindow { fitUpdateWindowToScreen() }
+    }
+
     func windowDidResize(_ notification: Notification) {
+        if notification.object as? NSWindow === updateWindow { fitUpdateWindowToScreen() }
+    }
+
+    func fitUpdateWindowToScreen() {
+        guard let window = updateWindow, let screen = window.screen else { return }
+        updateLayout.visibleFrame = screen.visibleFrame
         // The hosting view grows downward when a short progress view gains release notes.
-        guard let window = updateWindow, window === notification.object as? NSWindow,
-              let screen = window.screen, window.frame.minY < screen.visibleFrame.minY else { return }
-        window.setFrameOrigin(NSPoint(x: window.frame.minX, y: screen.visibleFrame.minY))
+        guard let bounds = updateLayout.bounds else { return }
+        let y = max(bounds.minY, min(window.frame.minY, bounds.maxY - window.frame.height))
+        if y != window.frame.minY { window.setFrameOrigin(NSPoint(x: window.frame.minX, y: y)) }
     }
     #endif
 
